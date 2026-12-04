@@ -1,0 +1,165 @@
+#pragma once
+
+#include "VocalSession.h"
+
+//==============================================================================
+/** L'état de l'affichage de la fenêtre projet : zoom, défilement, hauteur des pistes, piste sélectionnée. */
+class EditViewState
+{
+public:
+    EditViewState (te::Edit& e, te::SelectionManager& sm)
+        : edit (e), selectionManager (sm)
+    {
+    }
+
+    struct Listener
+    {
+        virtual ~Listener() = default;
+        virtual void viewStateChanged() = 0;
+    };
+
+    void addListener (Listener* l)       { listeners.add (l); }
+    void removeListener (Listener* l)    { listeners.remove (l); }
+
+    //==============================================================================
+    float timeToX (double seconds) const     { return (float) ((seconds - viewStart) * pixelsPerSecond); }
+    double xToTime (float x) const           { return viewStart + (double) x / pixelsPerSecond; }
+    float timeToX (te::TimePosition t) const { return timeToX (t.inSeconds()); }
+
+    void setViewStart (double newStart)
+    {
+        newStart = juce::jmax (0.0, newStart);
+
+        if (newStart != viewStart)
+        {
+            viewStart = newStart;
+            notify();
+        }
+    }
+
+    void setPixelsPerSecond (double pps, float anchorX = 0.0f)
+    {
+        pps = juce::jlimit (1.0, 3000.0, pps);
+        const double anchorTime = xToTime (anchorX);
+        pixelsPerSecond = pps;
+        viewStart = juce::jmax (0.0, anchorTime - anchorX / pixelsPerSecond);
+        notify();
+    }
+
+    void zoom (double factor, float anchorX)    { setPixelsPerSecond (pixelsPerSecond * factor, anchorX); }
+
+    void setScrollY (int newY)
+    {
+        newY = juce::jlimit (0, juce::jmax (0, getContentHeight() - 60), newY);
+
+        if (newY != scrollY)
+        {
+            scrollY = newY;
+            notify();
+        }
+    }
+
+    //==============================================================================
+    /** Une ligne de la fenêtre projet : la piste, sa position verticale (sans défilement) et sa hauteur. */
+    struct Row
+    {
+        te::AudioTrack* track = nullptr;
+        int y = 0, height = 0;
+        bool compact = false;
+    };
+
+    /** Les retours d'effets et le Bus Voix n'ont pas de clips : ils prennent moins de place. */
+    int getHeightFor (te::AudioTrack& t) const
+    {
+        return VocalSession::isReturnOrBus (VocalSession::getRole (t)) ? compactHeight : trackHeight;
+    }
+
+    std::vector<Row> getRows() const
+    {
+        std::vector<Row> rows;
+        int y = 0;
+
+        for (auto t : EditHelpers::getTracks (edit))
+        {
+            const int h = getHeightFor (*t);
+            rows.push_back ({ t, y, h, h == compactHeight });
+            y += h;
+        }
+
+        return rows;
+    }
+
+    int getContentHeight() const
+    {
+        int h = 0;
+
+        for (auto& r : getRows())
+            h += r.height;
+
+        return h;
+    }
+
+    //==============================================================================
+    double getSecondsPerBeat() const
+    {
+        return 60.0 / juce::jmax (1.0, EditHelpers::getBpm (edit));
+    }
+
+    /** Pas de la grille (en temps) selon le zoom : double-croche, croche, temps, mesure... */
+    double getGridBeats() const
+    {
+        const double pxPerBeat = pixelsPerSecond * getSecondsPerBeat();
+        const double numerator = (double) EditHelpers::getTimeSigNumerator (edit);
+        const double candidates[] = { 0.25, 0.5, 1.0, numerator, numerator * 2.0, numerator * 4.0,
+                                      numerator * 8.0, numerator * 16.0, numerator * 32.0 };
+
+        for (auto c : candidates)
+            if (pxPerBeat * c >= 16.0)
+                return c;
+
+        return numerator * 64.0;
+    }
+
+    /** Arrondit au début de mesure le plus proche (pour poser un beat bien calé). */
+    te::TimePosition snapToBar (te::TimePosition t) const
+    {
+        auto& ts = edit.tempoSequence;
+        const double barBeats = (double) EditHelpers::getTimeSigNumerator (edit);
+        const double beats = ts.toBeats (t).inBeats();
+        const double snapped = std::round (beats / barBeats) * barBeats;
+        return juce::jmax (0_tp, ts.toTime (te::BeatPosition::fromBeats (snapped)));
+    }
+
+    void notify()
+    {
+        listeners.call ([] (Listener& l) { l.viewStateChanged(); });
+    }
+
+    //==============================================================================
+    te::AudioTrack* getSelectedTrack() const
+    {
+        return te::findAudioTrackForID (edit, selectedTrackID);
+    }
+
+    void setSelectedTrack (te::AudioTrack* t)
+    {
+        selectedTrackID = t != nullptr ? t->itemID : te::EditItemID();
+        notify();
+    }
+
+    //==============================================================================
+    te::Edit& edit;
+    te::SelectionManager& selectionManager;
+
+    double viewStart = 0.0;          // secondes au bord gauche
+    double pixelsPerSecond = 24.0;   // zoom horizontal
+    int trackHeight = 76;            // hauteur des pistes avec clips
+    int compactHeight = 34;          // hauteur des retours d'effets et du bus
+    int scrollY = 0;                 // défilement vertical en pixels
+
+    te::EditItemID selectedTrackID;
+    std::function<void (const juce::String&)> showMessage;
+
+private:
+    juce::ListenerList<Listener> listeners;
+};

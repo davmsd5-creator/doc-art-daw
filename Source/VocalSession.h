@@ -1,0 +1,82 @@
+#pragma once
+
+#include "EditHelpers.h"
+
+//==============================================================================
+/** La session voix : les pistes toutes prêtes (Beat, Lead, Double, Backs, Chœurs, Ad-libs),
+    les retours d'effets (Reverb, Delay) et le Bus Voix, déjà branchés entre eux.
+
+    Le rôle de chaque piste est rangé dans le projet ("docartRole"),
+    la tonalité aussi ("docartKeyRoot" / "docartKeyMinor"). */
+namespace VocalSession
+{
+    /** Texte de l'étape en cours (écran d'accueil, « À propos »). */
+    juce::String getStageText();
+    juce::String getStageCaption();     // la même chose en majuscules
+
+    enum class Role
+    {
+        beat,          // l'instru
+        lead,          // la voix principale
+        doubleVoice,   // la doublure du lead
+        backs,         // voix de fond
+        choirs,        // chœurs
+        adlibs,        // ad-libs, cris, gimmicks
+        voice,         // autre piste voix ajoutée
+        reverb,        // retour d'effet Reverb
+        delay,         // retour d'effet Delay
+        bus,           // Bus Voix (toutes les voix passent par lui)
+        other          // piste audio ajoutée à la main
+    };
+
+    Role getRole (const te::Track&);
+    void setRole (te::Track&, Role);
+
+    juce::String getRoleLabel (Role);       // "LEAD", "BACKS"...
+    juce::String getRoleHint (Role);        // phrase d'aide affichée en info-bulle
+    juce::Colour getRoleColour (Role);
+
+    bool isVocal (Role);                    // une piste où l'on enregistre une voix
+    bool isReturnOrBus (Role);              // Reverb, Delay ou Bus Voix (pas de clips)
+
+    //==============================================================================
+    /** Ce qu'on choisit en créant une session. */
+    struct Settings
+    {
+        juce::String name;
+        double bpm = 98.0;
+        int keyRoot = 9;        // 0 = Do, 1 = Do#... 9 = La
+        bool minor = true;
+    };
+
+    /** Remplace les pistes du projet par la session voix complète. */
+    void createTemplate (te::Edit&, const Settings&);
+
+    /** Toutes les pistes du projet, dans l'ordre. */
+    juce::Array<te::AudioTrack*> getAllTracks (te::Edit&);
+
+    te::AudioTrack* findTrack (te::Edit&, Role);
+    juce::Array<te::AudioTrack*> getVocalTracks (te::Edit&);
+
+    /** Où va le son de la piste : "Bus Voix", "Sortie" (le master)... */
+    juce::String getOutputName (te::AudioTrack&);
+
+    /** Les envois de la piste vers les retours (0 = Reverb, 1 = Delay). */
+    te::AuxSendPlugin* getSend (te::AudioTrack&, int bus);
+
+    //==============================================================================
+    // Tonalité
+    juce::StringArray getNoteNames();       // Do, Do#, Ré, Mib...
+    int getKeyRoot (const te::Edit&);
+    bool isMinor (const te::Edit&);
+    void setKey (te::Edit&, int root, bool minor);
+    juce::String getKeyName (int root, bool minor);   // "La mineur"
+    juce::String getKeyName (const te::Edit&);
+
+    //==============================================================================
+    /** Cherche un tempo dans le nom d'un fichier : "beat afro 98 bpm.wav" -> 98. Renvoie 0 sinon. */
+    double findBpmInFileName (const juce::String& fileName);
+
+    /** Délai « croche pointée » du retour Delay, recalé sur le tempo. */
+    void updateDelayTime (te::Edit&);
+}

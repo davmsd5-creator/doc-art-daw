@@ -1,0 +1,132 @@
+# =============================================================================
+#  Fabrication automatique de DOC ART STUDIO (studio voix)
+#  À chaque envoi de code, GitHub fabrique le programme pour Mac et Windows,
+#  lance le test automatique, puis met les fichiers sur la page de l'étape.
+# =============================================================================
+name: Fabrication studio voix
+
+on:
+  push:
+    branches: [ 'studio-voix' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fabrication-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
+  RELEASE_TAG: voix-v1-etape-1
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 1 : la base"
+
+jobs:
+  mac:
+    name: Mac (Apple Silicon)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      APP: build/DocArtStudio_artefacts/Release/DOC ART STUDIO.app
+    steps:
+      - name: Récupérer le code et le moteur audio
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Installer Ninja et ccache
+        run: brew install ninja ccache || brew upgrade ninja ccache || true
+
+      - name: Reprendre le cache de compilation
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-voix-mac-arm64-${{ github.sha }}
+          restore-keys: |
+            ccache-voix-mac-arm64-
+            ccache-mac-arm64-
+
+      - name: Préparer la fabrication
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DDOCART_BUILD_NUMBER=${{ github.run_number }}
+
+      - name: Fabriquer DOC ART STUDIO
+        run: cmake --build build --target DocArtStudio --parallel
+
+      - name: Signature (ad hoc, gratuite)
+        run: |
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Test automatique
+        timeout-minutes: 8
+        run: |
+          "$APP/Contents/MacOS/DOC ART STUDIO" --selftest "$RUNNER_TEMP/selftest" || true
+          cat "$RUNNER_TEMP/selftest/report.txt"
+          grep -q "SELFTEST OK" "$RUNNER_TEMP/selftest/report.txt"
+
+      - name: Emballer
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" "dist/DOC-ART-STUDIO-Mac.zip"
+          cp "$RUNNER_TEMP/selftest/capture.png" "dist/Apercu-session-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-accueil.png" "dist/Apercu-accueil-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
+          ls -la dist
+
+      - name: Publier sur la page de téléchargement
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" > /dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
+          gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md || true
+          gh release upload "$RELEASE_TAG" dist/* --clobber
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Récupérer le code et le moteur audio
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Préparer la fabrication
+        run: cmake -S . -B build -A x64 -DDOCART_BUILD_NUMBER=${{ github.run_number }}
+
+      - name: Fabriquer DOC ART STUDIO
+        run: cmake --build build --config Release --target DocArtStudio --parallel
+
+      - name: Test automatique
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $exe = "build/DocArtStudio_artefacts/Release/DOC ART STUDIO.exe"
+          $out = Join-Path $env:RUNNER_TEMP "selftest"
+          Start-Process -FilePath $exe -ArgumentList "--selftest", $out -Wait
+          Get-Content (Join-Path $out "report.txt")
+          if (-not (Select-String -Path (Join-Path $out "report.txt") -Pattern "SELFTEST OK" -Quiet)) { exit 1 }
+
+      - name: Emballer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "build/DocArtStudio_artefacts/Release/DOC ART STUDIO.exe" -DestinationPath "dist/DOC-ART-STUDIO-Windows.zip" -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP "selftest/report.txt") "dist/Test-Windows.txt" -ErrorAction SilentlyContinue
+          Get-ChildItem dist
+
+      - name: Publier sur la page de téléchargement
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" > /dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
+          gh release upload "$RELEASE_TAG" dist/* --clobber

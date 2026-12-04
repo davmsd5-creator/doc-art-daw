@@ -1,0 +1,184 @@
+#pragma once
+
+#include "EditViewState.h"
+
+//==============================================================================
+/** La règle du temps (mesures) : cliquer ou glisser déplace la tête de lecture. */
+class TimeRuler  : public juce::Component,
+                   private juce::Timer,
+                   private EditViewState::Listener
+{
+public:
+    explicit TimeRuler (EditViewState&);
+    ~TimeRuler() override;
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    void viewStateChanged() override     { repaint(); }
+    void movePlayhead (float x);
+
+    EditViewState& viewState;
+    float lastPlayheadX = -100.0f;
+};
+
+//==============================================================================
+/** L'en-tête d'une piste : couleur, nom, rôle (LEAD, BACKS...), où va le son, Mute et Solo. */
+class TrackHeader  : public juce::Component,
+                     public juce::SettableTooltipClient,
+                     private juce::Timer
+{
+public:
+    TrackHeader (EditViewState&, te::AudioTrack&);
+    ~TrackHeader() override;
+
+    te::AudioTrack& getTrack()      { return track; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    void updateFromModel();
+    void rename();
+
+    EditViewState& viewState;
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> trackPtr;   // garde la piste en vie tant que l'en-tête existe
+    te::AudioTrack& track;
+
+    LetterButton muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
+    juce::String lastName, lastOutput;
+};
+
+//==============================================================================
+/** La colonne des en-têtes de pistes (défile avec la fenêtre projet). */
+class TrackHeadersPanel  : public juce::Component,
+                           private EditViewState::Listener
+{
+public:
+    explicit TrackHeadersPanel (EditViewState&);
+    ~TrackHeadersPanel() override;
+
+    void rebuild();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+private:
+    void viewStateChanged() override     { resized(); repaint(); }
+
+    EditViewState& viewState;
+    juce::OwnedArray<TrackHeader> headers;
+};
+
+//==============================================================================
+/** La zone des pistes : clips avec leur forme d'onde, grille, tête de lecture.
+    On y glisse son beat (ou d'autres sons) depuis le Finder / l'Explorateur. */
+class ArrangeCanvas  : public juce::Component,
+                       public juce::FileDragAndDropTarget,
+                       private juce::Timer,
+                       private EditViewState::Listener
+{
+public:
+    explicit ArrangeCanvas (EditViewState&);
+    ~ArrangeCanvas() override;
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int x, int y) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+    /** Appelé quand des fichiers sont lâchés : (fichiers, piste visée ou nullptr, position). */
+    std::function<void (const juce::StringArray&, te::AudioTrack*, te::TimePosition)> onFilesDropped;
+
+    /** Appelé quand on clique sur la zone vide du beat (ouvre le choix du fichier). */
+    std::function<void()> onImportBeatClicked;
+
+    void editContentChanged()       { thumbnailsNeedCheck = true; repaint(); }
+
+private:
+    void timerCallback() override;
+    void viewStateChanged() override        { repaint(); }
+
+    const EditViewState::Row* rowAt (const std::vector<EditViewState::Row>&, float y) const;
+    juce::Rectangle<float> getClipBounds (te::Clip&, const EditViewState::Row&) const;
+    juce::Rectangle<float> getEmptyBeatZone (const EditViewState::Row&) const;
+
+    void paintGrid (juce::Graphics&);
+    void paintClip (juce::Graphics&, te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected);
+    void paintWaveform (juce::Graphics&, te::WaveAudioClip&, juce::Rectangle<float>, juce::Colour);
+    te::SmartThumbnail* getThumbnail (te::WaveAudioClip&);
+    void updateDropTarget (int x, int y);
+
+    EditViewState& viewState;
+    te::Edit& edit;
+
+    struct ThumbEntry
+    {
+        juce::File file;
+        std::unique_ptr<te::SmartThumbnail> thumb;
+    };
+
+    std::map<te::EditItemID, ThumbEntry> thumbnails;
+    bool thumbnailsNeedCheck = false;
+
+    te::AudioTrack* dropTrack = nullptr;
+    bool dragActive = false;
+    float dropX = -1.0f, lastPlayheadX = -100.0f;
+};
+
+//==============================================================================
+/** La fenêtre projet complète : règle + en-têtes + pistes + barres de défilement. */
+class ArrangeView  : public juce::Component,
+                     private juce::ScrollBar::Listener,
+                     private EditViewState::Listener,
+                     private te::ValueTreeAllEventListener,
+                     private juce::AsyncUpdater
+{
+public:
+    ArrangeView (te::Edit&, te::SelectionManager&);
+    ~ArrangeView() override;
+
+    EditViewState& getViewState()     { return viewState; }
+    ArrangeCanvas& getCanvas()        { return canvas; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    void zoomToFitProject();
+    void scrollToPlayhead();
+
+private:
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    void viewStateChanged() override;
+    void updateScrollBars();
+
+    void valueTreeChanged() override {}
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override;
+    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override;
+    void handleAsyncUpdate() override;
+
+    te::Edit& edit;
+    EditViewState viewState;
+
+    TimeRuler ruler { viewState };
+    TrackHeadersPanel headers { viewState };
+    ArrangeCanvas canvas { viewState };
+    juce::ScrollBar hScroll { false }, vScroll { true };
+    IconButton zoomInButton { "zoomIn", Icons::zoomIn() }, zoomOutButton { "zoomOut", Icons::zoomOut() };
+
+    bool tracksChanged = false, contentChanged = false, updatingScrollBars = false;
+};

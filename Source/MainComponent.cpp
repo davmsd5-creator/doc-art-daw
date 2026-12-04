@@ -1,0 +1,971 @@
+#include "MainComponent.h"
+
+#ifndef DOCART_BUILD_NUMBER
+ #define DOCART_BUILD_NUMBER 0
+#endif
+
+//==============================================================================
+MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm, DocArtUIBehaviour& ui)
+    : engine (e), commandManager (cm), uiBehaviour (ui)
+{
+    addAndMakeVisible (transportBar);
+    addAndMakeVisible (statusBar);
+    addAndMakeVisible (startScreen);
+
+    startScreen.onCreate = [this] (VocalSession::Settings s)
+    {
+        maybeSaveChanges ([sp = juce::Component::SafePointer<MainComponent> (this), s] (bool proceed)
+        {
+            if (sp != nullptr && proceed)
+                sp->createSession (s);
+        });
+    };
+
+    startScreen.onOpenRecent = [this] (juce::File f) { openProjectWithPrompt (f); };
+    startScreen.onBrowse = [this] { askToOpenProject(); };
+    startScreen.onBack = [this]
+    {
+        startScreen.setVisible (false);
+        resized();
+    };
+
+   #if ! JUCE_MAC
+    menuBar = std::make_unique<juce::MenuBarComponent> (this);
+    addAndMakeVisible (*menuBar);
+   #endif
+
+    setApplicationCommandManagerToWatch (&commandManager);
+    setSize (1360, 860);
+    startTimerHz (4);
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+    closeEdit();
+}
+
+//==============================================================================
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (Theme::bg);
+}
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds();
+
+    if (menuBar != nullptr)
+        menuBar->setBounds (r.removeFromTop (24));
+
+    transportBar.setBounds (r.removeFromTop (62));
+    statusBar.setBounds (r.removeFromBottom (26));
+
+    if (startScreen.isVisible() || arrangeView == nullptr)
+    {
+        startScreen.setBounds (r);
+
+        if (arrangeView != nullptr)
+            arrangeView->setVisible (false);
+    }
+    else
+    {
+        arrangeView->setVisible (true);
+        arrangeView->setBounds (r);
+    }
+}
+
+//==============================================================================
+// Session
+//==============================================================================
+void MainComponent::closeEdit()
+{
+    if (edit == nullptr)
+        return;
+
+    edit->getTransport().removeChangeListener (this);
+    edit->getTransport().stop (false, true);
+
+    for (auto* ws : te::PluginWindowState::getAllWindows (*edit))
+        ws->hideWindowForShutdown();
+
+    selectionManager.deselectAll();
+    transportBar.setEdit (nullptr);
+    arrangeView.reset();
+
+    uiBehaviour.currentEdit = nullptr;
+    uiBehaviour.currentSelection = nullptr;
+    edit.reset();
+}
+
+void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& file)
+{
+    closeEdit();
+
+    edit = std::move (newEdit);
+    projectFile = file;
+
+    uiBehaviour.currentEdit = edit.get();
+    uiBehaviour.currentSelection = &selectionManager;
+
+    edit->playInStopEnabled = true;
+    edit->alwaysUseRelativePaths = true;
+
+    // Les prises sont enregistrées en WAV 24 bits
+    for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
+        if (wip->getBitDepth() != 24)
+            wip->setBitDepth (24);
+
+    edit->getTransport().ensureContextAllocated();
+
+    arrangeView = std::make_unique<ArrangeView> (*edit, selectionManager);
+    arrangeView->getViewState().showMessage = [this] (const juce::String& m) { showMessage (m); };
+
+    auto& canvas = arrangeView->getCanvas();
+    canvas.onImportBeatClicked = [this] { importBeatWithChooser(); };
+    canvas.onFilesDropped = [this] (const juce::StringArray& files, te::AudioTrack* track, te::TimePosition t)
+    {
+        // On importe juste après le glisser-déposer (le système doit d'abord terminer le dépôt)
+        juce::ReferenceCountedObjectPtr<te::AudioTrack> trackPtr (track);
+
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this), files, trackPtr, t]
+        {
+            if (sp != nullptr && sp->edit != nullptr)
+                sp->importFiles (files, trackPtr.get(), t, false);
+        });
+    };
+
+    addAndMakeVisible (*arrangeView);
+    startScreen.setVisible (false);
+
+    edit->getTransport().addChangeListener (this);
+    transportBar.setEdit (edit.get());
+
+    lastModified = false;
+    resized();
+    updateTitle();
+    transportBar.setSessionName (getProjectName(), false);
+
+    if (AppSettings::get() != nullptr && ! selfTestMode)
+        AppSettings::get()->addRecentProject (projectFile);
+
+    commandManager.commandStatusChanged();
+}
+
+void MainComponent::showStartScreen()
+{
+    if (edit != nullptr)
+        edit->getTransport().stop (false, false);
+
+    startScreen.refresh();
+    startScreen.setBackButtonVisible (edit != nullptr);
+    startScreen.setVisible (true);
+    resized();
+    startScreen.grabNameFocus();
+}
+
+void MainComponent::openStartupProject (const juce::String& commandLine)
+{
+    auto arg = commandLine.unquoted().trim();
+
+    if (arg.endsWithIgnoreCase (".docart") && juce::File::isAbsolutePath (arg) && juce::File (arg).existsAsFile())
+        if (openProjectFile (juce::File (arg)))
+            return;
+
+    showStartScreen();
+}
+
+bool MainComponent::createSession (const VocalSession::Settings& settings, juce::File parentFolder)
+{
+    auto legalName = juce::File::createLegalFileName (settings.name.trim());
+
+    if (legalName.isEmpty())
+        legalName = "Session";
+
+    if (parentFolder == juce::File())
+        parentFolder = AppSettings::getProjectsFolder();
+
+    parentFolder.createDirectory();
+    auto folder = parentFolder.getChildFile (legalName);
+
+    if (folder.exists())
+        folder = folder.getNonexistentSibling (true);
+
+    if (! folder.createDirectory())
+    {
+        showInfo ("Nouvelle session", "Impossible de créer le dossier :\n"_fr + folder.getFullPathName(), juce::MessageBoxIconType::WarningIcon);
+        return false;
+    }
+
+    folder.getChildFile ("Audio").createDirectory();
+    auto file = folder.getChildFile (folder.getFileName() + ".docart");
+    auto newEdit = EditHelpers::createEditForFile (engine, file, false);
+
+    if (newEdit == nullptr)
+    {
+        showInfo ("Nouvelle session", "La session n'a pas pu être créée."_fr, juce::MessageBoxIconType::WarningIcon);
+        return false;
+    }
+
+    VocalSession::createTemplate (*newEdit, settings);
+    newEdit->getUndoManager().clearUndoHistory();
+    setEdit (std::move (newEdit), file);
+
+    te::EditFileOperations (*edit).save (false, true, false);
+    showMessage ("Session « "_fr + getProjectName() + " » créée : glisse ton beat sur la piste Beat."_fr);
+    return true;
+}
+
+bool MainComponent::openProjectFile (const juce::File& file)
+{
+    if (! file.existsAsFile())
+    {
+        showInfo ("Ouvrir", "Cette session est introuvable :\n" + file.getFullPathName(), juce::MessageBoxIconType::WarningIcon);
+        return false;
+    }
+
+    auto newEdit = EditHelpers::createEditForFile (engine, file, true);
+
+    if (newEdit == nullptr)
+    {
+        showInfo ("Ouvrir", "Cette session n'a pas pu être ouverte :\n"_fr + file.getFullPathName(), juce::MessageBoxIconType::WarningIcon);
+        return false;
+    }
+
+    setEdit (std::move (newEdit), file);
+    showMessage ("Session ouverte : " + getProjectName());
+
+    juce::Timer::callAfterDelay (60, [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp != nullptr && sp->arrangeView != nullptr && EditHelpers::getProjectEnd (*sp->edit) > 1_tp)
+            sp->arrangeView->zoomToFitProject();
+    });
+
+    return true;
+}
+
+void MainComponent::openProjectWithPrompt (const juce::File& file)
+{
+    if (file == projectFile && edit != nullptr)
+    {
+        startScreen.setVisible (false);
+        resized();
+        return;
+    }
+
+    maybeSaveChanges ([sp = juce::Component::SafePointer<MainComponent> (this), file] (bool proceed)
+    {
+        if (sp != nullptr && proceed)
+            sp->openProjectFile (file);
+    });
+}
+
+void MainComponent::saveCurrentProject()
+{
+    if (edit == nullptr)
+        return;
+
+    te::EditFileOperations (*edit).save (true, true, false, [sp = juce::Component::SafePointer<MainComponent> (this)] (bool ok)
+    {
+        if (sp != nullptr)
+        {
+            sp->showMessage (ok ? "Session enregistrée"_fr : "La session n'a pas pu être enregistrée !"_fr);
+            sp->updateTitle();
+        }
+    });
+}
+
+void MainComponent::saveCurrentProjectAs()
+{
+    if (edit == nullptr)
+        return;
+
+    askForText ("Enregistrer sous", "Nom de la copie de la session :", getProjectName() + " copie", "Enregistrer",
+                [sp = juce::Component::SafePointer<MainComponent> (this)] (juce::String name)
+    {
+        if (sp == nullptr || sp->edit == nullptr || name.isEmpty())
+            return;
+
+        auto folder = AppSettings::getProjectsFolder().getChildFile (juce::File::createLegalFileName (name));
+
+        if (folder.exists())
+            folder = folder.getNonexistentSibling (true);
+
+        if (! folder.createDirectory())
+        {
+            showInfo ("Enregistrer sous", "Impossible de créer le dossier :\n"_fr + folder.getFullPathName(), juce::MessageBoxIconType::WarningIcon);
+            return;
+        }
+
+        // On copie les sons de la session, puis la session elle-même
+        auto oldAudio = sp->getProjectFolder().getChildFile ("Audio");
+
+        if (oldAudio.isDirectory())
+            oldAudio.copyDirectoryTo (folder.getChildFile ("Audio"));
+        else
+            folder.getChildFile ("Audio").createDirectory();
+
+        auto newFile = folder.getChildFile (folder.getFileName() + ".docart");
+        sp->edit->flushState();
+
+        if (! te::EditFileOperations (*sp->edit).writeToFile (newFile, false))
+        {
+            showInfo ("Enregistrer sous", "La copie n'a pas pu être enregistrée."_fr, juce::MessageBoxIconType::WarningIcon);
+            return;
+        }
+
+        sp->edit->resetChangedStatus();
+        sp->openProjectFile (newFile);
+        sp->showMessage ("Session enregistrée sous : "_fr + newFile.getFullPathName());
+    });
+}
+
+void MainComponent::askToOpenProject()
+{
+    maybeSaveChanges ([sp = juce::Component::SafePointer<MainComponent> (this)] (bool proceed)
+    {
+        if (sp == nullptr || ! proceed)
+            return;
+
+        auto folder = AppSettings::getProjectsFolder();
+        folder.createDirectory();
+
+        sp->fileChooser = std::make_unique<juce::FileChooser> ("Ouvrir une session DOC ART STUDIO", folder, "*.docart");
+        sp->fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                      [sp] (const juce::FileChooser& fc)
+                                      {
+                                          if (sp != nullptr && fc.getResult().existsAsFile())
+                                              sp->openProjectFile (fc.getResult());
+                                      });
+    });
+}
+
+void MainComponent::maybeSaveChanges (std::function<void (bool)> callback)
+{
+    if (edit == nullptr || ! edit->hasChangedSinceSaved())
+    {
+        callback (true);
+        return;
+    }
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                    .withTitle ("Enregistrer les modifications ?")
+                                    .withMessage ("La session « "_fr + getProjectName() + " » a été modifiée.\nVeux-tu enregistrer les modifications ?"_fr)
+                                    .withButton ("Enregistrer", 1)
+                                    .withButton ("Ne pas enregistrer", 2)
+                                    .withButton ("Annuler", 0)
+                                    .withAssociatedComponent (this),
+                                  [sp = juce::Component::SafePointer<MainComponent> (this), callback] (int result)
+                                  {
+                                      if (sp == nullptr)
+                                          return;
+
+                                      if (result == 1)
+                                      {
+                                          te::EditFileOperations (*sp->edit).save (true, true, false);
+                                          callback (true);
+                                      }
+                                      else
+                                      {
+                                          callback (result == 2);
+                                      }
+                                  });
+}
+
+void MainComponent::tryToQuit (std::function<void()> quitNow)
+{
+    if (edit != nullptr && edit->getTransport().isRecording())
+        edit->getTransport().stop (false, false);
+
+    maybeSaveChanges ([quitNow] (bool proceed)
+    {
+        if (proceed)
+            quitNow();
+    });
+}
+
+//==============================================================================
+// Import du beat
+//==============================================================================
+void MainComponent::importBeatWithChooser()
+{
+    if (edit == nullptr)
+        return;
+
+    fileChooser = std::make_unique<juce::FileChooser> ("Choisis ton beat",
+                                                       juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                       EditHelpers::getImportWildcard());
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [sp = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
+    {
+        if (sp == nullptr || sp->edit == nullptr || ! fc.getResult().existsAsFile())
+            return;
+
+        auto files = juce::StringArray (fc.getResult().getFullPathName());
+        auto beat = VocalSession::findTrack (*sp->edit, VocalSession::Role::beat);
+
+        if (beat == nullptr || beat->getClips().isEmpty())
+        {
+            sp->importFiles (files, beat, 0_tp, false);
+            return;
+        }
+
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                        .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                        .withTitle ("Importer le beat")
+                                        .withMessage ("La piste Beat contient déjà un son. Que veux-tu faire ?"_fr)
+                                        .withButton ("Remplacer le beat", 1)
+                                        .withButton ("Ajouter sur une piste en plus", 2)
+                                        .withButton ("Annuler", 0)
+                                        .withAssociatedComponent (sp.getComponent()),
+                                      [sp, files] (int result)
+                                      {
+                                          if (sp == nullptr || sp->edit == nullptr || result == 0)
+                                              return;
+
+                                          auto beatTrack = VocalSession::findTrack (*sp->edit, VocalSession::Role::beat);
+
+                                          if (result == 1)
+                                          {
+                                              sp->importFiles (files, beatTrack, 0_tp, true);
+                                          }
+                                          else
+                                          {
+                                              auto extra = sp->edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, beatTrack), nullptr, true);
+
+                                              if (extra != nullptr)
+                                              {
+                                                  extra->setColour (VocalSession::getRoleColour (VocalSession::Role::beat).darker (0.25f));
+                                                  sp->importFiles (files, extra.get(), 0_tp, false);
+                                              }
+                                          }
+                                      });
+    });
+}
+
+void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition time, bool replaceExisting)
+{
+    if (edit == nullptr || files.isEmpty())
+        return;
+
+    const bool projectWasEmpty = EditHelpers::getProjectEnd (*edit) <= 0_tp;
+    auto beat = VocalSession::findTrack (*edit, VocalSession::Role::beat);
+
+    if (target == nullptr)
+        target = beat;
+
+    if (target == nullptr)
+    {
+        target = EditHelpers::addAudioTrack (*edit, nullptr, "Beat");
+
+        if (target != nullptr)
+        {
+            VocalSession::setRole (*target, VocalSession::Role::beat);
+            target->setColour (VocalSession::getRoleColour (VocalSession::Role::beat));
+            beat = target;
+        }
+    }
+
+    if (target == nullptr)
+        return;
+
+    edit->getUndoManager().beginNewTransaction ("Importer");
+
+    if (replaceExisting)
+        for (auto c : target->getClips())
+            c->removeFromParent();
+
+    juce::StringArray failures;
+    juce::File firstImported;
+    te::AudioTrack* track = target;
+    int numImported = 0;
+
+    for (auto& path : files)
+    {
+        juce::File f (path);
+
+        if (! EditHelpers::isAudioFile (f))
+        {
+            failures.add (f.getFileName());
+            continue;
+        }
+
+        auto prepared = EditHelpers::prepareAudioFileForProject (engine, f, getProjectFolder());
+
+        if (prepared == juce::File())
+        {
+            failures.add (f.getFileName());
+            continue;
+        }
+
+        // Les fichiers suivants (pistes séparées du beat...) vont sur de nouvelles pistes juste en dessous
+        if (numImported > 0)
+        {
+            auto extra = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, track), nullptr, true);
+
+            if (extra == nullptr)
+            {
+                failures.add (f.getFileName());
+                continue;
+            }
+
+            extra->setName (f.getFileNameWithoutExtension());
+            extra->setColour (EditHelpers::getTrackColour (*target).darker (0.25f));
+            track = extra.get();
+        }
+
+        if (EditHelpers::insertAudioFile (*track, prepared, time) != nullptr)
+        {
+            if (numImported == 0)
+                firstImported = f;
+
+            ++numImported;
+        }
+        else
+        {
+            failures.add (f.getFileName());
+        }
+    }
+
+    if (numImported > 0)
+    {
+        showMessage (numImported > 1 ? juce::String (numImported) + " fichiers importés"_fr
+                                     : "« "_fr + firstImported.getFileName() + " » importé sur la piste "_fr + target->getName());
+
+        if (projectWasEmpty && arrangeView != nullptr)
+            juce::Timer::callAfterDelay (50, [sp = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (sp != nullptr && sp->arrangeView != nullptr)
+                    sp->arrangeView->zoomToFitProject();
+            });
+
+        if (target == beat)
+            offerTempoFromFileName (firstImported);
+    }
+
+    if (! failures.isEmpty())
+        showInfo ("Importation", "Ces fichiers n'ont pas pu être importés :\n\n"_fr + failures.joinIntoString ("\n"),
+                  juce::MessageBoxIconType::WarningIcon);
+}
+
+void MainComponent::offerTempoFromFileName (const juce::File& original)
+{
+    if (edit == nullptr)
+        return;
+
+    const double bpm = VocalSession::findBpmInFileName (original.getFileNameWithoutExtension());
+    const double current = EditHelpers::getBpm (*edit);
+
+    if (bpm <= 0.0 || std::abs (bpm - current) < 0.01)
+        return;
+
+    auto apply = [sp = juce::Component::SafePointer<MainComponent> (this), bpm]
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        sp->edit->getUndoManager().beginNewTransaction ("Tempo");
+        EditHelpers::setBpm (*sp->edit, bpm);
+        VocalSession::updateDelayTime (*sp->edit);
+        sp->showMessage ("Tempo du projet : "_fr + juce::String (bpm, 2) + " BPM (lu dans le nom du beat)");
+    };
+
+    if (selfTestMode)
+    {
+        apply();
+        return;
+    }
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                    .withTitle ("Tempo du beat")
+                                    .withMessage ("Le nom du fichier indique "_fr + juce::String (bpm, 2) + " BPM, et le projet est à "_fr
+                                                    + juce::String (current, 2) + " BPM.\n\nMettre le projet à "_fr + juce::String (bpm, 2)
+                                                    + " BPM ? La grille et le métronome suivront ton beat."_fr)
+                                    .withButton ("Oui, " + juce::String (bpm, 2) + " BPM", 1)
+                                    .withButton ("Non", 0)
+                                    .withAssociatedComponent (this),
+                                  [apply] (int result) { if (result == 1) apply(); });
+}
+
+void MainComponent::askForTempo()
+{
+    if (edit == nullptr)
+        return;
+
+    askForText ("Tempo", "Tempo du projet en BPM (ex. 98 ou 102.5) :", juce::String (EditHelpers::getBpm (*edit), 2), "OK",
+                [sp = juce::Component::SafePointer<MainComponent> (this)] (juce::String text)
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        const double bpm = text.replaceCharacter (',', '.').getDoubleValue();
+
+        if (bpm < 40.0 || bpm > 240.0)
+        {
+            showInfo ("Tempo", "Le tempo doit être entre 40 et 240 BPM."_fr, juce::MessageBoxIconType::WarningIcon);
+            return;
+        }
+
+        sp->edit->getUndoManager().beginNewTransaction ("Tempo");
+        EditHelpers::setBpm (*sp->edit, bpm);
+        VocalSession::updateDelayTime (*sp->edit);
+        sp->showMessage ("Tempo : " + juce::String (bpm, 2) + " BPM");
+    });
+}
+
+void MainComponent::showKeyMenu()
+{
+    if (edit == nullptr)
+        return;
+
+    juce::PopupMenu m;
+    const auto notes = VocalSession::getNoteNames();
+    const int root = VocalSession::getKeyRoot (*edit);
+    const bool minor = VocalSession::isMinor (*edit);
+
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        const bool isMinorMode = mode == 0;
+        m.addSectionHeader (isMinorMode ? "Mineur" : "Majeur");
+
+        for (int i = 0; i < notes.size(); ++i)
+            m.addItem (VocalSession::getKeyName (i, isMinorMode), true, i == root && isMinorMode == minor,
+                       [sp = juce::Component::SafePointer<MainComponent> (this), i, isMinorMode]
+                       {
+                           if (sp == nullptr || sp->edit == nullptr)
+                               return;
+
+                           sp->edit->getUndoManager().beginNewTransaction ("Tonalité"_fr);
+                           VocalSession::setKey (*sp->edit, i, isMinorMode);
+                           sp->showMessage ("Tonalité : "_fr + VocalSession::getKeyName (i, isMinorMode));
+                       });
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+//==============================================================================
+// Fenêtres
+//==============================================================================
+void MainComponent::showStudioSetup()
+{
+    showPanelWindow ("Configuration du studio", new StudioSetupPanel (engine), this);
+}
+
+void MainComponent::showAbout()
+{
+    showInfo ("DOC ART STUDIO",
+              "Le studio voix de DOC ART.\n\n"_fr
+              + VocalSession::getStageText() + "\nVersion " JUCE_APPLICATION_VERSION_STRING " (fabrication "
+              + juce::String (DOCART_BUILD_NUMBER) + ")\n\n"
+              "Moteur audio : Tracktion Engine (GPL v3) et JUCE (AGPL v3).\n"
+              "Police : Inter (SIL Open Font License).\n"
+              "Logiciel libre sous licence GPL v3.");
+}
+
+void MainComponent::showMessage (const juce::String& m)
+{
+    statusBar.showMessage (m);
+}
+
+void MainComponent::updateTitle()
+{
+    const bool modified = edit != nullptr && edit->hasChangedSinceSaved();
+    auto title = juce::String ("DOC ART STUDIO");
+
+    if (edit != nullptr)
+        title << "  -  " << getProjectName() << (modified ? " *" : "");
+
+    if (title != lastTitle)
+    {
+        lastTitle = title;
+
+        if (onTitleChanged)
+            onTitleChanged (title);
+    }
+
+    if (modified != lastModified)
+    {
+        lastModified = modified;
+        transportBar.setSessionName (getProjectName(), modified);
+    }
+}
+
+void MainComponent::timerCallback()
+{
+    updateTitle();
+}
+
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    commandManager.commandStatusChanged();
+}
+
+//==============================================================================
+// Glisser-déposer sur la fenêtre (hors de la zone des pistes)
+//==============================================================================
+bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension (".docart") || (edit != nullptr && EditHelpers::isAudioFile (juce::File (f))))
+            return true;
+
+    return false;
+}
+
+void MainComponent::filesDropped (const juce::StringArray& files, int, int)
+{
+    for (auto& f : files)
+    {
+        if (juce::File (f).hasFileExtension (".docart"))
+        {
+            openProjectWithPrompt (juce::File (f));
+            return;
+        }
+    }
+
+    if (edit != nullptr)
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this), files]
+        {
+            if (sp != nullptr && sp->edit != nullptr)
+                sp->importFiles (files, nullptr, 0_tp, false);
+        });
+}
+
+//==============================================================================
+// Commandes, raccourcis et menus
+//==============================================================================
+void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
+{
+    using namespace CommandIDs;
+    const juce::CommandID ids[] = { newSession, openSession, saveSession, saveSessionAs, showSessionFolder, goHome, importBeat,
+                                    undo, redo, deleteSelection,
+                                    playStop, stop, goToStart,
+                                    setTempo, setKey,
+                                    zoomIn, zoomOut, zoomToFit,
+                                    studioSetup, about };
+    c.addArray (ids, juce::numElementsInArray (ids));
+}
+
+void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
+{
+    using namespace CommandIDs;
+    const auto cmd = juce::ModifierKeys::commandModifier;
+    const auto shift = juce::ModifierKeys::shiftModifier;
+    const bool hasEdit = edit != nullptr;
+    const bool working = hasEdit && ! startScreen.isVisible();
+
+    switch (id)
+    {
+        case newSession:        info.setInfo ("Nouvelle session voix...", "Créer une nouvelle session"_fr, "Fichier", 0);
+                                info.addDefaultKeypress ('n', cmd); break;
+        case openSession:       info.setInfo ("Ouvrir une session...", "Ouvrir une session", "Fichier", 0);
+                                info.addDefaultKeypress ('o', cmd); break;
+        case saveSession:       info.setInfo ("Enregistrer", "Enregistrer la session", "Fichier", 0);
+                                info.addDefaultKeypress ('s', cmd); info.setActive (hasEdit); break;
+        case saveSessionAs:     info.setInfo ("Enregistrer sous...", "Enregistrer une copie de la session", "Fichier", 0);
+                                info.addDefaultKeypress ('s', cmd | shift); info.setActive (hasEdit); break;
+        case showSessionFolder: info.setInfo ("Afficher le dossier de la session", "Ouvrir le dossier de la session", "Fichier", 0);
+                                info.setActive (hasEdit); break;
+        case goHome:            info.setInfo ("Accueil", "Écran d'accueil : nouvelle session, sessions récentes"_fr, "Fichier", 0); break;
+        case importBeat:        info.setInfo ("Importer le beat...", "WAV, MP3, AIFF, M4A, FLAC...", "Fichier", 0);
+                                info.addDefaultKeypress ('i', cmd); info.setActive (hasEdit); break;
+
+        case undo:              info.setInfo ("Annuler", "Annuler", "Édition"_fr, 0);
+                                info.addDefaultKeypress ('z', cmd);
+                                info.setActive (working && edit->getUndoManager().canUndo()); break;
+        case redo:              info.setInfo ("Rétablir"_fr, "Rétablir"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('z', cmd | shift);
+                               #if ! JUCE_MAC
+                                info.addDefaultKeypress ('y', cmd);
+                               #endif
+                                info.setActive (working && edit->getUndoManager().canRedo()); break;
+        case deleteSelection:   info.setInfo ("Supprimer", "Supprimer les clips sélectionnés"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
+                                info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
+                                info.setActive (working && ! EditHelpers::getSelectedClips (selectionManager).isEmpty()); break;
+
+        case playStop:          info.setInfo ("Lecture / Stop", "Lecture / Stop", "Transport", 0);
+                                info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
+                                info.setActive (working); break;
+        case stop:              info.setInfo ("Stop", "Stop", "Transport", 0);
+                                info.addDefaultKeypress (juce::KeyPress::numberPad0, 0); info.setActive (working); break;
+        case goToStart:         info.setInfo ("Revenir au début"_fr, "Revenir au début"_fr, "Transport", 0);
+                                info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
+                                info.addDefaultKeypress (juce::KeyPress::numberPadDecimalPoint, 0);
+                                info.addDefaultKeypress (',', 0); info.setActive (working); break;
+
+        case setTempo:          info.setInfo ("Tempo...", "Changer le tempo du projet", "Projet", 0); info.setActive (hasEdit); break;
+        case setKey:            info.setInfo ("Tonalité..."_fr, "Changer la tonalité du morceau"_fr, "Projet", 0); info.setActive (hasEdit); break;
+
+        case zoomIn:            info.setInfo ("Zoom avant", "Zoom avant", "Affichage", 0);
+                                info.addDefaultKeypress ('h', 0); info.setActive (working); break;
+        case zoomOut:           info.setInfo ("Zoom arrière"_fr, "Zoom arrière"_fr, "Affichage", 0);
+                                info.addDefaultKeypress ('g', 0); info.setActive (working); break;
+        case zoomToFit:         info.setInfo ("Voir toute la session", "Adapter le zoom à la session"_fr, "Affichage", 0);
+                                info.addDefaultKeypress ('f', shift); info.setActive (working); break;
+
+        case studioSetup:       info.setInfo ("Configuration du studio...", "Carte son, entrées et sorties"_fr, "Studio", 0); break;
+        case about:             info.setInfo ("À propos de DOC ART STUDIO"_fr, "À propos"_fr, "Aide", 0); break;
+        default: break;
+    }
+}
+
+bool MainComponent::perform (const InvocationInfo& info)
+{
+    using namespace CommandIDs;
+
+    switch (info.commandID)
+    {
+        case newSession:
+            maybeSaveChanges ([sp = juce::Component::SafePointer<MainComponent> (this)] (bool proceed)
+            {
+                if (sp != nullptr && proceed)
+                    sp->showStartScreen();
+            });
+            return true;
+
+        case openSession:       askToOpenProject(); return true;
+        case goHome:            showStartScreen(); return true;
+        case studioSetup:       showStudioSetup(); return true;
+        case about:             showAbout(); return true;
+        default: break;
+    }
+
+    if (edit == nullptr)
+        return false;
+
+    auto& transport = edit->getTransport();
+    auto& vs = arrangeView->getViewState();
+
+    switch (info.commandID)
+    {
+        case saveSession:       saveCurrentProject(); break;
+        case saveSessionAs:     saveCurrentProjectAs(); break;
+        case showSessionFolder: getProjectFolder().revealToUser(); break;
+        case importBeat:        importBeatWithChooser(); break;
+
+        case undo:              transport.stop (false, false); edit->getUndoManager().undo(); break;
+        case redo:              transport.stop (false, false); edit->getUndoManager().redo(); break;
+        case deleteSelection:   EditHelpers::deleteSelectedClips (*edit, selectionManager); break;
+
+        case playStop:
+            if (transport.isPlaying())
+                transport.stop (false, false);
+            else
+                transport.play (false);
+            break;
+
+        case stop:
+            if (transport.isPlaying())
+                transport.stop (false, false);
+            else
+                transport.setPosition (0_tp);
+            break;
+
+        case goToStart:
+            transport.setPosition (0_tp);
+            arrangeView->scrollToPlayhead();
+            break;
+
+        case setTempo:          askForTempo(); break;
+        case setKey:            showKeyMenu(); break;
+
+        case zoomIn:            vs.zoom (1.5, vs.timeToX (transport.getPosition())); break;
+        case zoomOut:           vs.zoom (1.0 / 1.5, vs.timeToX (transport.getPosition())); break;
+        case zoomToFit:         arrangeView->zoomToFitProject(); break;
+        default:                return false;
+    }
+
+    commandManager.commandStatusChanged();
+    return true;
+}
+
+juce::StringArray MainComponent::getMenuBarNames()
+{
+    return { "Fichier", "Édition"_fr, "Transport", "Projet", "Affichage", "Studio", "Aide" };
+}
+
+juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
+{
+    using namespace CommandIDs;
+    juce::PopupMenu m;
+    auto* cm = &commandManager;
+
+    switch (index)
+    {
+        case 0:
+        {
+            m.addCommandItem (cm, newSession);
+            m.addCommandItem (cm, openSession);
+
+            juce::PopupMenu recent;
+
+            for (auto& path : AppSettings::get()->getRecentProjects())
+            {
+                juce::File f (path);
+
+                if (f.existsAsFile())
+                    recent.addItem (f.getFileNameWithoutExtension(), [sp = juce::Component::SafePointer<MainComponent> (this), f]
+                    {
+                        if (sp != nullptr)
+                            sp->openProjectWithPrompt (f);
+                    });
+            }
+
+            m.addSubMenu ("Sessions récentes"_fr, recent, recent.getNumItems() > 0);
+            m.addCommandItem (cm, goHome);
+            m.addSeparator();
+            m.addCommandItem (cm, saveSession);
+            m.addCommandItem (cm, saveSessionAs);
+            m.addCommandItem (cm, showSessionFolder);
+            m.addSeparator();
+            m.addCommandItem (cm, importBeat);
+           #if ! JUCE_MAC
+            m.addSeparator();
+            m.addCommandItem (cm, juce::StandardApplicationCommandIDs::quit);
+           #endif
+            break;
+        }
+
+        case 1:
+            m.addCommandItem (cm, undo);
+            m.addCommandItem (cm, redo);
+            m.addSeparator();
+            m.addCommandItem (cm, deleteSelection);
+            break;
+
+        case 2:
+            m.addCommandItem (cm, playStop);
+            m.addCommandItem (cm, stop);
+            m.addCommandItem (cm, goToStart);
+            break;
+
+        case 3:
+            m.addCommandItem (cm, setTempo);
+            m.addCommandItem (cm, setKey);
+            break;
+
+        case 4:
+            m.addCommandItem (cm, zoomIn);
+            m.addCommandItem (cm, zoomOut);
+            m.addCommandItem (cm, zoomToFit);
+            break;
+
+        case 5:
+            m.addCommandItem (cm, studioSetup);
+            break;
+
+        case 6:
+            m.addCommandItem (cm, about);
+            break;
+
+        default:
+            break;
+    }
+
+    return m;
+}
