@@ -1,0 +1,167 @@
+// =============================================================================
+//  DOC ART STUDIO - le DAW de DOC ART
+//  Point de départ du programme : fenêtre principale, moteur audio, menus.
+// =============================================================================
+
+#include "MainComponent.h"
+
+//==============================================================================
+class MainWindow  : public juce::DocumentWindow
+{
+public:
+    MainWindow (te::Engine& engine, juce::ApplicationCommandManager& cm, DocArtUIBehaviour& ui, const juce::String& commandLine)
+        : juce::DocumentWindow ("DOC ART STUDIO", Theme::bg, juce::DocumentWindow::allButtons)
+    {
+        setUsingNativeTitleBar (true);
+
+        main = new MainComponent (engine, cm, ui);
+        main->onTitleChanged = [this] (const juce::String& t) { setName (t); };
+        setContentOwned (main, true);
+
+        cm.registerAllCommandsForTarget (main);
+        cm.registerAllCommandsForTarget (juce::JUCEApplication::getInstance());
+        cm.setFirstCommandTarget (main);
+        addKeyListener (cm.getKeyMappings());
+
+       #if JUCE_MAC
+        juce::PopupMenu appleMenu;
+        appleMenu.addCommandItem (&cm, CommandIDs::about);
+        appleMenu.addSeparator();
+        appleMenu.addCommandItem (&cm, CommandIDs::studioSetup);
+        appleMenu.addCommandItem (&cm, CommandIDs::pluginManager);
+        juce::MenuBarModel::setMacMainMenu (main, &appleMenu);
+       #endif
+
+        setResizable (true, false);
+        setResizeLimits (1000, 640, 10000, 10000);
+
+        auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr
+                      ? juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt()
+                      : juce::Rectangle<int> (0, 0, 1440, 900);
+
+        centreWithSize (juce::jmin (1500, area.getWidth() - 40), juce::jmin (940, area.getHeight() - 40));
+        setVisible (true);
+
+        if (commandLine.contains ("--selftest"))
+            startSelfTest (commandLine);
+        else
+            main->openStartupProject (commandLine);
+    }
+
+    /** --selftest [dossier] : test automatique, utilisé par la fabrication sur GitHub. */
+    void startSelfTest (const juce::String& commandLine)
+    {
+        auto args = juce::StringArray::fromTokens (commandLine, true);
+        auto index = args.indexOf ("--selftest");
+        auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DocArtStudioSelfTest");
+
+        if (index >= 0 && index + 1 < args.size())
+        {
+            auto path = args[index + 1].unquoted();
+
+            if (juce::File::isAbsolutePath (path))
+                folder = juce::File (path);
+        }
+
+        juce::Timer::callAfterDelay (500, [this, folder]
+        {
+            main->runSelfTest (folder, [] (bool ok, juce::String report)
+            {
+                std::cout << report << std::endl;
+                juce::JUCEApplication::getInstance()->setApplicationReturnValue (ok ? 0 : 1);
+                juce::JUCEApplication::getInstance()->quit();
+            });
+        });
+    }
+
+    ~MainWindow() override
+    {
+       #if JUCE_MAC
+        juce::MenuBarModel::setMacMainMenu (nullptr);
+       #endif
+    }
+
+    MainComponent& getMainComponent()   { return *main; }
+
+    void closeButtonPressed() override
+    {
+        juce::JUCEApplication::getInstance()->systemRequestedQuit();
+    }
+
+private:
+    MainComponent* main = nullptr;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)
+};
+
+//==============================================================================
+class DocArtApplication  : public juce::JUCEApplication
+{
+public:
+    DocArtApplication() = default;
+
+    const juce::String getApplicationName() override       { return "DOC ART STUDIO"; }
+    const juce::String getApplicationVersion() override    { return DOCART_VERSION; }
+    bool moreThanOneInstanceAllowed() override             { return true; }   // nécessaire pour la recherche des plugins
+
+    void initialise (const juce::String& commandLine) override
+    {
+        // Lancé comme "chercheur de plugins" : ce processus ne fait que ça
+        if (te::PluginManager::startChildProcessPluginScan (commandLine))
+            return;
+
+        settings = std::make_unique<AppSettings>();
+        installFrenchTranslations();
+
+        lookAndFeel = std::make_unique<DocArtLookAndFeel>();
+        juce::LookAndFeel::setDefaultLookAndFeel (lookAndFeel.get());
+
+        auto ui = std::make_unique<DocArtUIBehaviour>();
+        uiBehaviour = ui.get();
+        engine = std::make_unique<te::Engine> (getApplicationName(), std::move (ui), std::make_unique<DocArtEngineBehaviour>());
+
+        commandManager = std::make_unique<juce::ApplicationCommandManager>();
+        mainWindow = std::make_unique<MainWindow> (*engine, *commandManager, *uiBehaviour, commandLine);
+    }
+
+    void shutdown() override
+    {
+        mainWindow = nullptr;
+        commandManager = nullptr;
+        engine = nullptr;
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        lookAndFeel = nullptr;
+        settings = nullptr;
+    }
+
+    void systemRequestedQuit() override
+    {
+        if (mainWindow == nullptr)
+        {
+            quit();
+            return;
+        }
+
+        mainWindow->getMainComponent().tryToQuit ([] { juce::JUCEApplication::getInstance()->quit(); });
+    }
+
+    void anotherInstanceStarted (const juce::String& commandLine) override
+    {
+        // Double-clic sur un fichier .docart dans le Finder / l'Explorateur
+        auto arg = commandLine.unquoted().trim();
+
+        if (mainWindow != nullptr && arg.endsWithIgnoreCase (".docart") && juce::File::isAbsolutePath (arg))
+            mainWindow->getMainComponent().openProjectWithPrompt (juce::File (arg));
+    }
+
+private:
+    std::unique_ptr<AppSettings> settings;
+    std::unique_ptr<DocArtLookAndFeel> lookAndFeel;
+    std::unique_ptr<te::Engine> engine;
+    DocArtUIBehaviour* uiBehaviour = nullptr;
+    std::unique_ptr<juce::ApplicationCommandManager> commandManager;
+    std::unique_ptr<MainWindow> mainWindow;
+};
+
+//==============================================================================
+START_JUCE_APPLICATION (DocArtApplication)

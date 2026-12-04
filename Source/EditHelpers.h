@@ -1,0 +1,660 @@
+#pragma once
+
+#include "EngineSetup.h"
+
+//==============================================================================
+// Petites fonctions utiles pour travailler sur le projet (pistes, entrées, clips, plugins...)
+//==============================================================================
+namespace EditHelpers
+{
+    //==============================================================================
+    // Pistes
+    inline juce::Array<te::AudioTrack*> getTracks (te::Edit& edit)
+    {
+        return te::getAudioTracks (edit);
+    }
+
+    inline juce::Colour getTrackColour (te::Track& t)
+    {
+        auto c = t.getColour();
+
+        if (c.getAlpha() == 0)
+            c = Theme::trackColour (juce::jmax (0, getTracks (t.edit).indexOf (dynamic_cast<te::AudioTrack*> (&t))));
+
+        return c;
+    }
+
+    inline te::AudioTrack* addAudioTrack (te::Edit& edit, te::SelectionManager* sm, const juce::String& name = {})
+    {
+        auto tracks = getTracks (edit);
+        te::Track* preceding = tracks.isEmpty() ? nullptr : tracks.getLast();
+
+        auto track = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, preceding), sm, true);
+
+        if (track == nullptr)
+            return nullptr;
+
+        track->setName (name.isNotEmpty() ? name : ("Audio " + juce::String (tracks.size() + 1)));
+        track->setColour (Theme::trackColour (tracks.size()));
+        return track.get();
+    }
+
+    //==============================================================================
+    // Création et ouverture des projets
+    /** Tracktion écrit les chemins des sons relativement au fichier du projet ("../Audio/x.wav").
+        On les retrouve de la même façon (et on accepte aussi les chemins "Audio/x.wav"). */
+    inline juce::File resolveProjectPath (const juce::File& editFile, const juce::String& path)
+    {
+        if (path.isEmpty())
+            return {};
+
+        if (juce::File::isAbsolutePath (path))
+            return juce::File (path);
+
+        auto relativeToFile = editFile.getChildFile (path);
+
+        if (relativeToFile.exists())
+            return relativeToFile;
+
+        auto besideFile = editFile.getSiblingFile (path);
+
+        if (besideFile.exists())
+            return besideFile;
+
+        return relativeToFile;
+    }
+
+    /** Crée (ou charge) le projet lié à un fichier .docart. */
+    inline std::unique_ptr<te::Edit> createEditForFile (te::Engine& engine, const juce::File& editFile, bool loadExisting)
+    {
+        juce::ValueTree state;
+        te::ProjectItemID id;
+
+        if (loadExisting)
+        {
+            state = te::loadEditFromFile (engine, editFile, te::ProjectItemID {});
+
+            if (! state.isValid())
+                return {};
+
+            id = te::ProjectItemID::fromProperty (state, te::IDs::projectID);
+
+            if (! id.isValid())
+                id = te::ProjectItemID::createNewID (te::ProjectID {});
+        }
+        else
+        {
+            id = te::ProjectItemID::createNewID (te::ProjectID {});
+            state = te::loadEditFromFile (engine, {}, id);
+        }
+
+        te::Edit::Options options { engine, state, id };
+        options.role = te::Edit::forEditing;
+        options.editFileRetriever = [editFile] { return editFile; };
+        options.filePathResolver = [editFile] (const juce::String& p) { return resolveProjectPath (editFile, p); };
+        options.numAudioTracks = loadExisting ? 0u : 1u;
+        options.defaultMasterVolumedB = 0.0f;
+
+        return te::Edit::createEdit (std::move (options));
+    }
+
+    //==============================================================================
+    // Entrées audio, armement pour l'enregistrement, écoute de l'entrée
+    inline juce::Array<te::InputDeviceInstance*> getWaveInputs (te::Edit& edit)
+    {
+        juce::Array<te::InputDeviceInstance*> list;
+
+        for (auto in : edit.getAllInputDevices())
+            if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice
+                 && in->getInputDevice().isEnabled())
+                list.add (in);
+
+        return list;
+    }
+
+    inline te::InputDeviceInstance* getTrackInput (te::AudioTrack& t)
+    {
+        for (auto in : t.edit.getAllInputDevices())
+            if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice
+                 && in->getTargets().contains (t.itemID))
+                return in;
+
+        return nullptr;
+    }
+
+    inline juce::String getInputName (te::InputDeviceInstance* in)
+    {
+        if (in == nullptr)
+            return "Aucune entrée"_fr;
+
+        return in->getInputDevice().getAliasOrName();
+    }
+
+    inline void setTrackInput (te::AudioTrack& t, te::InputDeviceInstance* newInput)
+    {
+        auto* um = &t.edit.getUndoManager();
+        bool wasArmed = false;
+
+        for (auto in : t.edit.getAllInputDevices())
+        {
+            if (in->getTargets().contains (t.itemID) && in != newInput)
+            {
+                wasArmed = wasArmed || in->isRecordingEnabled (t.itemID);
+                in->setRecordingEnabled (t.itemID, false);
+                [[maybe_unused]] auto res = in->removeTarget (t.itemID, um);
+            }
+        }
+
+        if (newInput != nullptr && ! newInput->getTargets().contains (t.itemID))
+        {
+            [[maybe_unused]] auto res = newInput->setTarget (t.itemID, false, um, 0);
+
+            if (wasArmed)
+                newInput->setRecordingEnabled (t.itemID, true);
+        }
+    }
+
+    inline bool isArmed (te::AudioTrack& t)
+    {
+        if (auto in = getTrackInput (t))
+            return in->isRecordingEnabled (t.itemID);
+
+        return false;
+    }
+
+    inline void setArmed (te::AudioTrack& t, bool shouldBeArmed)
+    {
+        auto in = getTrackInput (t);
+
+        // Pas encore d'entrée choisie : on prend la première entrée de la carte son
+        if (in == nullptr && shouldBeArmed)
+        {
+            auto inputs = getWaveInputs (t.edit);
+
+            if (! inputs.isEmpty())
+            {
+                setTrackInput (t, inputs.getFirst());
+                in = getTrackInput (t);
+            }
+        }
+
+        if (in != nullptr)
+            in->setRecordingEnabled (t.itemID, shouldBeArmed);
+    }
+
+    inline bool isMonitoring (te::AudioTrack& t)
+    {
+        if (auto in = getTrackInput (t))
+            return in->getInputDevice().getMonitorMode() == te::InputDevice::MonitorMode::on;
+
+        return false;
+    }
+
+    inline void setMonitoring (te::AudioTrack& t, bool shouldMonitor)
+    {
+        auto in = getTrackInput (t);
+
+        if (in == nullptr && shouldMonitor)
+        {
+            auto inputs = getWaveInputs (t.edit);
+
+            if (! inputs.isEmpty())
+            {
+                setTrackInput (t, inputs.getFirst());
+                in = getTrackInput (t);
+            }
+        }
+
+        if (in != nullptr)
+            in->getInputDevice().setMonitorMode (shouldMonitor ? te::InputDevice::MonitorMode::on
+                                                               : te::InputDevice::MonitorMode::automatic);
+    }
+
+    //==============================================================================
+    // Affichage du temps
+    inline juce::String formatBarsBeats (te::Edit& edit, te::TimePosition t)
+    {
+        if (t < 0s)
+            t = 0s;
+
+        auto bb = edit.tempoSequence.toBarsAndBeats (t);
+        const int bar   = bb.bars + 1;
+        const int beat  = bb.getWholeBeats() + 1;
+        const double frac = juce::jlimit (0.0, 0.999999, bb.getFractionalBeats().inBeats());
+        const int sixteenth = (int) (frac * 4.0) + 1;
+        const int ticks = (int) (std::fmod (frac * 4.0, 1.0) * 120.0);
+
+        return juce::String (bar) + " . " + juce::String (beat) + " . " + juce::String (sixteenth)
+                 + " . " + juce::String (ticks).paddedLeft ('0', 3);
+    }
+
+    inline juce::String formatTime (double seconds, bool withMillis = true)
+    {
+        seconds = juce::jmax (0.0, seconds);
+        const auto totalMs = (juce::int64) std::llround (seconds * 1000.0);
+        const auto h  = (int) (totalMs / 3600000);
+        const auto m  = (int) ((totalMs / 60000) % 60);
+        const auto s  = (int) ((totalMs / 1000) % 60);
+        const auto ms = (int) (totalMs % 1000);
+
+        juce::String out;
+
+        if (h > 0)
+            out << h << ":";
+
+        out << juce::String (m).paddedLeft ('0', 2) << ":" << juce::String (s).paddedLeft ('0', 2);
+
+        if (withMillis)
+            out << "." << juce::String (ms).paddedLeft ('0', 3);
+
+        return out;
+    }
+
+    inline double getBpm (te::Edit& edit)
+    {
+        if (auto t = edit.tempoSequence.getTempo (0))
+            return t->getBpm();
+
+        return 120.0;
+    }
+
+    inline void setBpm (te::Edit& edit, double bpm)
+    {
+        if (auto t = edit.tempoSequence.getTempo (0))
+            t->setBpm (juce::jlimit (20.0, 300.0, bpm));
+    }
+
+    inline int getTimeSigNumerator (te::Edit& edit)
+    {
+        if (auto ts = edit.tempoSequence.getTimeSig (0))
+            return juce::jmax (1, ts->numerator.get());
+
+        return 4;
+    }
+
+    inline juce::String getTimeSigText (te::Edit& edit)
+    {
+        if (auto ts = edit.tempoSequence.getTimeSig (0))
+            return ts->getStringTimeSig();
+
+        return "4/4";
+    }
+
+    /** Fin du projet = fin du dernier clip. */
+    inline te::TimePosition getProjectEnd (te::Edit& edit)
+    {
+        te::TimePosition end;
+
+        for (auto t : getTracks (edit))
+            for (auto c : t->getClips())
+                end = juce::jmax (end, c->getPosition().getEnd());
+
+        return end;
+    }
+
+    //==============================================================================
+    // Import de fichiers audio
+    inline bool isPcmFile (const juce::File& f)
+    {
+        auto ext = f.getFileExtension().toLowerCase();
+        return ext == ".wav" || ext == ".aif" || ext == ".aiff";
+    }
+
+    inline juce::String getImportWildcard()
+    {
+        return "*.wav;*.aif;*.aiff;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.caf";
+    }
+
+    inline bool isAudioFile (const juce::File& f)
+    {
+        return f.existsAsFile() && f.hasFileExtension (getImportWildcard().removeCharacters ("*").replace (";", ";"));
+    }
+
+    /** Convertit un fichier (MP3, M4A, FLAC...) en WAV 24 bits, comme le fait Cubase à l'import. */
+    class ConvertToWavJob  : public juce::ThreadWithProgressWindow
+    {
+    public:
+        ConvertToWavJob (te::Engine& e, juce::File src, juce::File dst)
+            : juce::ThreadWithProgressWindow ("Importation de " + src.getFileName() + "...", true, true),
+              engine (e), source (std::move (src)), dest (std::move (dst))
+        {
+        }
+
+        void run() override
+        {
+            auto& fm = engine.getAudioFileFormatManager().readFormatManager;
+            std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (source));
+
+            if (reader == nullptr || reader->lengthInSamples <= 0)
+                return;
+
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (dest);
+
+            if (static_cast<juce::FileOutputStream*> (out.get())->failedToOpen())
+                return;
+
+            auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions()
+                                                      .withSampleRate (reader->sampleRate)
+                                                      .withNumChannels ((int) juce::jlimit (1u, 2u, reader->numChannels))
+                                                      .withBitsPerSample (24));
+
+            if (writer == nullptr)
+                return;
+
+            const int numChans = (int) juce::jlimit (1u, 2u, reader->numChannels);
+            const int blockSize = 65536;
+            juce::AudioBuffer<float> buffer (numChans, blockSize);
+            juce::int64 pos = 0;
+            const auto total = reader->lengthInSamples;
+
+            while (pos < total)
+            {
+                if (threadShouldExit())
+                    return;
+
+                const int num = (int) juce::jmin ((juce::int64) blockSize, total - pos);
+                reader->read (&buffer, 0, num, pos, true, numChans > 1);
+
+                if (! writer->writeFromAudioSampleBuffer (buffer, 0, num))
+                    return;
+
+                pos += num;
+                setProgress ((double) pos / (double) total);
+            }
+
+            writer.reset();
+            ok = true;
+        }
+
+        bool ok = false;
+
+    private:
+        te::Engine& engine;
+        juce::File source, dest;
+    };
+
+    /** Prépare un fichier pour le projet : copie (ou conversion en WAV) dans le dossier Audio du projet.
+        Renvoie le fichier à utiliser, ou un fichier vide si l'import a échoué. */
+    inline juce::File prepareAudioFileForProject (te::Engine& engine, const juce::File& source, const juce::File& projectFolder)
+    {
+        auto audioFolder = projectFolder.getChildFile ("Audio");
+        const bool copyIntoProject = AppSettings::get() == nullptr || AppSettings::get()->getBool ("copyImportedFiles", true);
+
+        if (isPcmFile (source))
+        {
+            if (! copyIntoProject || source.isAChildOf (projectFolder))
+                return source;
+
+            audioFolder.createDirectory();
+            auto dest = audioFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+            return source.copyFileTo (dest) ? dest : source;
+        }
+
+        audioFolder.createDirectory();
+        auto dest = audioFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), ".wav", false);
+
+        ConvertToWavJob job (engine, source, dest);
+
+        if (job.runThread() && job.ok && dest.existsAsFile())
+            return dest;
+
+        dest.deleteFile();
+        return {};
+    }
+
+    /** Place un fichier audio sur une piste, à une position donnée. */
+    inline te::WaveAudioClip::Ptr insertAudioFile (te::AudioTrack& track, const juce::File& file, te::TimePosition start)
+    {
+        te::AudioFile audioFile (track.edit.engine, file);
+
+        if (! audioFile.isValid())
+            return {};
+
+        const auto length = te::TimeDuration::fromSeconds (audioFile.getLength());
+        return track.insertWaveClip (file.getFileNameWithoutExtension(), file,
+                                     { { start, start + length }, {} }, false);
+    }
+
+    //==============================================================================
+    // Clips
+    inline juce::Array<te::Clip*> getSelectedClips (te::SelectionManager& sm)
+    {
+        juce::Array<te::Clip*> clips;
+
+        for (auto s : sm.getSelectedObjects())
+            if (auto c = dynamic_cast<te::Clip*> (s))
+                clips.add (c);
+
+        return clips;
+    }
+
+    inline void deleteSelectedClips (te::Edit& edit, te::SelectionManager& sm)
+    {
+        auto clips = getSelectedClips (sm);
+
+        if (clips.isEmpty())
+            return;
+
+        edit.getUndoManager().beginNewTransaction ("Supprimer");
+        sm.deselectAll();
+
+        for (auto c : clips)
+            c->removeFromParent();
+    }
+
+    /** Coupe les clips sélectionnés (ou ceux de la piste sélectionnée) à la tête de lecture. */
+    inline int splitAtPlayhead (te::Edit& edit, te::SelectionManager& sm, te::AudioTrack* selectedTrack)
+    {
+        const auto t = edit.getTransport().getPosition();
+        juce::Array<te::Clip*> candidates = getSelectedClips (sm);
+
+        if (candidates.isEmpty())
+        {
+            juce::Array<te::AudioTrack*> tracks;
+            if (selectedTrack != nullptr) tracks.add (selectedTrack); else tracks = getTracks (edit);
+
+            for (auto tr : tracks)
+                for (auto c : tr->getClips())
+                    candidates.add (c);
+        }
+
+        edit.getUndoManager().beginNewTransaction ("Couper");
+        int numSplit = 0;
+
+        for (auto c : candidates)
+        {
+            auto pos = c->getPosition();
+
+            if (t > pos.getStart() && t < pos.getEnd())
+                if (auto ct = c->getClipTrack())
+                    if (ct->splitClip (*c, t) != nullptr)
+                        ++numSplit;
+        }
+
+        return numSplit;
+    }
+
+    /** Duplique les clips sélectionnés juste après eux-mêmes. */
+    inline void duplicateSelectedClips (te::Edit& edit, te::SelectionManager& sm)
+    {
+        auto clips = getSelectedClips (sm);
+
+        if (clips.isEmpty())
+            return;
+
+        edit.getUndoManager().beginNewTransaction ("Dupliquer");
+        juce::Array<te::Clip*> newClips;
+
+        for (auto c : clips)
+        {
+            if (auto copy = te::duplicateClip (*c))
+            {
+                auto pos = c->getPosition();
+                copy->setStart (pos.getEnd(), false, true);
+                newClips.add (copy.get());
+            }
+        }
+
+        sm.deselectAll();
+
+        for (auto c : newClips)
+            sm.addToSelection (c);
+    }
+
+    //==============================================================================
+    // Plugins
+    /** Les effets propres au moteur, avec leur nom en français. */
+    struct BuiltInEffect
+    {
+        juce::String xmlType, displayName;
+    };
+
+    inline std::vector<BuiltInEffect> getBuiltInEffects()
+    {
+        return {
+            { te::EqualiserPlugin::xmlTypeName,  "Égaliseur 4 bandes"_fr },
+            { te::CompressorPlugin::xmlTypeName, "Compresseur" },
+            { te::ReverbPlugin::xmlTypeName,     "Réverbération"_fr },
+            { te::DelayPlugin::xmlTypeName,      "Delay (écho)"_fr },
+            { te::ChorusPlugin::xmlTypeName,     "Chorus" },
+            { te::PhaserPlugin::xmlTypeName,     "Phaser" },
+            { te::LowPassPlugin::xmlTypeName,    "Filtre passe-bas / passe-haut" },
+            { te::PitchShiftPlugin::xmlTypeName, "Changement de hauteur" },
+        };
+    }
+
+    /** Nom affiché d'un plugin : en français pour les effets intégrés. */
+    inline juce::String getPluginDisplayName (te::Plugin& p)
+    {
+        const auto type = p.getPluginType();
+
+        for (auto& fx : getBuiltInEffects())
+            if (fx.xmlType == type)
+                return fx.displayName;
+
+        return p.getName();
+    }
+
+    inline bool isUserPlugin (te::Plugin& p)
+    {
+        return dynamic_cast<te::VolumeAndPanPlugin*> (&p) == nullptr
+            && dynamic_cast<te::LevelMeterPlugin*> (&p) == nullptr;
+    }
+
+    /** Les effets "insert" d'une liste (sans le volume/pan et le vumètre du moteur). */
+    inline juce::Array<te::Plugin*> getInsertPlugins (te::PluginList& list)
+    {
+        juce::Array<te::Plugin*> out;
+
+        for (auto p : list)
+            if (isUserPlugin (*p))
+                out.add (p);
+
+        return out;
+    }
+
+    /** Ajoute un plugin dans la liste, avant le volume (les inserts sont "pré-fader"_fr). */
+    inline void insertPlugin (te::PluginList& list, te::Plugin::Ptr plugin, int slotIndex)
+    {
+        auto inserts = getInsertPlugins (list);
+        int index = 0;
+
+        if (slotIndex < inserts.size())
+        {
+            index = list.indexOf (inserts[slotIndex]);
+        }
+        else
+        {
+            // après le dernier insert, ou avant le volume s'il n'y en a pas
+            if (! inserts.isEmpty())
+                index = list.indexOf (inserts.getLast()) + 1;
+            else
+                for (int i = 0; i < list.size(); ++i)
+                    if (! isUserPlugin (*list[i])) { index = i; break; }
+        }
+
+        list.insertPlugin (plugin, juce::jmax (0, index), nullptr);
+    }
+
+    inline juce::String getPluginFormatLabel (const juce::PluginDescription& d)
+    {
+        if (d.pluginFormatName.containsIgnoreCase ("VST3"))       return "VST3";
+        if (d.pluginFormatName.containsIgnoreCase ("AudioUnit"))  return "AU";
+        if (d.pluginFormatName.containsIgnoreCase ("LADSPA"))     return "LADSPA";
+        return d.pluginFormatName;
+    }
+
+    /** Construit le menu des effets : effets intégrés puis tes plugins, rangés par fabricant. */
+    inline void addPluginItemsToMenu (juce::PopupMenu& menu, te::Engine& engine,
+                                      std::function<void (std::function<te::Plugin::Ptr (te::Edit&)>)> onChosen,
+                                      std::function<void()> onScanRequested)
+    {
+        juce::PopupMenu builtIn;
+
+        for (auto& fx : getBuiltInEffects())
+        {
+            auto type = fx.xmlType;
+            builtIn.addItem (fx.displayName, [onChosen, type]
+            {
+                onChosen ([type] (te::Edit& edit) -> te::Plugin::Ptr
+                {
+                    return edit.getPluginCache().createNewPlugin (type, {});
+                });
+            });
+        }
+
+        menu.addSubMenu ("Effets intégrés"_fr, builtIn);
+        menu.addSeparator();
+
+        auto& known = engine.getPluginManager().knownPluginList;
+        auto types = known.getTypes();
+
+        juce::StringArray manufacturers;
+
+        for (auto& d : types)
+            if (! d.isInstrument)
+                manufacturers.addIfNotAlreadyThere (d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres"));
+
+        manufacturers.sortNatural();
+
+        if (manufacturers.isEmpty())
+        {
+            menu.addSectionHeader ("Tes plugins");
+            menu.addItem ("Aucun plugin trouvé pour l'instant"_fr, false, false, [] {});
+        }
+        else
+        {
+            menu.addSectionHeader ("Tes plugins");
+
+            for (auto& m : manufacturers)
+            {
+                juce::PopupMenu sub;
+                juce::Array<juce::PluginDescription> list;
+
+                for (auto& d : types)
+                    if (! d.isInstrument && (d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres")) == m)
+                        list.add (d);
+
+                std::sort (list.begin(), list.end(), [] (const juce::PluginDescription& a, const juce::PluginDescription& b)
+                           { return a.name.compareNatural (b.name) < 0; });
+
+                for (auto& d : list)
+                {
+                    sub.addItem (d.name + "  (" + getPluginFormatLabel (d) + ")", [onChosen, d]
+                    {
+                        onChosen ([d] (te::Edit& edit) -> te::Plugin::Ptr
+                        {
+                            return edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, d);
+                        });
+                    });
+                }
+
+                menu.addSubMenu (m, sub);
+            }
+        }
+
+        menu.addSeparator();
+        menu.addItem ("Rechercher mes plugins (VST3 / AU)...", [onScanRequested] { if (onScanRequested) onScanRequested(); });
+    }
+}
