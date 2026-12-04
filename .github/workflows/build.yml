@@ -19,8 +19,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v1-etape-1
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 1 : la base"
+  RELEASE_TAG: voix-v1-etape-2
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 2 : enregistrer"
 
 jobs:
   mac:

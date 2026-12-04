@@ -62,6 +62,9 @@ public:
         setup (toStartButton, CommandIDs::goToStart, "Revenir au début (,)"_fr);
         setup (playButton, CommandIDs::playStop, "Lecture / Stop (barre d'espace)");
         setup (stopButton, CommandIDs::stop, "Stop");
+        setup (recordButton, CommandIDs::record, "Enregistrer (R) : les pistes armées enregistrent, après le décompte"_fr);
+        setup (metronomeButton, CommandIDs::toggleMetronome, "Métronome (C)"_fr);
+        setup (countInBox, CommandIDs::countInMenu, "Décompte avant l'enregistrement, volume du métronome"_fr);
         setup (tempoBox, CommandIDs::setTempo, "Changer le tempo du projet");
         setup (keyBox, CommandIDs::setKey, "Changer la tonalité du morceau"_fr);
         setup (importButton, CommandIDs::importBeat, "Importer le beat (Cmd+I)");
@@ -70,6 +73,8 @@ public:
         setup (homeButton, CommandIDs::goHome, "Accueil : nouvelle session, sessions récentes"_fr);
 
         playButton.setOnColour (Theme::play);
+        recordButton.setOnColour (Theme::record);
+        recordButton.setIconColourWhenOff (Theme::record.withAlpha (0.85f));
         importButton.setLabel ("Importer le beat");
         signatureBox.setEnabled (false);
         signatureBox.setTooltip ("Mesure du morceau");
@@ -123,13 +128,13 @@ public:
 
         // Compteur de position
         auto c = counterArea.toFloat();
-        g.setColour (Theme::bg);
+        g.setColour (recording ? Theme::record.withAlpha (0.12f) : Theme::bg);
         g.fillRoundedRectangle (c, 6.0f);
-        g.setColour (Theme::border);
-        g.drawRoundedRectangle (c.reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (recording ? Theme::record : Theme::border);
+        g.drawRoundedRectangle (c.reduced (0.5f), 6.0f, recording ? 1.5f : 1.0f);
 
         auto inner = counterArea.reduced (12, 5);
-        g.setColour (edit != nullptr ? Theme::goldBright : Theme::textFaint);
+        g.setColour (edit == nullptr ? Theme::textFaint : (recording ? Theme::record.brighter (0.3f) : Theme::goldBright));
         g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 21.0f, juce::Font::bold));
         g.drawText (barsText, inner.removeFromTop (inner.getHeight() * 6 / 10), juce::Justification::centredLeft, false);
         g.setColour (Theme::textDim);
@@ -140,33 +145,48 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced (12, 9);
+        const bool compact = getWidth() < 1330;
+        const bool veryCompact = getWidth() < 1180;
 
-        logoArea = r.removeFromLeft (190);
-        r.removeFromLeft (8);
+        logoArea = veryCompact ? juce::Rectangle<int>() : r.removeFromLeft (170);
+        r.removeFromLeft (veryCompact ? 0 : 8);
 
-        auto right = r.removeFromRight (370);
-        homeButton.setBounds (right.removeFromRight (44));
-        right.removeFromRight (6);
-        saveButton.setBounds (right.removeFromRight (44));
-        right.removeFromRight (6);
-        setupButton.setBounds (right.removeFromRight (44));
-        right.removeFromRight (10);
-        importButton.setBounds (right.removeFromRight (190));
+        homeButton.setBounds (r.removeFromRight (44));
+        r.removeFromRight (6);
+        saveButton.setBounds (r.removeFromRight (44));
+        r.removeFromRight (6);
+        setupButton.setBounds (r.removeFromRight (44));
+        r.removeFromRight (10);
+        importButton.setLabel (compact ? juce::String() : juce::String ("Importer le beat"));
+        importButton.setBounds (r.removeFromRight (compact ? 44 : 168));
+        r.removeFromRight (10);
 
         toStartButton.setBounds (r.removeFromLeft (44));
         r.removeFromLeft (4);
         playButton.setBounds (r.removeFromLeft (52));
         r.removeFromLeft (4);
         stopButton.setBounds (r.removeFromLeft (44));
+        r.removeFromLeft (4);
+        recordButton.setBounds (r.removeFromLeft (48));
         r.removeFromLeft (12);
 
-        counterArea = r.removeFromLeft (172);
-        r.removeFromLeft (12);
-        tempoBox.setBounds (r.removeFromLeft (96));
+        counterArea = r.removeFromLeft (160);
+        r.removeFromLeft (10);
+        tempoBox.setBounds (r.removeFromLeft (84));
         r.removeFromLeft (6);
-        signatureBox.setBounds (r.removeFromLeft (74));
+        signatureBox.setVisible (! compact);
+
+        if (! compact)
+        {
+            signatureBox.setBounds (r.removeFromLeft (64));
+            r.removeFromLeft (6);
+        }
+
+        keyBox.setBounds (r.removeFromLeft (122));
+        r.removeFromLeft (10);
+        metronomeButton.setBounds (r.removeFromLeft (42));
         r.removeFromLeft (6);
-        keyBox.setBounds (r.removeFromLeft (132));
+        countInBox.setBounds (r.removeFromLeft (juce::jmin (112, r.getWidth())));
     }
 
 private:
@@ -179,7 +199,11 @@ private:
             tempoBox.setValue ("--");
             keyBox.setValue ("--");
             signatureBox.setValue ("--");
+            countInBox.setValue ("--");
             playButton.setToggleState (false, juce::dontSendNotification);
+            recordButton.setToggleState (false, juce::dontSendNotification);
+            metronomeButton.setToggleState (false, juce::dontSendNotification);
+            recording = false;
             return;
         }
 
@@ -198,9 +222,35 @@ private:
         tempoBox.setValue (juce::String (EditHelpers::getBpm (*edit), 2));
         signatureBox.setValue (EditHelpers::getTimeSigText (*edit));
         keyBox.setValue (VocalSession::getKeyName (*edit));
-        playButton.setToggleState (transport.isPlaying(), juce::dontSendNotification);
+        playButton.setToggleState (transport.isPlaying() && ! transport.isRecording(), juce::dontSendNotification);
         playButton.setIcon (transport.isPlaying() ? Icons::stop() : Icons::play());
+        recordButton.setToggleState (transport.isRecording(), juce::dontSendNotification);
+        metronomeButton.setToggleState (edit->clickTrackEnabled.get(), juce::dontSendNotification);
+        countInBox.setValue (getCountInText (edit->getCountInMode()));
+
+        if (transport.isRecording() != recording)
+        {
+            recording = transport.isRecording();
+            repaint();
+        }
     }
+
+public:
+    static juce::String getCountInText (te::Edit::CountIn mode)
+    {
+        switch (mode)
+        {
+            case te::Edit::CountIn::oneBar:   return "1 mesure";
+            case te::Edit::CountIn::twoBar:   return "2 mesures";
+            case te::Edit::CountIn::oneBeat:  return "1 temps";
+            case te::Edit::CountIn::twoBeat:  return "2 temps";
+            case te::Edit::CountIn::none:     break;
+        }
+
+        return "Aucun";
+    }
+
+private:
 
     void timerCallback() override
     {
@@ -210,13 +260,14 @@ private:
     juce::ApplicationCommandManager& commandManager;
     te::Edit* edit = nullptr;
     juce::String sessionName, barsText, timeText;
-    bool sessionModified = false;
+    bool sessionModified = false, recording = false;
 
     IconButton toStartButton { "debut", Icons::toStart() }, playButton { "lecture", Icons::play() },
-               stopButton { "stop", Icons::stop() },
+               stopButton { "stop", Icons::stop() }, recordButton { "enregistrer", Icons::record() },
+               metronomeButton { "metronome", Icons::metronome() },
                importButton { "importer", Icons::importAudio() }, setupButton { "carteSon", Icons::gear() },
-               saveButton { "enregistrer", Icons::save() }, homeButton { "accueil", Icons::folder() };
-    ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr };
+               saveButton { "sauver", Icons::save() }, homeButton { "accueil", Icons::folder() };
+    ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr }, countInBox { "DÉCOMPTE"_fr };
 
     juce::Rectangle<int> logoArea, counterArea;
 };

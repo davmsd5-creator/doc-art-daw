@@ -1,5 +1,5 @@
 // =============================================================================
-//  Test automatique de DOC ART STUDIO (étape 1 : la base)
+//  Test automatique de DOC ART STUDIO (V1, étapes 1 et 2)
 //  Lancé avec :  "DOC ART STUDIO" --selftest <dossier>
 //  Il vérifie la session voix sans carte son et écrit report.txt + des captures.
 // =============================================================================
@@ -287,10 +287,120 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     beat = VocalSession::findTrack (*edit, R::beat);
     report->check (beat != nullptr && beat->getClips().size() == 1, "Après réouverture : le beat est là"_fr);
 
+    // 7. Enregistrement avec une carte son simulée (2 entrées) : armer, écouter, enregistrer 2 secondes
+    {
+        auto& dm = engine.getDeviceManager();
+        dm.setCpuLimitBeforeMuting (1000.0);
+        auto& hosted = dm.getHostedAudioDeviceInterface();
+
+        te::HostedAudioDeviceInterface::Parameters hp;
+        hp.sampleRate = 44100.0;
+        hp.blockSize = 512;
+        hp.inputChannels = 2;
+        hp.outputChannels = 2;
+        hosted.initialise (hp);
+        hosted.prepareToPlay (44100.0, 512);
+        dm.dispatchPendingUpdates();
+
+        // Une vraie carte son arrive en écoute « automatique » (la carte simulée, elle, arrive en écoute « allumée »)
+        for (auto* wip : dm.getWaveInputDevices())
+            wip->setMonitorMode (te::InputDevice::MonitorMode::automatic);
+
+        EditHelpers::prepareWaveInputs (engine);
+
+        openProjectFile (file);   // la session voit maintenant les entrées de la carte simulée
+        edit->getTransport().ensureContextAllocated();
+        edit->dispatchPendingUpdatesSynchronously();
+
+        auto inputs = EditHelpers::getWaveInputs (*edit);
+        report->check (inputs.size() >= 1, "Carte son simulée : "_fr + juce::String (inputs.size()) + " entrées"_fr);
+
+        bool monitorOffByDefault = true;
+        juce::StringArray modes;
+
+        for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
+        {
+            monitorOffByDefault = monitorOffByDefault && wip->getMonitorMode() == te::InputDevice::MonitorMode::off
+                                   && wip->getMergeMode() == te::WaveInputDevice::getMergeModes()[1];
+            modes.add (wip->getName() + " : écoute "_fr + juce::String ((int) wip->getMonitorMode()) + ", " + wip->getMergeMode());
+        }
+
+        report->check (monitorOffByDefault, "Entrées : écoute éteinte par défaut, mode « remplacer » pour les prises"_fr
+                                              + (monitorOffByDefault ? juce::String() : " (" + modes.joinIntoString (" | ") + ")"));
+
+        auto leadTrack = VocalSession::findTrack (*edit, R::lead);
+
+        if (leadTrack != nullptr && ! inputs.isEmpty())
+        {
+            EditHelpers::setArmed (*leadTrack, true);
+            edit->dispatchPendingUpdatesSynchronously();
+            report->check (EditHelpers::isArmed (*leadTrack) && EditHelpers::getTrackInput (*leadTrack) != nullptr,
+                           "Armer la piste Lead (entrée : "_fr + EditHelpers::getInputName (EditHelpers::getTrackInput (*leadTrack)) + ")");
+
+            EditHelpers::setMonitoring (*leadTrack, true);
+            const bool monitorOn = EditHelpers::isMonitoring (*leadTrack);
+            EditHelpers::setMonitoring (*leadTrack, false);
+            report->check (monitorOn && ! EditHelpers::isMonitoring (*leadTrack), "Écoute : allumer puis éteindre"_fr);
+
+            const auto previousCountIn = edit->getCountInMode();
+            edit->setCountInMode (te::Edit::CountIn::none);
+            edit->clickTrackEnabled = true;
+
+            auto& tc = edit->getTransport();
+            tc.setPosition (0_tp);
+            tc.record (false, false);
+            report->check (tc.isRecording(), "Enregistrement lancé"_fr);
+
+            // 2 secondes de "voix" : un son à 330 Hz, crête 0,25, sur l'entrée 1
+            juce::AudioBuffer<float> block (2, 512);
+            juce::MidiBuffer midi;
+            double phase = 0.0;
+            const int numBlocks = (int) std::ceil (2.0 * 44100.0 / 512.0);
+
+            for (int b = 0; b < numBlocks; ++b)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const float v = 0.25f * (float) std::sin (phase);
+                    phase += juce::MathConstants<double>::twoPi * 330.0 / 44100.0;
+                    block.setSample (0, i, v);
+                    block.setSample (1, i, v);
+                }
+
+                hosted.processBlock (block, midi);
+                midi.clear();
+            }
+
+            tc.stop (false, true);
+            edit->setCountInMode (previousCountIn);
+
+            auto clips = leadTrack->getClips();
+            report->check (clips.size() == 1, "Prise : un seul clip sur le Lead (la nouvelle prise remplace l'ancienne), trouvé : "_fr
+                                                + juce::String (clips.size()));
+
+            if (auto wc = clips.size() == 1 ? dynamic_cast<te::WaveAudioClip*> (clips[0]) : nullptr)
+            {
+                auto f = wc->getSourceFileReference().getFile();
+                report->check (f.getFileName() == "Lead - Prise 1.wav" && f.getParentDirectory() == getProjectFolder().getChildFile ("Audio"),
+                               "Prise rangée dans le dossier Audio de la session : "_fr + f.getFileName());
+
+                const double expected = numBlocks * 512 / 44100.0;
+                const double len = wc->getPosition().getLength().inSeconds();
+                report->check (std::abs (len - expected) < 0.05, "Durée de la prise : "_fr + juce::String (len, 3) + " s (attendu "_fr
+                                                                    + juce::String (expected, 3) + " s)");
+
+                const float pk = peakBetween (engine, f, 0.1, 1.9);
+                report->check (pk > 0.2f && pk < 0.3f, "Niveau de la prise : crête "_fr + juce::String (pk, 3) + " (attendu 0,25)");
+            }
+
+            onRecordingStopped();   // comme après un vrai enregistrement : sauvegarde automatique
+        }
+    }
+
     if (arrangeView != nullptr)
         arrangeView->zoomToFitProject();
 
-    // 7. Capture de la session, puis rendus audio (mix complet, puis voix seule pour tester les branchements)
+    // 8. Capture de la session, puis rendus audio (mix complet, puis voix seule pour tester les branchements)
     auto sp = juce::Component::SafePointer<MainComponent> (this);
 
     juce::Timer::callAfterDelay (2500, [sp, report, outDir, onDone]
@@ -298,6 +408,8 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         if (sp == nullptr)
             return;
 
+        report->check (sp->edit != nullptr && ! sp->edit->hasChangedSinceSaved(), "Session sauvegardée automatiquement après la prise"_fr);
+        report->check (sp->edit != nullptr && sp->edit->clickTrackEnabled.get(), "Métronome allumé (touche C)"_fr);
         report->check (saveSnapshot (*sp, outDir.getChildFile ("capture.png")), "Capture de la session (capture.png)");
 
         auto& edit = *sp->edit;

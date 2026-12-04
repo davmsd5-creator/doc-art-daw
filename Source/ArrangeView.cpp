@@ -1,5 +1,6 @@
 #include "ArrangeView.h"
 #include "Dialogs.h"
+#include "Commands.h"
 
 //==============================================================================
 // Outils de dessin de la grille (mesures et temps)
@@ -132,14 +133,69 @@ void TimeRuler::timerCallback()
 TrackHeader::TrackHeader (EditViewState& vs, te::AudioTrack& t)
     : viewState (vs), trackPtr (&t), track (t)
 {
+    armButton.setTooltip ("Armer la piste pour enregistrer : elle enregistre quand tu appuies sur Enregistrer (R)");
+    monitorButton.setTooltip ("Écoute : t'entendre au casque à travers le logiciel. "
+                              "Laisse-la éteinte si ta carte son a un bouton « direct monitor »."_fr);
     muteButton.setTooltip ("Muet (couper le son de la piste)");
     soloButton.setTooltip ("Solo (n'écouter que cette piste)"_fr);
+    inputButton.setTooltip ("Entrée de la carte son où est branché ton micro"_fr);
+    monitorButton.setFlat (true);
+
+    armButton.onClick = [this]
+    {
+        const bool arm = ! EditHelpers::isArmed (track);
+
+        if (arm && EditHelpers::getWaveInputs (track.edit).isEmpty())
+        {
+            if (viewState.showMessage)
+                viewState.showMessage ("Aucune entrée trouvée : branche ta carte son, puis choisis-la avec la roue dentée."_fr);
+
+            return;
+        }
+
+        EditHelpers::setArmed (track, arm);
+        viewState.setSelectedTrack (&track);
+
+        if (arm && viewState.showMessage)
+            viewState.showMessage ("« "_fr + track.getName() + " » est armée sur "_fr + EditHelpers::getInputName (EditHelpers::getTrackInput (track))
+                                     + " : appuie sur Enregistrer (R) pour chanter."_fr);
+
+        updateFromModel();
+    };
+
+    monitorButton.onClick = [this]
+    {
+        const bool on = ! EditHelpers::isMonitoring (track);
+
+        if (on && EditHelpers::getWaveInputs (track.edit).isEmpty())
+        {
+            if (viewState.showMessage)
+                viewState.showMessage ("Aucune entrée trouvée : branche ta carte son, puis choisis-la avec la roue dentée."_fr);
+
+            return;
+        }
+
+        EditHelpers::setMonitoring (track, on);
+
+        if (on && viewState.showMessage)
+            viewState.showMessage ("Écoute allumée : tu t'entends à travers le logiciel. Mets un casque pour éviter le larsen."_fr);
+
+        updateFromModel();
+    };
 
     muteButton.onClick = [this] { track.setMute (! track.isMuted (false)); updateFromModel(); };
     soloButton.onClick = [this] { track.setSolo (! track.isSolo (false)); updateFromModel(); };
+    inputButton.onClick = [this] { showInputMenu(); };
 
     addAndMakeVisible (muteButton);
     addAndMakeVisible (soloButton);
+
+    if (canRecord())
+    {
+        addAndMakeVisible (armButton);
+        addAndMakeVisible (monitorButton);
+        addAndMakeVisible (inputButton);
+    }
 
     setTooltip (VocalSession::getRoleHint (VocalSession::getRole (track)));
     updateFromModel();
@@ -151,13 +207,33 @@ TrackHeader::~TrackHeader()
     stopTimer();
 }
 
+bool TrackHeader::canRecord() const
+{
+    const auto role = VocalSession::getRole (track);
+    return VocalSession::isVocal (role) || role == VocalSession::Role::other;
+}
+
 void TrackHeader::updateFromModel()
 {
     muteButton.setToggleState (track.isMuted (false), juce::dontSendNotification);
     soloButton.setToggleState (track.isSolo (false), juce::dontSendNotification);
 
+    if (canRecord())
+    {
+        armButton.setToggleState (EditHelpers::isArmed (track), juce::dontSendNotification);
+        monitorButton.setToggleState (EditHelpers::isMonitoring (track), juce::dontSendNotification);
+    }
+
     const auto name = track.getName();
     const auto output = VocalSession::getOutputName (track);
+    auto in = EditHelpers::getTrackInput (track);
+    const auto input = in != nullptr ? EditHelpers::getInputName (in) : juce::String ("Choisir l'entrée"_fr);
+
+    if (input != inputButton.text)
+    {
+        inputButton.text = input;
+        inputButton.repaint();
+    }
 
     if (name != lastName || output != lastOutput)
     {
@@ -172,25 +248,100 @@ void TrackHeader::timerCallback()
     updateFromModel();
 }
 
+void TrackHeader::updateMeter()
+{
+    if (! canRecord() || viewState.inputMonitor == nullptr)
+        return;
+
+    const bool active = EditHelpers::isArmed (track) || EditHelpers::isMonitoring (track);
+    float peak = 0.0f;
+
+    if (active)
+        for (auto ch : EditHelpers::getInputDeviceChannels (track))
+            peak = juce::jmax (peak, viewState.inputMonitor->getLastPeak (ch));
+
+    if (peak >= 0.98f)
+        clipTime = juce::Time::getMillisecondCounter();
+
+    const float newLevel = juce::jmax (peak, meterLevel * 0.78f);
+
+    if (std::abs (newLevel - meterLevel) > 0.001f || (active && peak > 0.0f) || clipTime != 0)
+    {
+        meterLevel = newLevel < 0.0005f ? 0.0f : newLevel;
+        repaint (meterArea.expanded (2));
+    }
+}
+
+void TrackHeader::InputButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (down ? Theme::surface4 : (over ? Theme::surface3 : Theme::bg));
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (Theme::border);
+    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+
+    auto inner = getLocalBounds().reduced (6, 0);
+    g.setColour (Theme::textDim);
+    g.setFont (Theme::font (11.0f));
+    g.drawText (juce::String::fromUTF8 ("\xe2\x96\xbe"), inner.removeFromRight (10), juce::Justification::centred, false);
+    g.setColour (Theme::text.withAlpha (0.85f));
+    g.drawText (text, inner, juce::Justification::centredLeft, true);
+}
+
+void TrackHeader::showInputMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Entrée de la carte son pour "_fr + track.getName());
+
+    auto current = EditHelpers::getTrackInput (track);
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (&track);
+
+    for (auto in : EditHelpers::getWaveInputs (track.edit))
+    {
+        const auto name = EditHelpers::getInputName (in);
+
+        m.addItem (name, true, in == current, [t, name]
+        {
+            for (auto i : EditHelpers::getWaveInputs (t->edit))
+                if (EditHelpers::getInputName (i) == name)
+                    EditHelpers::setTrackInput (*t, i);
+        });
+    }
+
+    if (EditHelpers::getWaveInputs (track.edit).isEmpty())
+        m.addItem ("Aucune entrée trouvée"_fr, false, false, [] {});
+
+    m.addItem ("Aucune entrée"_fr, true, current == nullptr, [t] { EditHelpers::setTrackInput (*t, nullptr); });
+    m.addSeparator();
+    m.addItem ("Configurer la carte son...", [] { if (AppCommands::manager != nullptr) AppCommands::manager->invokeDirectly (CommandIDs::studioSetup, true); });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&inputButton));
+}
+
 void TrackHeader::paint (juce::Graphics& g)
 {
     const auto role = VocalSession::getRole (track);
     const bool selected = viewState.selectedTrackID == track.itemID;
     const bool compact = VocalSession::isReturnOrBus (role);
+    const bool armed = canRecord() && armButton.getToggleState();
     const auto colour = EditHelpers::getTrackColour (track);
 
     g.fillAll (selected ? Theme::surface3 : (compact ? Theme::surface1 : Theme::surface2));
+
+    if (armed)
+    {
+        g.setColour (Theme::record.withAlpha (0.08f));
+        g.fillRect (getLocalBounds());
+    }
+
     g.setColour (Theme::border);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-    // Bande de couleur
-    g.setColour (colour);
+    // Bande de couleur (rouge si la piste est armée)
+    g.setColour (armed ? Theme::record : colour);
     g.fillRect (0, 0, compact ? 3 : 5, getHeight() - 1);
 
-    auto r = getLocalBounds().withTrimmedLeft (compact ? 12 : 14).withTrimmedRight (62);
-
-    // Badge du rôle (LEAD, BACKS...)
-    auto drawBadge = [&] (juce::Rectangle<int> area)
+    auto drawBadge = [&] (juce::Rectangle<int> area) -> int
     {
         const auto label = VocalSession::getRoleLabel (role);
         g.setFont (Theme::captionFont());
@@ -200,10 +351,12 @@ void TrackHeader::paint (juce::Graphics& g)
         g.fillRoundedRectangle (badge, 4.0f);
         g.setColour (colour.brighter (0.25f));
         g.drawText (label, badge.toNearestInt(), juce::Justification::centred, false);
+        return w;
     };
 
     if (compact)
     {
+        auto r = getLocalBounds().withTrimmedLeft (12).withTrimmedRight (64);
         g.setColour (Theme::text.withAlpha (0.9f));
         g.setFont (Theme::font (13.0f, true));
         const int nameW = juce::jmin (r.getWidth() - 80, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), track.getName()) + 10);
@@ -212,31 +365,88 @@ void TrackHeader::paint (juce::Graphics& g)
         return;
     }
 
-    auto top = r.removeFromTop (getHeight() / 2).withTrimmedTop (6);
+    const int buttonsWidth = canRecord() ? 106 : 54;
+    auto row1 = juce::Rectangle<int> (14, 7, getWidth() - 14 - buttonsWidth - 14, 22);
     g.setColour (Theme::text);
     g.setFont (Theme::font (15.0f, true));
-    g.drawText (track.getName(), top, juce::Justification::bottomLeft, true);
+    g.drawText (track.getName(), row1, juce::Justification::centredLeft, true);
 
-    auto bottom = r.withTrimmedTop (4).removeFromTop (18);
-    drawBadge (bottom.removeFromLeft (90));
+    auto row2 = juce::Rectangle<int> (14, 33, getWidth() - 28, 18);
+    row2.removeFromLeft (drawBadge (row2) + 8);
 
-    if (VocalSession::isVocal (role))
+    if (VocalSession::isVocal (role) || role == VocalSession::Role::other)
     {
-        bottom.removeFromLeft (8);
         g.setColour (Theme::textFaint);
         g.setFont (Theme::font (11.5f));
-        g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, bottom, juce::Justification::centredLeft, true);
+        g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, row2, juce::Justification::centredLeft, true);
+    }
+
+    // Vumètre d'entrée (actif quand la piste est armée ou en écoute)
+    if (canRecord() && ! meterArea.isEmpty())
+    {
+        auto m = meterArea.toFloat();
+        g.setColour (juce::Colour (0xff0b0c0e));
+        g.fillRoundedRectangle (m, 2.0f);
+
+        if (meterLevel > 0.0f)
+        {
+            const float db = juce::Decibels::gainToDecibels (meterLevel, -60.0f);
+            const float proportion = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+            auto filled = m.withWidth (m.getWidth() * proportion);
+            juce::ColourGradient grad (Theme::meterGreen, m.getX(), 0.0f, Theme::meterRed, m.getRight(), 0.0f, false);
+            grad.addColour (0.75, Theme::meterGreen);
+            grad.addColour (0.9, Theme::meterYellow);
+            g.setGradientFill (grad);
+            g.fillRoundedRectangle (filled, 2.0f);
+        }
+
+        if (clipTime != 0 && juce::Time::getMillisecondCounter() - clipTime < 2000)
+        {
+            g.setColour (Theme::meterRed);
+            g.fillRoundedRectangle (m.removeFromRight (8.0f), 2.0f);
+        }
+        else
+        {
+            clipTime = 0;
+        }
     }
 }
 
 void TrackHeader::resized()
 {
     const bool compact = VocalSession::isReturnOrBus (VocalSession::getRole (track));
-    const int size = compact ? 20 : 22;
-    auto r = getLocalBounds().removeFromRight (58).withSizeKeepingCentre (size * 2 + 6, size);
-    muteButton.setBounds (r.removeFromLeft (size));
-    r.removeFromLeft (6);
-    soloButton.setBounds (r.removeFromLeft (size));
+
+    if (compact)
+    {
+        auto r = getLocalBounds().removeFromRight (60).withSizeKeepingCentre (46, 20);
+        muteButton.setBounds (r.removeFromLeft (20));
+        r.removeFromLeft (6);
+        soloButton.setBounds (r.removeFromLeft (20));
+        meterArea = {};
+        return;
+    }
+
+    auto r = juce::Rectangle<int> (0, 7, getWidth() - 12, 22);
+    soloButton.setBounds (r.removeFromRight (22));
+    r.removeFromRight (4);
+    muteButton.setBounds (r.removeFromRight (22));
+
+    if (canRecord())
+    {
+        r.removeFromRight (4);
+        monitorButton.setBounds (r.removeFromRight (22));
+        r.removeFromRight (4);
+        armButton.setBounds (r.removeFromRight (22));
+
+        auto row3 = juce::Rectangle<int> (14, getHeight() - 22, getWidth() - 26, 16);
+        inputButton.setBounds (row3.removeFromLeft (112));
+        row3.removeFromLeft (8);
+        meterArea = row3.withSizeKeepingCentre (row3.getWidth(), 6);
+    }
+    else
+    {
+        meterArea = {};
+    }
 }
 
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
@@ -248,6 +458,10 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         juce::PopupMenu m;
         m.addSectionHeader (track.getName());
         m.addItem ("Renommer...", [sp = juce::Component::SafePointer<TrackHeader> (this)] { if (sp != nullptr) sp->rename(); });
+
+        if (canRecord())
+            m.addItem ("Choisir l'entrée..."_fr, [sp = juce::Component::SafePointer<TrackHeader> (this)] { if (sp != nullptr) sp->showInputMenu(); });
+
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
     }
 }
@@ -278,6 +492,16 @@ TrackHeadersPanel::TrackHeadersPanel (EditViewState& vs) : viewState (vs)
 {
     viewState.addListener (this);
     rebuild();
+    startTimerHz (20);
+}
+
+void TrackHeadersPanel::timerCallback()
+{
+    if (viewState.inputMonitor != nullptr)
+        viewState.inputMonitor->poll();
+
+    for (auto* h : headers)
+        h->updateMeter();
 }
 
 TrackHeadersPanel::~TrackHeadersPanel()
@@ -474,6 +698,8 @@ void ArrangeCanvas::paint (juce::Graphics& g)
         }
     }
 
+    paintRecordings (g, rows);
+
     // Repère de dépôt
     if (dragActive && dropX >= 0.0f)
     {
@@ -488,6 +714,69 @@ void ArrangeCanvas::paint (juce::Graphics& g)
     {
         g.setColour (Theme::gold);
         g.fillRect (juce::Rectangle<float> (x - 0.5f, 0.0f, 1.5f, (float) getHeight()));
+    }
+}
+
+void ArrangeCanvas::paintRecordings (juce::Graphics& g, const std::vector<EditViewState::Row>& rows)
+{
+    auto& transport = edit.getTransport();
+    auto* epc = transport.getCurrentPlaybackContext();
+
+    if (! transport.isRecording() || epc == nullptr)
+        return;
+
+    const auto now = epc->getUnloopedPosition();
+
+    for (auto& row : rows)
+    {
+        if (row.compact)
+            continue;
+
+        for (auto idi : edit.getEditInputDevices().getDevicesForTargetTrack (*row.track))
+        {
+            if (! idi->isRecording (row.track->itemID))
+                continue;
+
+            const auto punchIn = idi->getPunchInTime (row.track->itemID);
+
+            if (now <= punchIn)
+                continue;   // décompte en cours : la prise n'a pas encore commencé
+
+            auto& thumb = recordingThumbs[row.track->itemID];
+
+            if (thumb == nullptr)
+            {
+                auto file = idi->getRecordingFile (row.track->itemID);
+
+                if (file.exists())
+                    thumb = edit.engine.getRecordingThumbnailManager().getThumbnailFor (file);
+            }
+
+            const float x1 = viewState.timeToX (punchIn);
+            const float x2 = viewState.timeToX (now);
+            const float y = (float) (row.y - viewState.scrollY);
+            juce::Rectangle<float> r (x1, y + 3.0f, juce::jmax (2.0f, x2 - x1), (float) row.height - 6.0f);
+
+            g.setColour (Theme::record.withAlpha (0.25f));
+            g.fillRoundedRectangle (r, 4.0f);
+
+            auto header = r.removeFromTop (juce::jmin (16.0f, r.getHeight() * 0.3f));
+            g.setColour (Theme::record.withAlpha (0.85f));
+            g.fillRoundedRectangle (header.withHeight (header.getHeight() + 4.0f), 4.0f);
+            g.setColour (juce::Colours::white);
+            g.setFont (Theme::font (11.0f, true));
+            g.drawText (juce::String::fromUTF8 ("\xe2\x97\x8f ") + "Enregistrement", header.reduced (6.0f, 0.0f).toNearestInt(),
+                        juce::Justification::centredLeft, true);
+
+            if (thumb != nullptr && thumb->thumb != nullptr)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.85f));
+                thumb->thumb->drawChannels (g, r.reduced (0.0f, 2.0f).toNearestInt(), 0.0, (now - punchIn).inSeconds(), 1.0f);
+            }
+
+            g.setColour (Theme::record);
+            g.drawRoundedRectangle (r.withTop (header.getY()).reduced (0.5f), 4.0f, 1.4f);
+        }
     }
 }
 
@@ -719,6 +1008,17 @@ void ArrangeCanvas::timerCallback()
         return;
     }
 
+    if (transport.isRecording())
+    {
+        if (++recordingRepaintCounter % 2 == 0)
+            repaint();
+    }
+    else if (! recordingThumbs.empty())
+    {
+        recordingThumbs.clear();
+        repaint();
+    }
+
     if (std::abs (x - lastPlayheadX) > 0.5f)
     {
         repaint (juce::Rectangle<int> ((int) lastPlayheadX - 2, 0, 5, getHeight()));
@@ -785,7 +1085,7 @@ void ArrangeView::paint (juce::Graphics& g)
     g.fillAll (Theme::bg);
 
     // Coin en haut à gauche, au-dessus des en-têtes
-    auto corner = juce::Rectangle<int> (0, 0, 236, 30);
+    auto corner = juce::Rectangle<int> (0, 0, EditViewState::headerWidth, 30);
     g.setColour (Theme::surface2);
     g.fillRect (corner);
     g.setColour (Theme::border);
@@ -799,15 +1099,15 @@ void ArrangeView::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (30);
-    auto corner = top.removeFromLeft (236);
+    auto corner = top.removeFromLeft (EditViewState::headerWidth);
     zoomInButton.setBounds (corner.removeFromRight (34).reduced (4));
     zoomOutButton.setBounds (corner.removeFromRight (30).reduced (4));
     top.removeFromRight (10);
     ruler.setBounds (top);
 
-    hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (236).withTrimmedRight (10));
+    hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (EditViewState::headerWidth).withTrimmedRight (10));
     vScroll.setBounds (r.removeFromRight (10));
-    headers.setBounds (r.removeFromLeft (236));
+    headers.setBounds (r.removeFromLeft (EditViewState::headerWidth));
     canvas.setBounds (r);
 
     updateScrollBars();

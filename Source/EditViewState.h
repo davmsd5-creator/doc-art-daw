@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VocalSession.h"
+#include "InputMeter.h"
 
 //==============================================================================
 /** L'état de l'affichage de la fenêtre projet : zoom, défilement, hauteur des pistes, piste sélectionnée. */
@@ -159,6 +160,12 @@ public:
 
     te::EditItemID selectedTrackID;
     std::function<void (const juce::String&)> showMessage;
+
+    /** Les niveaux des entrées de la carte son (vumètres des pistes armées). */
+    InputLevelMonitor* inputMonitor = nullptr;
+
+    /** Largeur de la colonne des en-têtes de pistes. */
+    static constexpr int headerWidth = 276;
 
 private:
     juce::ListenerList<Listener> listeners;

@@ -35,6 +35,18 @@ MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm
    #endif
 
     setApplicationCommandManagerToWatch (&commandManager);
+
+    // Entrées : pas d'écoute automatique, prises en WAV 24 bits qui remplacent l'ancien son dessous
+    EditHelpers::prepareWaveInputs (engine);
+    engine.getDeviceManager().addChangeListener (this);
+
+    // Premier lancement : décompte d'une mesure avant d'enregistrer
+    if (AppSettings::get() != nullptr && ! AppSettings::get()->getBool ("countInDefaultSet", false))
+    {
+        engine.getPropertyStorage().setProperty (te::SettingID::countInMode, (int) te::Edit::CountIn::oneBar);
+        AppSettings::get()->setBool ("countInDefaultSet", true);
+    }
+
     setSize (1360, 860);
     startTimerHz (4);
 }
@@ -42,6 +54,7 @@ MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm
 MainComponent::~MainComponent()
 {
     stopTimer();
+    engine.getDeviceManager().removeChangeListener (this);
     closeEdit();
 }
 
@@ -120,6 +133,7 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
 
     arrangeView = std::make_unique<ArrangeView> (*edit, selectionManager);
     arrangeView->getViewState().showMessage = [this] (const juce::String& m) { showMessage (m); };
+    arrangeView->getViewState().inputMonitor = &inputMonitor;
 
     auto& canvas = arrangeView->getCanvas();
     canvas.onImportBeatClicked = [this] { importBeatWithChooser(); };
@@ -142,6 +156,7 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
     transportBar.setEdit (edit.get());
 
     lastModified = false;
+    wasRecording = false;
     resized();
     updateTitle();
     transportBar.setSessionName (getProjectName(), false);
@@ -696,12 +711,172 @@ void MainComponent::updateTitle()
 
 void MainComponent::timerCallback()
 {
+    const bool recordingNow = edit != nullptr && edit->getTransport().isRecording();
+
+    if (wasRecording && ! recordingNow)
+        onRecordingStopped();
+
+    wasRecording = recordingNow;
     updateTitle();
 }
 
-void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &engine.getDeviceManager())
+        EditHelpers::prepareWaveInputs (engine);
+
     commandManager.commandStatusChanged();
+}
+
+//==============================================================================
+// Enregistrement
+//==============================================================================
+void MainComponent::toggleRecord()
+{
+    if (edit == nullptr)
+        return;
+
+    auto& transport = edit->getTransport();
+
+    if (transport.isRecording())
+    {
+        transport.stop (false, false);
+        return;
+    }
+
+    auto armed = EditHelpers::getArmedTracks (*edit);
+
+    // Aucune piste armée : on arme la piste voix sélectionnée (ou le Lead)
+    if (armed.isEmpty() && ! EditHelpers::getWaveInputs (*edit).isEmpty())
+    {
+        auto t = arrangeView->getViewState().getSelectedTrack();
+
+        if (t == nullptr || ! (VocalSession::isVocal (VocalSession::getRole (*t)) || VocalSession::getRole (*t) == VocalSession::Role::other))
+            t = VocalSession::findTrack (*edit, VocalSession::Role::lead);
+
+        if (t != nullptr)
+        {
+            EditHelpers::setArmed (*t, true);
+            arrangeView->getViewState().setSelectedTrack (t);
+            armed = EditHelpers::getArmedTracks (*edit);
+        }
+    }
+
+    if (armed.isEmpty())
+    {
+        showInfo ("Enregistrer",
+                  "Aucune entrée de carte son n'est disponible.\n\nBranche ta carte son, puis choisis-la avec la roue dentée "
+                  "(Configuration du studio). Ensuite, arme une piste voix avec le bouton R."_fr,
+                  juce::MessageBoxIconType::WarningIcon);
+        return;
+    }
+
+   #if JUCE_MAC
+    // macOS demande l'autorisation d'utiliser le micro
+    if (juce::RuntimePermissions::isRequired (juce::RuntimePermissions::recordAudio)
+         && ! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
+    {
+        juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio,
+                                           [sp = juce::Component::SafePointer<MainComponent> (this)] (bool granted)
+        {
+            if (sp == nullptr)
+                return;
+
+            if (granted)
+                sp->startRecordingNow();
+            else
+                showInfo ("Micro bloqué"_fr,
+                          "Ton Mac ne laisse pas DOC ART STUDIO utiliser le micro.\n\nOuvre Réglages Système > Confidentialité et sécurité > Micro, "
+                          "active DOC ART STUDIO, puis relance l'appli."_fr,
+                          juce::MessageBoxIconType::WarningIcon);
+        });
+        return;
+    }
+   #endif
+
+    startRecordingNow();
+}
+
+void MainComponent::startRecordingNow()
+{
+    if (edit == nullptr)
+        return;
+
+    auto& transport = edit->getTransport();
+    juce::StringArray names;
+
+    for (auto t : EditHelpers::getArmedTracks (*edit))
+        names.add (t->getName());
+
+    transport.record (false, false);
+
+    if (transport.isRecording() || transport.isPlaying())
+        showMessage (juce::String::fromUTF8 ("\xe2\x97\x8f ") + "Enregistrement sur "_fr + names.joinIntoString (", ")
+                       + (edit->getNumCountInBeats() > 0 && ! transport.isPlaying() ? " après le décompte"_fr : juce::String()));
+}
+
+void MainComponent::onRecordingStopped()
+{
+    juce::Timer::callAfterDelay (700, [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        // La prise est gardée tout de suite : on sauvegarde la session
+        te::EditFileOperations (*sp->edit).save (false, true, false);
+        sp->showMessage ("Prise enregistrée, session sauvegardée. Pas contente ? Cmd+Z l'efface."_fr);
+        sp->updateTitle();
+    });
+}
+
+void MainComponent::showCountInMenu()
+{
+    if (edit == nullptr)
+        return;
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Décompte avant d'enregistrer"_fr);
+    const auto current = edit->getCountInMode();
+
+    const std::pair<te::Edit::CountIn, juce::String> modes[] = { { te::Edit::CountIn::none, "Aucun" },
+                                                                  { te::Edit::CountIn::oneBeat, "1 temps" },
+                                                                  { te::Edit::CountIn::twoBeat, "2 temps" },
+                                                                  { te::Edit::CountIn::oneBar, "1 mesure" },
+                                                                  { te::Edit::CountIn::twoBar, "2 mesures" } };
+
+    for (auto& mode : modes)
+        m.addItem (mode.second, true, current == mode.first, [sp = juce::Component::SafePointer<MainComponent> (this), mode]
+        {
+            if (sp != nullptr && sp->edit != nullptr)
+            {
+                sp->edit->setCountInMode (mode.first);
+                sp->showMessage ("Décompte : "_fr + mode.second);
+            }
+        });
+
+    m.addSectionHeader ("Métronome"_fr);
+    m.addItem ("Métronome allumé (C)"_fr, true, edit->clickTrackEnabled.get(),
+               [this] { commandManager.invokeDirectly (CommandIDs::toggleMetronome, true); });
+    m.addItem ("Seulement pendant l'enregistrement", true, edit->clickTrackRecordingOnly.get(),
+               [sp = juce::Component::SafePointer<MainComponent> (this)]
+               {
+                   if (sp != nullptr && sp->edit != nullptr)
+                       sp->edit->clickTrackRecordingOnly = ! sp->edit->clickTrackRecordingOnly.get();
+               });
+
+    juce::PopupMenu volume;
+    const std::pair<float, juce::String> volumes[] = { { 0.3f, "Faible" }, { 0.6f, "Moyen" }, { 1.0f, "Fort" } };
+
+    for (auto& v : volumes)
+        volume.addItem (v.second, true, std::abs (edit->getClickTrackVolume() - v.first) < 0.05f,
+                        [sp = juce::Component::SafePointer<MainComponent> (this), v]
+                        {
+                            if (sp != nullptr && sp->edit != nullptr)
+                                sp->edit->setClickTrackVolume (v.first);
+                        });
+
+    m.addSubMenu ("Volume du métronome"_fr, volume);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }
 
 //==============================================================================
@@ -743,7 +918,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     using namespace CommandIDs;
     const juce::CommandID ids[] = { newSession, openSession, saveSession, saveSessionAs, showSessionFolder, goHome, importBeat,
                                     undo, redo, deleteSelection,
-                                    playStop, stop, goToStart,
+                                    playStop, stop, goToStart, record, toggleMetronome, countInMenu,
                                     setTempo, setKey,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, about };
@@ -797,6 +972,18 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
                                 info.addDefaultKeypress (juce::KeyPress::numberPadDecimalPoint, 0);
                                 info.addDefaultKeypress (',', 0); info.setActive (working); break;
+
+        case record:            info.setInfo ("Enregistrer", "Enregistrer sur les pistes armées"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('r', 0);
+                                info.addDefaultKeypress (juce::KeyPress::numberPadMultiply, 0);
+                                info.setActive (working);
+                                info.setTicked (working && edit->getTransport().isRecording()); break;
+        case toggleMetronome:   info.setInfo ("Métronome"_fr, "Allumer / éteindre le métronome"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('c', 0);
+                                info.setActive (working);
+                                info.setTicked (hasEdit && edit->clickTrackEnabled.get()); break;
+        case countInMenu:       info.setInfo ("Décompte et métronome..."_fr, "Décompte avant l'enregistrement"_fr, "Transport", 0);
+                                info.setActive (working); break;
 
         case setTempo:          info.setInfo ("Tempo...", "Changer le tempo du projet", "Projet", 0); info.setActive (hasEdit); break;
         case setKey:            info.setInfo ("Tonalité..."_fr, "Changer la tonalité du morceau"_fr, "Projet", 0); info.setActive (hasEdit); break;
@@ -871,6 +1058,14 @@ bool MainComponent::perform (const InvocationInfo& info)
             arrangeView->scrollToPlayhead();
             break;
 
+        case record:            toggleRecord(); break;
+
+        case toggleMetronome:
+            edit->clickTrackEnabled = ! edit->clickTrackEnabled.get();
+            showMessage (edit->clickTrackEnabled.get() ? "Métronome allumé"_fr : "Métronome éteint"_fr);
+            break;
+
+        case countInMenu:       showCountInMenu(); break;
         case setTempo:          askForTempo(); break;
         case setKey:            showKeyMenu(); break;
 
@@ -942,6 +1137,10 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, playStop);
             m.addCommandItem (cm, stop);
             m.addCommandItem (cm, goToStart);
+            m.addSeparator();
+            m.addCommandItem (cm, record);
+            m.addCommandItem (cm, toggleMetronome);
+            m.addCommandItem (cm, countInMenu);
             break;
 
         case 3:

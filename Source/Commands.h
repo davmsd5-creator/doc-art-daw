@@ -22,6 +22,9 @@ namespace CommandIDs
         playStop,
         stop,
         goToStart,
+        record,
+        toggleMetronome,
+        countInMenu,
 
         setTempo,
         setKey,

@@ -65,6 +65,11 @@ private:
     void offerTempoFromFileName (const juce::File& original);
     void askForTempo();
     void showKeyMenu();
+
+    void toggleRecord();
+    void startRecordingNow();
+    void showCountInMenu();
+    void onRecordingStopped();
     void showStudioSetup();
     void showAbout();
 
@@ -82,6 +87,8 @@ private:
     DocArtUIBehaviour& uiBehaviour;
     te::SelectionManager selectionManager { engine };
 
+    InputLevelMonitor inputMonitor { engine.getDeviceManager().deviceManager };
+
     std::unique_ptr<te::Edit> edit;
     juce::File projectFile;
     std::unique_ptr<ArrangeView> arrangeView;
@@ -93,6 +100,6 @@ private:
     juce::TooltipWindow tooltipWindow { this, 600 };
     std::unique_ptr<juce::FileChooser> fileChooser;
 
-    bool selfTestMode = false, lastModified = false;
+    bool selfTestMode = false, lastModified = false, wasRecording = false;
     juce::String lastTitle;
 };

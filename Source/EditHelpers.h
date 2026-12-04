@@ -205,9 +205,56 @@ namespace EditHelpers
             }
         }
 
+        // Écoute allumée : on s'entend toujours. Éteinte : jamais (pas de surprise quand on arme la piste).
         if (in != nullptr)
             in->getInputDevice().setMonitorMode (shouldMonitor ? te::InputDevice::MonitorMode::on
-                                                               : te::InputDevice::MonitorMode::automatic);
+                                                               : te::InputDevice::MonitorMode::off);
+    }
+
+    /** Au démarrage : les entrées ne s'écoutent pas toutes seules quand on arme une piste
+        (évite le larsen avec des enceintes et le son en double avec le « direct monitor » de la carte son).
+        Les nouvelles prises remplacent ce qu'il y avait dessous, comme le mode « Remplacer » de Cubase. */
+    inline void prepareWaveInputs (te::Engine& engine)
+    {
+        for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
+        {
+            if (wip->getMonitorMode() == te::InputDevice::MonitorMode::automatic)
+                wip->setMonitorMode (te::InputDevice::MonitorMode::off);
+
+            const auto replaceMode = te::WaveInputDevice::getMergeModes()[1];
+
+            if (wip->getMergeMode() != replaceMode)
+                wip->setMergeMode (replaceMode);
+
+            if (wip->getBitDepth() != 24)
+                wip->setBitDepth (24);
+        }
+    }
+
+    /** Les canaux de la carte son utilisés par l'entrée de la piste (pour le vumètre d'entrée). */
+    inline std::vector<int> getInputDeviceChannels (te::AudioTrack& t)
+    {
+        std::vector<int> channels;
+
+        if (auto in = getTrackInput (t))
+            if (auto wip = dynamic_cast<te::WaveInputDevice*> (&in->getInputDevice()))
+                for (auto& ch : wip->getChannels())
+                    if (ch.indexInDevice >= 0)
+                        channels.push_back (ch.indexInDevice);
+
+        return channels;
+    }
+
+    /** Les pistes armées (prêtes à enregistrer). */
+    inline juce::Array<te::AudioTrack*> getArmedTracks (te::Edit& edit)
+    {
+        juce::Array<te::AudioTrack*> list;
+
+        for (auto t : getTracks (edit))
+            if (isArmed (*t))
+                list.add (t);
+
+        return list;
     }
 
     //==============================================================================

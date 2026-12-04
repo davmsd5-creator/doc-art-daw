@@ -37,6 +37,9 @@ public:
 
     te::AudioTrack& getTrack()      { return track; }
 
+    /** Rafraîchit le vumètre d'entrée (appelé par la colonne des en-têtes). */
+    void updateMeter();
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -46,18 +49,36 @@ private:
     void timerCallback() override;
     void updateFromModel();
     void rename();
+    void showInputMenu();
+    bool canRecord() const;
 
     EditViewState& viewState;
     juce::ReferenceCountedObjectPtr<te::AudioTrack> trackPtr;   // garde la piste en vie tant que l'en-tête existe
     te::AudioTrack& track;
 
-    LetterButton muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
-    juce::String lastName, lastOutput;
+    LetterButton armButton { "R", Theme::record, juce::Colours::white },
+                 muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
+    IconButton monitorButton { "ecoute", Icons::headphones(), Theme::monitor };
+
+    /** Le bouton qui montre l'entrée de la carte son (« Entrée 1 ») et ouvre la liste. */
+    struct InputButton  : public juce::Button
+    {
+        InputButton() : juce::Button ("entree")    { setWantsKeyboardFocus (false); }
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+        juce::String text;
+    };
+
+    InputButton inputButton;
+    juce::String lastName, lastOutput, lastInput;
+    juce::Rectangle<int> meterArea;
+    float meterLevel = 0.0f;           // niveau affiché (0..1), avec retombée douce
+    juce::uint32 clipTime = 0;         // dernier dépassement (saturation)
 };
 
 //==============================================================================
 /** La colonne des en-têtes de pistes (défile avec la fenêtre projet). */
 class TrackHeadersPanel  : public juce::Component,
+                           private juce::Timer,
                            private EditViewState::Listener
 {
 public:
@@ -71,6 +92,7 @@ public:
 
 private:
     void viewStateChanged() override     { resized(); repaint(); }
+    void timerCallback() override;
 
     EditViewState& viewState;
     juce::OwnedArray<TrackHeader> headers;
@@ -132,6 +154,11 @@ private:
 
     std::map<te::EditItemID, ThumbEntry> thumbnails;
     bool thumbnailsNeedCheck = false;
+
+    /** Formes d'onde des prises en cours d'enregistrement (une par piste). */
+    std::map<te::EditItemID, te::RecordingThumbnailManager::Thumbnail::Ptr> recordingThumbs;
+    void paintRecordings (juce::Graphics&, const std::vector<EditViewState::Row>&);
+    int recordingRepaintCounter = 0;
 
     te::AudioTrack* dropTrack = nullptr;
     bool dragActive = false;
