@@ -1,0 +1,35 @@
+name: DOC ART STUDIO - Windows Build
+
+on:
+  push:
+    branches:
+      - doc-art-studio
+    paths:
+      - "DOC_ART_STUDIO/**"
+      - ".github/workflows/windows-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S DOC_ART_STUDIO -B build -A x64
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload Windows application
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOC-ART-STUDIO-Windows-x64
+          path: build/**/Release/*.exe
+          if-no-files-found: error
+          retention-days: 14
