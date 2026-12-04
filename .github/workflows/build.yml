@@ -24,11 +24,12 @@ env:
 
 jobs:
   mac:
-    name: Mac (Apple Silicon)
-    runs-on: macos-latest
-    timeout-minutes: 120
+    # Fabriqué sur un Mac Intel de GitHub (toujours disponible), en version « universelle » :
+    # l'appli marche sur les Mac Apple Silicon (M1, M2, M3, M4...) et sur les Mac Intel.
+    name: Mac (universel)
+    runs-on: macos-15-intel
+    timeout-minutes: 150
     env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
       APP: build/DocArtStudio_artefacts/Release/DOC ART STUDIO.app
     steps:
       - name: Récupérer le code et le moteur audio
@@ -36,25 +37,14 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Installer Ninja et ccache
-        run: brew install ninja ccache || brew upgrade ninja ccache || true
-
-      - name: Reprendre le cache de compilation
-        uses: actions/cache@v4
-        with:
-          path: .ccache
-          key: ccache-voix-mac-arm64-${{ github.sha }}
-          restore-keys: |
-            ccache-voix-mac-arm64-
-            ccache-mac-arm64-
+      - name: Installer Ninja
+        run: brew install ninja || brew upgrade ninja || true
 
       - name: Préparer la fabrication
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_OSX_ARCHITECTURES=arm64
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
           -DDOCART_BUILD_NUMBER=${{ github.run_number }}
 
       - name: Fabriquer DOC ART STUDIO
@@ -64,6 +54,7 @@ jobs:
         run: |
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
+          lipo -archs "$APP/Contents/MacOS/DOC ART STUDIO"
 
       - name: Test automatique
         timeout-minutes: 8

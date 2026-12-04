@@ -3,7 +3,7 @@
 Un logiciel de studio pensé pour la voix, inspiré de Cubase Pro : on importe son beat, on enregistre sa voix,
 on choisit ses meilleures prises, on mixe et on exporte. Pas de MIDI ni d'instruments : tout est fait pour le chant.
 
-Pour Mac (Apple Silicon) et Windows. Logiciel libre (GPL v3), moteur audio Tracktion Engine + JUCE.
+Pour Mac (Apple Silicon et Intel) et Windows. Logiciel libre (GPL v3), moteur audio Tracktion Engine + JUCE.
 
 ## Télécharger
 
