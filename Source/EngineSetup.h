@@ -125,6 +125,11 @@ countries: fr be ch lu mc ca
 "The following files appeared to be plugin files, but failed to load correctly" = "Ces fichiers ressemblent à des plugins mais n'ont pas pu être chargés"
 "The following files encountered fatal errors during validation" = "Ces fichiers ont provoqué une erreur grave pendant la vérification"
 "Deactivated after failing to initialise correctly" = "Désactivé après un échec au démarrage"
+"Recording" = "Prise"
+"Take" = "Prise"
+"Recording error - disk space is getting dangerously low!" = "Attention : le disque est presque plein, l'enregistrement risque de s'arrêter !"
+"Recording is only possible  when at least one active input device is assigned to a track" = "Pour enregistrer, choisis d'abord une entrée audio sur une piste."
+"Recording already in progress" = "Un enregistrement est déjà en cours"
 "Input 123" = "Entrée 123"
 "Output 123" = "Sortie 123"
 "to" = "à"
@@ -298,6 +303,13 @@ private:
 };
 
 //==============================================================================
+/** Accès aux raccourcis clavier depuis toutes les fenêtres (ex. la barre d'espace dans une fenêtre de plugin). */
+struct AppCommands
+{
+    inline static juce::ApplicationCommandManager* manager = nullptr;
+};
+
+//==============================================================================
 /** La fenêtre qui affiche l'interface d'un plugin (VST3, AU ou effet intégré). */
 class PluginWindow  : public juce::DocumentWindow
 {
@@ -318,10 +330,17 @@ public:
         // Les fenêtres de plugins restent au-dessus de la fenêtre du projet
         setAlwaysOnTop (true);
         updateStoredBounds = true;
+
+        // Les raccourcis (lecture, enregistrement...) marchent aussi depuis la fenêtre du plugin
+        if (AppCommands::manager != nullptr)
+            addKeyListener (AppCommands::manager->getKeyMappings());
     }
 
     ~PluginWindow() override
     {
+        if (AppCommands::manager != nullptr)
+            removeKeyListener (AppCommands::manager->getKeyMappings());
+
         updateStoredBounds = false;
         plugin.edit.flushPluginStateIfNeeded (plugin);
         setEditor (nullptr);

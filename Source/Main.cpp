@@ -121,12 +121,14 @@ public:
         engine = std::make_unique<te::Engine> (getApplicationName(), std::move (ui), std::make_unique<DocArtEngineBehaviour>());
 
         commandManager = std::make_unique<juce::ApplicationCommandManager>();
+        AppCommands::manager = commandManager.get();
         mainWindow = std::make_unique<MainWindow> (*engine, *commandManager, *uiBehaviour, commandLine);
     }
 
     void shutdown() override
     {
         mainWindow = nullptr;
+        AppCommands::manager = nullptr;
         commandManager = nullptr;
         engine = nullptr;
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

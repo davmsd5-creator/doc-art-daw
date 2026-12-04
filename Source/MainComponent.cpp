@@ -255,6 +255,16 @@ void MainComponent::createNewProject (const juce::String& name, juce::File proje
     }
 
     setEdit (std::move (newEdit), file);
+
+    // La première piste reçoit la première entrée de la carte son (micro)
+    {
+        auto inputs = EditHelpers::getWaveInputs (*edit);
+        auto tracks = EditHelpers::getTracks (*edit);
+
+        if (! inputs.isEmpty() && ! tracks.isEmpty())
+            EditHelpers::setTrackInput (*tracks.getFirst(), inputs.getFirst());
+    }
+
     edit->getUndoManager().clearUndoHistory();
     te::EditFileOperations (*edit).save (false, true, false);
     showMessage ("Nouveau projet créé dans "_fr + folder.getFullPathName());
@@ -453,6 +463,12 @@ void MainComponent::addTrack()
 
     if (auto t = EditHelpers::addAudioTrack (*edit, nullptr))
     {
+        // Comme dans Cubase : la nouvelle piste écoute déjà la première entrée de la carte son
+        auto inputs = EditHelpers::getWaveInputs (*edit);
+
+        if (! inputs.isEmpty())
+            EditHelpers::setTrackInput (*t, inputs.getFirst());
+
         arrangeView->getViewState().setSelectedTrack (t);
         showMessage ("Piste « "_fr + t->getName() + " » ajoutée"_fr);
     }

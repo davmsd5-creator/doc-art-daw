@@ -134,10 +134,10 @@ public:
         g.setColour (Theme::border);
         g.drawRoundedRectangle (r, 6.0f, 1.0f);
 
-        auto area = getLocalBounds().reduced (10, 4);
+        auto area = getLocalBounds().reduced (8, 4);
         g.setColour (recording ? Theme::record : Theme::goldBright);
-        g.setFont (Theme::font (21.0f, true));
-        g.drawText (barsText, area.removeFromTop (26), juce::Justification::centred, false);
+        g.setFont (Theme::font (juce::jlimit (15.0f, 21.0f, (float) getWidth() / 8.8f), true));
+        g.drawFittedText (barsText, area.removeFromTop (26), juce::Justification::centred, 1, 0.8f);
 
         g.setColour (Theme::textDim);
         g.setFont (Theme::font (12.5f));
@@ -316,55 +316,71 @@ public:
         auto r = getLocalBounds().reduced (8, 10);
         separators.clear();
 
-        logoArea = getLocalBounds().removeFromLeft (170);
-        r.removeFromLeft (170 - 8);
+        // La barre s'adapte à la largeur de la fenêtre (petit écran = boutons plus compacts)
+        const int w = getWidth();
+        const bool wide = w >= 1340;
+        const bool compact = w < 1180;
+        const int logoW = compact ? 118 : 170;
+
+        logoArea = getLocalBounds().removeFromLeft (logoW);
+        r.removeFromLeft (logoW - 8);
 
         const int h = r.getHeight();
         const int sq = h;   // boutons carrés
-        const bool wide = getWidth() >= 1340;
 
         importButton.setLabel (wide ? "Importer" : "");
         exportButton.setLabel (wide ? "Exporter" : "");
         mixerButton.setLabel (wide ? "Mixage" : "");
 
-        auto place = [&] (juce::Component& c, int w, int gapAfter = 4)
+        auto place = [&] (juce::Component& c, int width, int gapAfter = 4)
         {
-            c.setBounds (r.removeFromLeft (w));
+            c.setBounds (r.removeFromLeft (width));
             r.removeFromLeft (gapAfter);
         };
 
-        auto placeRight = [&] (juce::Component& c, int w, int gapBefore = 4)
+        auto placeRight = [&] (juce::Component& c, int width, int gapBefore = 4)
         {
-            c.setBounds (r.removeFromRight (w));
+            c.setBounds (r.removeFromRight (width));
             r.removeFromRight (gapBefore);
         };
 
-        place (undoButton, sq);
-        place (redoButton, sq, 10);
-        separators.add (r.getX() - 6);
-        place (snapButton, sq, 14);
-        separators.add (r.getX() - 8);
+        undoButton.setVisible (! compact);
+        redoButton.setVisible (! compact);
+
+        if (! compact)
+        {
+            place (undoButton, sq);
+            place (redoButton, sq, 10);
+            separators.add (r.getX() - 6);
+        }
+
+        place (snapButton, sq, compact ? 10 : 14);
+        separators.add (r.getX() - (compact ? 6 : 8));
 
         placeRight (settingsButton, sq);
         placeRight (pluginsButton, sq);
         placeRight (mixerButton, wide ? 96 : sq, 10);
         placeRight (exportButton, wide ? 104 : sq);
-        placeRight (importButton, wide ? 104 : sq, 12);
-        separators.add (r.getRight() + 6);
+        placeRight (importButton, wide ? 104 : sq, compact ? 8 : 12);
+        separators.add (r.getRight() + (compact ? 4 : 6));
 
         // Bloc central : transport + compteur + tempo + mesure
-        const int transportW = 6 * (sq + 6) - 6;
-        const int counterW = 196, tempoW = 88, sigW = 70;
-        const int blockW = transportW + 14 + counterW + 10 + tempoW + 8 + sigW;
+        const int buttonW = compact ? juce::jmin (sq, 38) : sq;
+        const int buttonGap = compact ? 4 : 6;
+        const int transportW = 6 * buttonW + 5 * buttonGap;
+        const int tempoW = compact ? 80 : 88, sigW = compact ? 62 : 70;
+        const int gaps = 14 + 10 + 8;
+        const int counterW = juce::jlimit (124, 196, r.getWidth() - transportW - tempoW - sigW - gaps);
+        const int blockW = transportW + counterW + tempoW + sigW + gaps;
         auto block = r.withSizeKeepingCentre (juce::jmin (blockW, r.getWidth()), h);
 
         for (auto* b : { &toStartButton, &playButton, &stopButton, &recordButton, &loopButton, &clickButton })
         {
-            b->setBounds (block.removeFromLeft (sq));
-            block.removeFromLeft (6);
+            b->setBounds (block.removeFromLeft (buttonW));
+            block.removeFromLeft (buttonGap);
         }
 
-        block.removeFromLeft (8);
+        block.removeFromLeft (14 - buttonGap);
         position.setBounds (block.removeFromLeft (counterW));
         block.removeFromLeft (10);
         tempoBox.setBounds (block.removeFromLeft (tempoW));

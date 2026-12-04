@@ -97,7 +97,8 @@ set_target_properties(DocArtStudio PROPERTIES
 if (APPLE)
     target_compile_options(DocArtStudio PRIVATE "-fno-aligned-allocation")
 elseif (MSVC)
-    target_compile_options(DocArtStudio PRIVATE /bigobj)
+    # /utf-8 : les textes en français (accents) sont lus correctement
+    target_compile_options(DocArtStudio PRIVATE /bigobj /utf-8)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(DocArtStudio PRIVATE "-latomic")
 endif()

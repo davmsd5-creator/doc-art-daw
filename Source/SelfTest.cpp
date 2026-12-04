@@ -157,7 +157,88 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     EditHelpers::setBpm (*edit, 98.0);
     report->check (std::abs (EditHelpers::getBpm (*edit) - 98.0) < 0.001, "Tempo 98 BPM");
 
-    // 6. Enregistrement puis rechargement du projet
+    // 6. Plugins de l'ordinateur : recherche (dans un processus à part), chargement, fenêtre
+    {
+        auto& pm = engine.getPluginManager();
+        auto& known = pm.knownPluginList;
+        const auto pedal = outDir.getChildFile ("scan-pedal.txt");
+        const auto scanStart = juce::Time::getMillisecondCounter();
+        int numScanned = 0;
+
+        for (auto* format : pm.pluginFormatManager.getFormats())
+        {
+            const auto name = format->getName();
+
+            if (! (name.containsIgnoreCase ("VST3") || name.containsIgnoreCase ("AudioUnit")))
+                continue;
+
+            juce::PluginDirectoryScanner scanner (known, *format, format->getDefaultLocationsToSearch(), true, pedal, false);
+            juce::String current;
+
+            while (juce::Time::getMillisecondCounter() - scanStart < 90000)
+            {
+                ++numScanned;
+
+                if (! scanner.scanNextFile (true, current))
+                    break;
+            }
+        }
+
+        juce::StringArray found;
+
+        for (auto& d : known.getTypes())
+            found.add (d.name + " (" + EditHelpers::getPluginFormatLabel (d) + ")");
+
+        report->info ("Plugins : " + juce::String (known.getNumTypes()) + " trouvés"_fr
+                        + (found.isEmpty() ? juce::String() : " - " + found.joinIntoString (", ").substring (0, 300)));
+
+        // On charge un effet externe sur la piste 1 (le nôtre "Test Gain", ou un effet Apple sur Mac)
+        juce::PluginDescription chosen;
+        bool hasChoice = false;
+
+        for (auto& d : known.getTypes())
+        {
+            if (d.isInstrument)
+                continue;
+
+            const bool preferred = d.name.containsIgnoreCase ("Test Gain") || d.name.containsIgnoreCase ("AUDelay")
+                                    || d.name.containsIgnoreCase ("AUMatrixReverb") || d.name.containsIgnoreCase ("AUPeakLimiter");
+
+            if (! hasChoice || preferred)
+            {
+                chosen = d;
+                hasChoice = true;
+
+                if (preferred)
+                    break;
+            }
+        }
+
+        if (hasChoice)
+        {
+            auto plugin = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, chosen);
+            auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+            report->check (ext != nullptr && ext->getAudioPluginInstance() != nullptr,
+                           "Plugin externe chargé : "_fr + chosen.name + " (" + EditHelpers::getPluginFormatLabel (chosen) + ")");
+
+            if (ext != nullptr && ext->getAudioPluginInstance() != nullptr)
+            {
+                EditHelpers::insertPlugin (tracks[0]->pluginList, plugin, 99);
+                plugin->showWindowExplicitly();
+                const bool windowOpen = plugin->windowState != nullptr && plugin->windowState->isWindowShowing();
+                report->check (windowOpen, "Fenêtre du plugin ouverte"_fr);
+
+                if (windowOpen)
+                    plugin->windowState->closeWindowExplicitly();
+            }
+        }
+        else
+        {
+            report->info ("Aucun plugin d'effet installé sur cette machine : test du chargement sauté"_fr);
+        }
+    }
+
+    // 7. Enregistrement puis rechargement du projet
     te::EditFileOperations (*edit).save (false, true, false);
     report->check (file.existsAsFile(), "Enregistrement du fichier .docart");
 
@@ -165,8 +246,10 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     tracks = EditHelpers::getTracks (*edit);
     report->check (tracks.size() == 2 && tracks[0]->getClips().size() == 2 && tracks[1]->getClips().size() == 2,
                    "Rechargement : pistes et clips retrouvés"_fr);
-    report->check (tracks.size() == 2 && EditHelpers::getInsertPlugins (tracks[0]->pluginList).size() == 3,
-                   "Rechargement : effets retrouvés"_fr);
+    {
+        const int numInserts = tracks.size() == 2 ? EditHelpers::getInsertPlugins (tracks[0]->pluginList).size() : 0;
+        report->check (numInserts >= 3, "Rechargement : effets retrouvés ("_fr + juce::String (numInserts) + ")");
+    }
     report->check (std::abs (EditHelpers::getBpm (*edit) - 98.0) < 0.001, "Rechargement : tempo retrouvé"_fr);
 
     if (tracks.size() == 2)
@@ -176,7 +259,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     if (arrangeView != nullptr)
         arrangeView->zoomToFitProject();
 
-    // 7. Capture d'écran, puis export du mixage (en tâche de fond)
+    // 8. Capture d'écran, puis export du mixage (en tâche de fond)
     auto sp = juce::Component::SafePointer<MainComponent> (this);
 
     juce::Timer::callAfterDelay (2500, [sp, report, outDir, onDone]

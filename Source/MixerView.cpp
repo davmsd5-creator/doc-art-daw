@@ -457,7 +457,7 @@ void ChannelStrip::resized()
 
     // Les emplacements d'effets prennent la place qu'il faut, le fader garde au moins 110 pixels
     const int slotH = 20;
-    const int fixedBelow = 40 + 6 + 26 + (isMaster ? 0 : 26) + 18 + 4 + 110;
+    const int fixedBelow = 34 + 4 + 26 + (isMaster ? 0 : 24) + 16 + 2 + 90;
     const int maxVisible = juce::jmax (1, (r.getHeight() - fixedBelow) / slotH);
     const bool overflow = slots.size() > maxVisible;
     const int numVisible = overflow ? maxVisible - 1 : slots.size();
@@ -480,16 +480,16 @@ void ChannelStrip::resized()
         overflowButton.setBounds (slotArea.removeFromTop (slotH).reduced (0, 1));
     }
 
-    r.removeFromTop (6);
-    auto panArea = r.removeFromTop (40);
-    panKnob.setBounds (panArea.removeFromLeft (40));
+    r.removeFromTop (4);
+    auto panArea = r.removeFromTop (34);
+    panKnob.setBounds (panArea.removeFromLeft (36));
     panLabel.setBounds (panArea);
 
     r.removeFromBottom (26);   // nom
 
     if (! isMaster)
     {
-        auto buttons = r.removeFromBottom (26).reduced (0, 3);
+        auto buttons = r.removeFromBottom (24).reduced (0, 2);
         const int bw = (buttons.getWidth() - 6) / 3;
         muteButton.setBounds (buttons.removeFromLeft (bw));
         buttons.removeFromLeft (3);
@@ -498,8 +498,8 @@ void ChannelStrip::resized()
         armButton.setBounds (buttons);
     }
 
-    dbLabel.setBounds (r.removeFromBottom (18));
-    r.removeFromBottom (4);
+    dbLabel.setBounds (r.removeFromBottom (16));
+    r.removeFromBottom (2);
 
     auto faderArea = r;
     meter.setBounds (faderArea.removeFromRight (16).withTrimmedBottom (4));
