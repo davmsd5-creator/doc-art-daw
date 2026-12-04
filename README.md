@@ -14,8 +14,8 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 **V1 - Enregistrer**, en 6 étapes validées une par une :
 
 1. **La base** *(validée)* : session voix toute prête (Beat, Lead, Double, Backs, Chœurs, Ad-libs, Reverb, Delay, Bus Voix), tempo, tonalité, carte son, import du beat.
-2. **Enregistrer** *(en test)* : armer une piste, s'entendre au casque, décompte, métronome.
-3. **Les prises** : une prise par passage en boucle, et on garde les meilleurs morceaux.
+2. **Enregistrer** *(validée)* : armer une piste, s'entendre au casque, décompte, métronome.
+3. **Les prises** *(en test)* : une prise par passage en boucle, et on garde les meilleurs morceaux.
 4. **Éditer** : couper, déplacer, fondus, volume des clips, sections (couplet, refrain).
 5. **La console** : plugins VST3/AU, envois Reverb et Delay, Bus Voix.
 6. **Exporter** : le mix et les pistes voix en WAV.

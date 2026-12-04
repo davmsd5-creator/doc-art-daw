@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V1 - étape 2 : enregistrer"_fr;
+    return "V1 - étape 3 : les prises"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V1 - ÉTAPE 2 : ENREGISTRER"_fr;
+    return "V1 - ÉTAPE 3 : LES PRISES"_fr;
 }
 
 //==============================================================================
@@ -352,11 +352,12 @@ void createTemplate (te::Edit& edit, const Settings& s)
     // Toutes les voix (et leurs effets) passent par le Bus Voix
     struct VoiceSends { te::AudioTrack* track; float reverbDb, delayDb; };
 
-    const VoiceSends voices[] = { { lead,   -16.0f, -22.0f },
-                                  { dbl,    -20.0f, -40.0f },
-                                  { backs,  -13.0f, -30.0f },
-                                  { choirs, -11.0f, -32.0f },
-                                  { adlibs, -14.0f, -16.0f } };
+    // Envois à zéro au départ : on entend sa voix telle quelle. On les monte dans la console.
+    const VoiceSends voices[] = { { lead,   -100.0f, -100.0f },
+                                  { dbl,    -100.0f, -100.0f },
+                                  { backs,  -100.0f, -100.0f },
+                                  { choirs, -100.0f, -100.0f },
+                                  { adlibs, -100.0f, -100.0f } };
 
     for (auto& v : voices)
     {

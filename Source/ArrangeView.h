@@ -15,6 +15,7 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
     void timerCallback() override;
@@ -23,6 +24,9 @@ private:
 
     EditViewState& viewState;
     float lastPlayheadX = -100.0f;
+    bool draggingLoop = false;
+    te::TimeRange lastLoopRange;
+    bool lastLooping = false;
 };
 
 //==============================================================================
@@ -55,6 +59,12 @@ private:
     EditViewState& viewState;
     juce::ReferenceCountedObjectPtr<te::AudioTrack> trackPtr;   // garde la piste en vie tant que l'en-tête existe
     te::AudioTrack& track;
+
+    /** Le bouton « ▸ 3 prises » qui ouvre les couloirs de prises sous la piste. */
+    juce::TextButton lanesButton;
+    int lastNumTakes = 0;
+    int getMainHeight() const;
+    void mouseUp (const juce::MouseEvent&) override;
 
     LetterButton armButton { "R", Theme::record, juce::Colours::white },
                  muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
@@ -112,6 +122,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
 
@@ -159,6 +171,23 @@ private:
     std::map<te::EditItemID, te::RecordingThumbnailManager::Thumbnail::Ptr> recordingThumbs;
     void paintRecordings (juce::Graphics&, const std::vector<EditViewState::Row>&);
     int recordingRepaintCounter = 0;
+
+    // Couloirs de prises
+    void paintLanes (juce::Graphics&, const EditViewState::Row&);
+    void paintLoop (juce::Graphics&);
+    te::SmartThumbnail* getTakeThumbnail (const juce::File&);
+    std::map<juce::String, std::unique_ptr<te::SmartThumbnail>> takeThumbnails;
+
+    struct LaneDrag
+    {
+        te::EditItemID trackID;
+        int lane = -1;
+        float startX = 0.0f, endX = 0.0f;
+        bool active = false;
+    };
+
+    LaneDrag laneDrag;
+    bool laneHitTest (const std::vector<EditViewState::Row>&, juce::Point<float>, te::AudioTrack*& track, int& lane) const;
 
     te::AudioTrack* dropTrack = nullptr;
     bool dragActive = false;

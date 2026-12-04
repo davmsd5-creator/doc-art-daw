@@ -64,6 +64,7 @@ public:
         setup (stopButton, CommandIDs::stop, "Stop");
         setup (recordButton, CommandIDs::record, "Enregistrer (R) : les pistes armées enregistrent, après le décompte"_fr);
         setup (metronomeButton, CommandIDs::toggleMetronome, "Métronome (C)"_fr);
+        setup (loopButton, CommandIDs::toggleLoop, "Boucle (L) : glisse sur la règle pour choisir la zone. En boucle, chaque passage enregistré donne une prise."_fr);
         setup (countInBox, CommandIDs::countInMenu, "Décompte avant l'enregistrement, volume du métronome"_fr);
         setup (tempoBox, CommandIDs::setTempo, "Changer le tempo du projet");
         setup (keyBox, CommandIDs::setKey, "Changer la tonalité du morceau"_fr);
@@ -145,8 +146,8 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced (12, 9);
-        const bool compact = getWidth() < 1330;
-        const bool veryCompact = getWidth() < 1180;
+        const bool compact = getWidth() < 1380;
+        const bool veryCompact = getWidth() < 1230;
 
         logoArea = veryCompact ? juce::Rectangle<int>() : r.removeFromLeft (170);
         r.removeFromLeft (veryCompact ? 0 : 8);
@@ -168,6 +169,8 @@ public:
         stopButton.setBounds (r.removeFromLeft (44));
         r.removeFromLeft (4);
         recordButton.setBounds (r.removeFromLeft (48));
+        r.removeFromLeft (4);
+        loopButton.setBounds (r.removeFromLeft (44));
         r.removeFromLeft (12);
 
         counterArea = r.removeFromLeft (160);
@@ -203,6 +206,7 @@ private:
             playButton.setToggleState (false, juce::dontSendNotification);
             recordButton.setToggleState (false, juce::dontSendNotification);
             metronomeButton.setToggleState (false, juce::dontSendNotification);
+            loopButton.setToggleState (false, juce::dontSendNotification);
             recording = false;
             return;
         }
@@ -226,6 +230,7 @@ private:
         playButton.setIcon (transport.isPlaying() ? Icons::stop() : Icons::play());
         recordButton.setToggleState (transport.isRecording(), juce::dontSendNotification);
         metronomeButton.setToggleState (edit->clickTrackEnabled.get(), juce::dontSendNotification);
+        loopButton.setToggleState (transport.looping.get(), juce::dontSendNotification);
         countInBox.setValue (getCountInText (edit->getCountInMode()));
 
         if (transport.isRecording() != recording)
@@ -264,7 +269,7 @@ private:
 
     IconButton toStartButton { "debut", Icons::toStart() }, playButton { "lecture", Icons::play() },
                stopButton { "stop", Icons::stop() }, recordButton { "enregistrer", Icons::record() },
-               metronomeButton { "metronome", Icons::metronome() },
+               metronomeButton { "metronome", Icons::metronome() }, loopButton { "boucle", Icons::loop() },
                importButton { "importer", Icons::importAudio() }, setupButton { "carteSon", Icons::gear() },
                saveButton { "sauver", Icons::save() }, homeButton { "accueil", Icons::folder() };
     ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr }, countInBox { "DÉCOMPTE"_fr };

@@ -67,6 +67,9 @@ private:
     void showKeyMenu();
 
     void toggleRecord();
+    void doToggleLoop();
+    void doLoopSelection();
+    Takes::Snapshot snapshotBeforeRecording;
     void startRecordingNow();
     void showCountInMenu();
     void onRecordingStopped();

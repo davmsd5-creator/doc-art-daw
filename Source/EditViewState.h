@@ -1,7 +1,10 @@
 #pragma once
 
+#include <set>
+
 #include "VocalSession.h"
 #include "InputMeter.h"
+#include "Takes.h"
 
 //==============================================================================
 /** L'état de l'affichage de la fenêtre projet : zoom, défilement, hauteur des pistes, piste sélectionnée. */
@@ -61,18 +64,36 @@ public:
     }
 
     //==============================================================================
-    /** Une ligne de la fenêtre projet : la piste, sa position verticale (sans défilement) et sa hauteur. */
+    /** Une ligne de la fenêtre projet : la piste, sa position verticale (sans défilement) et sa hauteur.
+        Sous une piste voix, on peut ouvrir les couloirs de prises (un couloir par prise). */
     struct Row
     {
         te::AudioTrack* track = nullptr;
         int y = 0, height = 0;
         bool compact = false;
+        int mainHeight = 0;     // la piste elle-même
+        int numLanes = 0;       // couloirs de prises affichés dessous
     };
 
     /** Les retours d'effets et le Bus Voix n'ont pas de clips : ils prennent moins de place. */
-    int getHeightFor (te::AudioTrack& t) const
+    int getMainHeightFor (te::AudioTrack& t) const
     {
         return VocalSession::isReturnOrBus (VocalSession::getRole (t)) ? compactHeight : trackHeight;
+    }
+
+    int getNumLanesShown (te::AudioTrack& t) const
+    {
+        if (! isLanesOpen (t))
+            return 0;
+
+        const int n = Takes::getMaxTakesOnTrack (t);
+        return n >= 2 ? n : 0;
+    }
+
+    int getHeightFor (te::AudioTrack& t) const
+    {
+        const int lanes = getNumLanesShown (t);
+        return getMainHeightFor (t) + (lanes > 0 ? lanes * laneHeight + 4 : 0);
     }
 
     std::vector<Row> getRows() const
@@ -82,12 +103,32 @@ public:
 
         for (auto t : EditHelpers::getTracks (edit))
         {
-            const int h = getHeightFor (*t);
-            rows.push_back ({ t, y, h, h == compactHeight });
-            y += h;
+            Row r;
+            r.track = t;
+            r.y = y;
+            r.mainHeight = getMainHeightFor (*t);
+            r.numLanes = getNumLanesShown (*t);
+            r.height = getHeightFor (*t);
+            r.compact = r.mainHeight == compactHeight;
+            rows.push_back (r);
+            y += r.height;
         }
 
         return rows;
+    }
+
+    //==============================================================================
+    /** Couloirs de prises ouverts ou fermés sous une piste. */
+    bool isLanesOpen (te::AudioTrack& t) const      { return openLanes.count (t.itemID) > 0; }
+
+    void setLanesOpen (te::AudioTrack& t, bool shouldBeOpen)
+    {
+        if (shouldBeOpen)
+            openLanes.insert (t.itemID);
+        else
+            openLanes.erase (t.itemID);
+
+        notify();
     }
 
     int getContentHeight() const
@@ -131,6 +172,15 @@ public:
         return juce::jmax (0_tp, ts.toTime (te::BeatPosition::fromBeats (snapped)));
     }
 
+    /** Arrondit à la ligne de grille la plus proche (temps, croche... selon le zoom). */
+    te::TimePosition snapToGrid (te::TimePosition t) const
+    {
+        auto& ts = edit.tempoSequence;
+        const double grid = getGridBeats();
+        const double beats = ts.toBeats (t).inBeats();
+        return juce::jmax (0_tp, ts.toTime (te::BeatPosition::fromBeats (std::round (beats / grid) * grid)));
+    }
+
     void notify()
     {
         listeners.call ([] (Listener& l) { l.viewStateChanged(); });
@@ -156,9 +206,11 @@ public:
     double pixelsPerSecond = 24.0;   // zoom horizontal
     int trackHeight = 76;            // hauteur des pistes avec clips
     int compactHeight = 34;          // hauteur des retours d'effets et du bus
+    int laneHeight = 42;             // hauteur d'un couloir de prise
     int scrollY = 0;                 // défilement vertical en pixels
 
     te::EditItemID selectedTrackID;
+    std::set<te::EditItemID> openLanes;
     std::function<void (const juce::String&)> showMessage;
 
     /** Les niveaux des entrées de la carte son (vumètres des pistes armées). */

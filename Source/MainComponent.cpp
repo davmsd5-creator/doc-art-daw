@@ -248,6 +248,7 @@ bool MainComponent::openProjectFile (const juce::File& file)
     }
 
     setEdit (std::move (newEdit), file);
+    Takes::adoptEngineTakes (*edit);
     showMessage ("Session ouverte : " + getProjectName());
 
     juce::Timer::callAfterDelay (60, [sp = juce::Component::SafePointer<MainComponent> (this)]
@@ -797,6 +798,58 @@ void MainComponent::toggleRecord()
     startRecordingNow();
 }
 
+void MainComponent::doToggleLoop()
+{
+    if (edit == nullptr)
+        return;
+
+    auto& transport = edit->getTransport();
+
+    if (transport.looping.get())
+    {
+        transport.looping = false;
+        showMessage ("Boucle éteinte"_fr);
+        return;
+    }
+
+    // Pas encore de zone : 4 mesures à partir de la mesure de la tête de lecture
+    if (transport.getLoopRange().getLength() < te::TimeDuration::fromSeconds (0.1))
+    {
+        auto& ts = edit->tempoSequence;
+        const double barBeats = (double) EditHelpers::getTimeSigNumerator (*edit);
+        const double startBeat = std::floor (ts.toBeats (transport.getPosition()).inBeats() / barBeats) * barBeats;
+        transport.setLoopRange ({ ts.toTime (te::BeatPosition::fromBeats (startBeat)),
+                                  ts.toTime (te::BeatPosition::fromBeats (startBeat + barBeats * 4.0)) });
+    }
+
+    transport.looping = true;
+    showMessage ("Boucle allumée : en enregistrement, chaque passage donne une prise. Glisse sur la règle pour changer la zone."_fr);
+}
+
+void MainComponent::doLoopSelection()
+{
+    if (edit == nullptr)
+        return;
+
+    auto clips = EditHelpers::getSelectedClips (selectionManager);
+
+    if (clips.isEmpty())
+    {
+        showMessage ("Sélectionne d'abord un clip : la boucle prendra sa place (touche P)."_fr);
+        return;
+    }
+
+    auto range = clips.getFirst()->getEditTimeRange();
+
+    for (auto c : clips)
+        range = range.getUnionWith (c->getEditTimeRange());
+
+    auto& transport = edit->getTransport();
+    transport.setLoopRange (range);
+    transport.looping = true;
+    showMessage ("Boucle sur le clip sélectionné"_fr);
+}
+
 void MainComponent::startRecordingNow()
 {
     if (edit == nullptr)
@@ -808,6 +861,8 @@ void MainComponent::startRecordingNow()
     for (auto t : EditHelpers::getArmedTracks (*edit))
         names.add (t->getName());
 
+    // On note ce qu'il y a sous les pistes armées : si on rechante au même endroit, l'ancienne prise est gardée
+    snapshotBeforeRecording = Takes::takeSnapshot (*edit);
     transport.record (false, false);
 
     if (transport.isRecording() || transport.isPlaying())
@@ -822,9 +877,21 @@ void MainComponent::onRecordingStopped()
         if (sp == nullptr || sp->edit == nullptr)
             return;
 
+        // Les passages de la boucle deviennent des prises ; rechanter au même endroit ajoute une prise
+        const int withTakes = Takes::adoptRecordedTakes (*sp->edit, sp->snapshotBeforeRecording);
+        sp->snapshotBeforeRecording = {};
+
+        // Les couloirs de prises s'ouvrent tout seuls sur les pistes qui en ont
+        if (withTakes > 0 && sp->arrangeView != nullptr)
+            for (auto t : EditHelpers::getTracks (*sp->edit))
+                if (Takes::getMaxTakesOnTrack (*t) >= 2)
+                    sp->arrangeView->getViewState().setLanesOpen (*t, true);
+
         // La prise est gardée tout de suite : on sauvegarde la session
         te::EditFileOperations (*sp->edit).save (false, true, false);
-        sp->showMessage ("Prise enregistrée, session sauvegardée. Pas contente ? Cmd+Z l'efface."_fr);
+        sp->showMessage (withTakes > 0 ? "Prises enregistrées et sauvegardées. Dans les couloirs : clique sur une prise pour la garder, "
+                                         "ou glisse sur un passage pour n'en garder qu'un morceau."_fr
+                                       : "Prise enregistrée, session sauvegardée. Pas contente ? Cmd+Z l'efface."_fr);
         sp->updateTitle();
     });
 }
@@ -918,7 +985,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     using namespace CommandIDs;
     const juce::CommandID ids[] = { newSession, openSession, saveSession, saveSessionAs, showSessionFolder, goHome, importBeat,
                                     undo, redo, deleteSelection,
-                                    playStop, stop, goToStart, record, toggleMetronome, countInMenu,
+                                    playStop, stop, goToStart, record, toggleMetronome, countInMenu, toggleLoop, loopSelection,
                                     setTempo, setKey,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, about };
@@ -983,6 +1050,13 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.setActive (working);
                                 info.setTicked (hasEdit && edit->clickTrackEnabled.get()); break;
         case countInMenu:       info.setInfo ("Décompte et métronome..."_fr, "Décompte avant l'enregistrement"_fr, "Transport", 0);
+                                info.setActive (working); break;
+        case toggleLoop:        info.setInfo ("Boucle", "Allumer / éteindre la boucle"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('l', 0);
+                                info.setActive (working);
+                                info.setTicked (hasEdit && edit->getTransport().looping.get()); break;
+        case loopSelection:     info.setInfo ("Boucle sur le clip sélectionné"_fr, "La boucle prend la place du clip sélectionné"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('p', 0);
                                 info.setActive (working); break;
 
         case setTempo:          info.setInfo ("Tempo...", "Changer le tempo du projet", "Projet", 0); info.setActive (hasEdit); break;
@@ -1066,6 +1140,8 @@ bool MainComponent::perform (const InvocationInfo& info)
             break;
 
         case countInMenu:       showCountInMenu(); break;
+        case toggleLoop:        doToggleLoop(); break;
+        case loopSelection:     doLoopSelection(); break;
         case setTempo:          askForTempo(); break;
         case setKey:            showKeyMenu(); break;
 
@@ -1139,6 +1215,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, goToStart);
             m.addSeparator();
             m.addCommandItem (cm, record);
+            m.addCommandItem (cm, toggleLoop);
+            m.addCommandItem (cm, loopSelection);
             m.addCommandItem (cm, toggleMetronome);
             m.addCommandItem (cm, countInMenu);
             break;

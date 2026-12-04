@@ -96,6 +96,51 @@ namespace
         return juce::jmax (levels[0].getEnd(), -levels[0].getStart());
     }
 
+    /** Fréquence d'un son pur entre deux instants (en comptant les passages par zéro). */
+    double frequencyBetween (te::Engine& engine, const juce::File& file, double t1, double t2)
+    {
+        auto& fm = engine.getAudioFileFormatManager().readFormatManager;
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+
+        if (reader == nullptr)
+            return 0.0;
+
+        const auto s1 = (juce::int64) (t1 * reader->sampleRate);
+        const auto s2 = juce::jmin (reader->lengthInSamples, (juce::int64) (t2 * reader->sampleRate));
+
+        if (s2 <= s1 + 100)
+            return 0.0;
+
+        juce::AudioBuffer<float> buffer ((int) reader->numChannels, (int) (s2 - s1));
+        reader->read (&buffer, 0, (int) (s2 - s1), s1, true, true);
+
+        int crossings = 0;
+        auto* d = buffer.getReadPointer (0);
+
+        for (int i = 1; i < buffer.getNumSamples(); ++i)
+            if (d[i - 1] < 0.0f && d[i] >= 0.0f)
+                ++crossings;
+
+        return crossings / ((double) (s2 - s1) / reader->sampleRate);
+    }
+
+    /** Des étapes qui s'enchaînent : chaque étape appelle next() quand elle a fini. */
+    struct Steps  : public std::enable_shared_from_this<Steps>
+    {
+        std::vector<std::function<void (std::function<void()>)>> list;
+        size_t index = 0;
+
+        void run()
+        {
+            if (index >= list.size())
+                return;
+
+            auto& step = list[index++];
+            auto self = shared_from_this();
+            step ([self] { juce::MessageManager::callAsync ([self] { self->run(); }); });
+        }
+    };
+
     /** Rendu en tâche de fond, puis appel de la fonction donnée sur le fil principal. */
     void renderAsync (const te::Renderer::Parameters& p, std::function<void (bool ok, juce::String error)> done)
     {
@@ -198,6 +243,15 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         }
 
         report->check (sendsOk, when + "envois Reverb et Delay sur les 5 pistes voix (après le volume)"_fr);
+
+        bool sendsAtZero = true;
+
+        for (auto t : VocalSession::getVocalTracks (*edit))
+            for (int bus = 0; bus < 2; ++bus)
+                if (auto send = VocalSession::getSend (*t, bus))
+                    sendsAtZero = sendsAtZero && send->getGainDb() <= -90.0f;
+
+        report->check (sendsAtZero, when + "envois à zéro au départ (pas de reverb ni de delay sans le vouloir)"_fr);
 
         auto hasReturn = [] (te::AudioTrack* t, int bus, auto* effectType) -> bool
         {
@@ -371,8 +425,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 midi.clear();
             }
 
-            tc.stop (false, true);
-            edit->setCountInMode (previousCountIn);
+            tc.stop (false, false);
 
             auto clips = leadTrack->getClips();
             report->check (clips.size() == 1, "Prise : un seul clip sur le Lead (la nouvelle prise remplace l'ancienne), trouvé : "_fr
@@ -394,31 +447,113 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             }
 
             onRecordingStopped();   // comme après un vrai enregistrement : sauvegarde automatique
+
+            // Envoie du son "chanté" dans la carte simulée (fréquence choisie échantillon par échantillon)
+            double phase2 = 0.0;
+
+            auto pump = [&] (juce::int64 numSamples, std::function<double (juce::int64)> freqAt)
+            {
+                juce::MidiBuffer mb;
+
+                for (juce::int64 done = 0; done < numSamples;)
+                {
+                    const int n = (int) std::min ((juce::int64) 512, numSamples - done);
+                    juce::AudioBuffer<float> b (2, n);
+
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const float v = 0.25f * (float) std::sin (phase2);
+                        phase2 += juce::MathConstants<double>::twoPi * freqAt (done + i) / 44100.0;
+                        b.setSample (0, i, v);
+                        b.setSample (1, i, v);
+                    }
+
+                    hosted.processBlock (b, mb);
+                    mb.clear();
+                    done += n;
+                }
+            };
+
+            // 8. Rechanter au même endroit (avec un décompte d'un temps) : l'ancienne prise est gardée
+            {
+                edit->setCountInMode (te::Edit::CountIn::oneBeat);
+                tc.setPosition (0_tp);
+                pump (2048, [] (juce::int64) { return 0.0; });   // le temps que la tête de lecture se place
+
+                auto snap = Takes::takeSnapshot (*edit);
+                tc.record (false, false);
+
+                // Décompte (1 temps + le demi-temps d'élan du moteur) en silence, puis on chante 2 secondes à 220 Hz
+                const auto preRoll = (juce::int64) std::llround (1.5 * 60.0 / EditHelpers::getBpm (*edit) * 44100.0);
+                const auto sung = (juce::int64) numBlocks * 512;
+                pump (preRoll + sung, [preRoll] (juce::int64 i) { return i < preRoll ? 0.0 : 220.0; });
+                tc.stop (false, false);
+                edit->setCountInMode (te::Edit::CountIn::none);
+                Takes::adoptRecordedTakes (*edit, snap);
+
+                auto clips = leadTrack->getClips();
+                report->check (clips.size() == 1 && Takes::getNumTakes (*clips[0]) == 2 && Takes::getActiveTake (*clips[0]) == 1,
+                               "Rechanter au même endroit : 2 prises gardées, la nouvelle est jouée"_fr);
+
+            }
+
+            // 9. Enregistrement en boucle (1 mesure) : 3 passages = 3 prises de plus
+            {
+                auto& ts = edit->tempoSequence;
+                const auto loopEnd = ts.toTime (te::BeatPosition::fromBeats ((double) EditHelpers::getTimeSigNumerator (*edit)));
+                tc.setLoopRange ({ 0_tp, loopEnd });
+                tc.looping = true;
+
+                tc.setPosition (0_tp);
+                pump (2048, [] (juce::int64) { return 0.0; });
+
+                auto snap = Takes::takeSnapshot (*edit);
+                tc.record (false, false);
+                const auto loopSamples = (juce::int64) std::llround (loopEnd.inSeconds() * 44100.0);
+                pump (loopSamples * 3 - 600, [loopSamples] (juce::int64 i)
+                {
+                    const double freqs[] = { 440.0, 550.0, 660.0 };
+                    return freqs[std::min ((juce::int64) 2, i / loopSamples)];
+                });
+                tc.stop (false, false);
+                tc.looping = false;
+                Takes::adoptRecordedTakes (*edit, snap);
+
+                auto clips = leadTrack->getClips();
+                juce::StringArray names;
+
+                if (clips.size() == 1)
+                    for (int k = 0; k < Takes::getNumTakes (*clips[0]); ++k)
+                        names.add (Takes::getTakeFile (*clips[0], k).getFileName());
+
+                report->check (clips.size() == 1 && Takes::getNumTakes (*clips[0]) == 5 && Takes::getActiveTake (*clips[0]) == 4,
+                               "Boucle : 3 passages = 3 prises de plus, 5 prises en tout ("_fr + names.joinIntoString (", ") + ")");
+                report->check (std::abs (tc.getLoopRange().getEnd().inSeconds() - loopEnd.inSeconds()) < 0.001,
+                               "Zone de boucle : 1 mesure ("_fr + juce::String (loopEnd.inSeconds(), 3) + " s)");
+            }
+
+            edit->setCountInMode (previousCountIn);
         }
     }
 
     if (arrangeView != nullptr)
         arrangeView->zoomToFitProject();
 
-    // 8. Capture de la session, puis rendus audio (mix complet, puis voix seule pour tester les branchements)
+    // 10. Captures, rendus audio (prises, morceaux de prises, mix, voix seule), réouverture
     auto sp = juce::Component::SafePointer<MainComponent> (this);
+    auto steps = std::make_shared<Steps>();
 
-    juce::Timer::callAfterDelay (2500, [sp, report, outDir, onDone]
+    // Rendu de la session entre 0 et 4 secondes, avec ou sans le beat
+    auto renderSession = [sp] (const juce::File& dest, bool withBeat, std::function<void (bool, juce::String)> done)
     {
-        if (sp == nullptr)
-            return;
-
-        // La sauvegarde automatique a écrit la nouvelle prise dans le fichier de la session
-        report->check (sp->projectFile.loadFileAsString().contains ("Lead - Prise 1.wav"),
-                       "Session sauvegardée automatiquement après la prise (la prise est dans le fichier .docart)"_fr);
-        report->check (sp->edit != nullptr && sp->edit->clickTrackEnabled.get(), "Métronome allumé (touche C)"_fr);
-        report->check (saveSnapshot (*sp, outDir.getChildFile ("capture.png")), "Capture de la session (capture.png)");
-
         auto& edit = *sp->edit;
-        auto mixFile = outDir.getChildFile ("mix test.wav");
+        auto beatTrack = VocalSession::findTrack (edit, VocalSession::Role::beat);
+
+        if (beatTrack != nullptr)
+            beatTrack->setMute (! withBeat);
 
         te::Renderer::Parameters p (edit);
-        p.destFile = mixFile;
+        p.destFile = dest;
         p.audioFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
         p.bitDepth = 24;
         p.sampleRateForAudio = 44100.0;
@@ -429,49 +564,201 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         p.canRenderInMono = false;
         p.checkNodesForAudio = false;
 
-        renderAsync (p, [sp, report, outDir, onDone, mixFile, p] (bool ok, juce::String error)
+        renderAsync (p, [sp, beatTrack, done] (bool ok, juce::String error)
+        {
+            if (sp != nullptr && beatTrack != nullptr)
+                beatTrack->setMute (false);
+
+            done (ok, error);
+        });
+    };
+
+    auto leadClip = [sp] () -> te::Clip*
+    {
+        auto lead = VocalSession::findTrack (*sp->edit, R::lead);
+        return lead != nullptr && ! lead->getClips().isEmpty() ? lead->getClips().getFirst() : nullptr;
+    };
+
+    auto freqText = [] (double f) { return juce::String (juce::roundToInt (f)) + " Hz"; };
+
+    // a) attendre la sauvegarde automatique, puis capture avec les couloirs de prises ouverts
+    steps->list.push_back ([sp, report, outDir] (std::function<void()> next)
+    {
+        juce::Timer::callAfterDelay (2500, [sp, report, outDir, next]
         {
             if (sp == nullptr)
                 return;
 
-            auto& engine = sp->engine;
-            const float mixPeak = peakBetween (engine, mixFile, 0.0, 4.0);
-            report->check (ok && mixPeak > 0.05f, "Rendu du mix : niveau crête "_fr + juce::String (mixPeak, 3) + (ok ? "" : " (" + error + ")"));
+            report->check (sp->projectFile.loadFileAsString().contains ("Lead - Prise 1.wav"),
+                           "Session sauvegardée automatiquement après la prise (la prise est dans le fichier .docart)"_fr);
+            report->check (sp->edit != nullptr && sp->edit->clickTrackEnabled.get(), "Métronome allumé (touche C)"_fr);
 
-            // Voix seule : on coupe le beat, le Lead doit sortir par le Bus Voix, avec la traîne Reverb/Delay après la note
-            auto beatTrack = VocalSession::findTrack (*sp->edit, VocalSession::Role::beat);
+            if (auto lead = VocalSession::findTrack (*sp->edit, R::lead))
+            {
+                sp->arrangeView->getViewState().setLanesOpen (*lead, true);
+                report->check (sp->arrangeView->getViewState().getNumLanesShown (*lead) == 5, "Couloirs de prises ouverts sous le Lead (5 couloirs)"_fr);
+            }
 
-            if (beatTrack != nullptr)
-                beatTrack->setMute (true);
-
-            auto voiceFile = outDir.getChildFile ("voix seule test.wav");
-            auto p2 = p;
-            p2.destFile = voiceFile;
-
-            renderAsync (p2, [sp, report, outDir, onDone, voiceFile, beatTrack] (bool ok2, juce::String error2)
+            sp->arrangeView->zoomToFitProject();
+            juce::Timer::callAfterDelay (1500, [sp, report, outDir, next]
             {
                 if (sp == nullptr)
                     return;
 
-                if (beatTrack != nullptr)
-                    beatTrack->setMute (false);
-
-                auto& engine2 = sp->engine;
-                const float voicePeak = peakBetween (engine2, voiceFile, 0.2, 1.8);
-                const float tailPeak = peakBetween (engine2, voiceFile, 2.15, 3.9);
-
-                report->check (ok2 && voicePeak > 0.05f, "Voix seule : le Lead sort bien par le Bus Voix (crête "_fr
-                                                           + juce::String (voicePeak, 3) + (ok2 ? ")" : ", " + error2 + ")"));
-                report->check (tailPeak > 0.0005f && tailPeak < voicePeak,
-                               "Voix seule : traîne Reverb / Delay après la fin de la note (crête "_fr + juce::String (tailPeak, 4) + ")");
-
-                if (sp->edit != nullptr)
-                    sp->edit->getTransport().ensureContextAllocated();
-
-                auto text = report->lines.joinIntoString ("\n") + "\n\n" + (report->ok ? "SELFTEST OK" : "SELFTEST ECHEC") + "\n";
-                outDir.getChildFile ("report.txt").replaceWithText (text);
-                onDone (report->ok, text);
+                report->check (saveSnapshot (*sp, outDir.getChildFile ("capture.png")), "Capture de la session (capture.png)");
+                next();
             });
         });
     });
+
+    // b) la prise jouée est la dernière (660 Hz)
+    steps->list.push_back ([sp, report, renderSession, outDir, freqText] (std::function<void()> next)
+    {
+        auto leadFile = outDir.getChildFile ("lead prise jouee.wav");
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        {
+            const double f = frequencyBetween (sp->engine, leadFile, 0.3, 2.3);
+            report->check (ok && std::abs (f - 660.0) < 15.0, "Prise jouée : la dernière (attendu 660 Hz, mesuré "_fr + freqText (f) + ")");
+            next();
+        });
+    });
+
+    // c) choisir la prise 1 (330 Hz)
+    steps->list.push_back ([sp, report, renderSession, outDir, leadClip, freqText] (std::function<void()> next)
+    {
+        auto leadFile = outDir.getChildFile ("lead prise 1.wav");
+        if (auto c = leadClip())
+        {
+            Takes::setActiveTake (*c, 0);
+
+
+        }
+
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        {
+            const double f = frequencyBetween (sp->engine, leadFile, 0.3, 1.8);
+            report->check (ok && std::abs (f - 330.0) < 15.0, "Choisir la prise 1 (attendu 330 Hz, mesuré "_fr + freqText (f) + ")");
+            next();
+        });
+    });
+
+    // c2) la prise 2 a été chantée avec de l'avance dans son fichier : elle doit rester bien calée (220 Hz dès le début)
+    steps->list.push_back ([sp, report, renderSession, outDir, leadClip, freqText] (std::function<void()> next)
+    {
+        auto leadFile = outDir.getChildFile ("lead prise 2.wav");
+
+        if (auto c = leadClip())
+            Takes::setActiveTake (*c, 1);
+
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        {
+            const double f = frequencyBetween (sp->engine, leadFile, 0.3, 1.8);
+            report->check (ok && std::abs (f - 220.0) < 15.0, "Choisir la prise 2, bien calée (attendu 220 Hz, mesuré "_fr + freqText (f) + ")");
+            next();
+        });
+    });
+
+    // d) garder les meilleurs morceaux : prise 3 partout, puis prise 4 de 1,0 s à 1,8 s
+    steps->list.push_back ([sp, report, renderSession, outDir, freqText] (std::function<void()> next)
+    {
+        auto leadFile = outDir.getChildFile ("lead morceaux.wav");
+        auto lead = VocalSession::findTrack (*sp->edit, R::lead);
+
+        if (lead != nullptr)
+        {
+            sp->edit->getUndoManager().beginNewTransaction ("Choisir la prise");
+            Takes::useTakeEverywhere (*lead, 2);
+            Takes::useTakeForRange (*lead, 3, { te::TimePosition::fromSeconds (1.0), te::TimePosition::fromSeconds (1.8) });
+            report->check (lead->getClips().size() == 3, "Morceau de prise : le clip est coupé en 3 morceaux"_fr);
+        }
+
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        {
+            const double a = frequencyBetween (sp->engine, leadFile, 0.2, 0.9);
+            const double b = frequencyBetween (sp->engine, leadFile, 1.1, 1.7);
+            const double c = frequencyBetween (sp->engine, leadFile, 1.9, 2.5);
+            report->check (ok && std::abs (a - 440.0) < 15.0 && std::abs (b - 550.0) < 15.0 && std::abs (c - 440.0) < 15.0,
+                           "Morceaux : prise 3, puis prise 4, puis prise 3 (mesuré "_fr + freqText (a) + ", " + freqText (b) + ", " + freqText (c) + ")");
+            next();
+        });
+    });
+
+    // e) enregistrer, rouvrir : les prises et les choix sont gardés
+    steps->list.push_back ([sp, report] (std::function<void()> next)
+    {
+        te::EditFileOperations (*sp->edit).save (false, true, false);
+        sp->openProjectFile (sp->projectFile);
+
+        juce::Array<int> actives;
+        bool allHaveTakes = true;
+
+        if (auto lead = VocalSession::findTrack (*sp->edit, R::lead))
+        {
+            for (auto c : lead->getClips())
+            {
+                actives.add (Takes::getActiveTake (*c) + 1);
+                allHaveTakes = allHaveTakes && Takes::getNumTakes (*c) == 5;
+            }
+        }
+
+        report->check (allHaveTakes && actives == juce::Array<int> { 3, 4, 3 },
+                       "Après réouverture : 3 morceaux, 5 prises chacun, prises 3 / 4 / 3 gardées"_fr);
+        next();
+    });
+
+    // f) mix complet
+    steps->list.push_back ([sp, report, renderSession, outDir] (std::function<void()> next)
+    {
+        auto mixFile = outDir.getChildFile ("mix test.wav");
+
+        renderSession (mixFile, true, [sp, report, mixFile, next] (bool ok, juce::String error)
+        {
+            const float mixPeak = peakBetween (sp->engine, mixFile, 0.0, 4.0);
+            report->check (ok && mixPeak > 0.05f, "Rendu du mix : niveau crête "_fr + juce::String (mixPeak, 3) + (ok ? "" : " (" + error + ")"));
+            next();
+        });
+    });
+
+    // g) voix seule avec l'envoi Reverb du Lead monté : la voix passe par le Bus Voix, et la traîne suit la fin de la voix
+    steps->list.push_back ([sp, report, renderSession, outDir] (std::function<void()> next)
+    {
+        auto lead = VocalSession::findTrack (*sp->edit, R::lead);
+        double leadEnd = 0.0;
+
+        if (lead != nullptr)
+        {
+            if (auto send = VocalSession::getSend (*lead, 0))
+                send->setGainDb (-12.0f);
+
+            for (auto c : lead->getClips())
+                leadEnd = juce::jmax (leadEnd, c->getPosition().getEnd().inSeconds());
+        }
+
+        auto voiceFile = outDir.getChildFile ("voix seule test.wav");
+
+        renderSession (voiceFile, false, [sp, report, voiceFile, leadEnd, next] (bool ok, juce::String error)
+        {
+            const float voicePeak = peakBetween (sp->engine, voiceFile, 0.2, 1.8);
+            const float tailPeak = peakBetween (sp->engine, voiceFile, leadEnd + 0.15, 3.95);
+
+            report->check (ok && voicePeak > 0.05f, "Voix seule : le Lead sort bien par le Bus Voix (crête "_fr
+                                                      + juce::String (voicePeak, 3) + (ok ? ")" : ", " + error + ")"));
+            report->check (tailPeak > 0.0005f && tailPeak < voicePeak,
+                           "Voix seule : traîne de la Reverb après la fin de la voix (crête "_fr + juce::String (tailPeak, 4) + ")");
+            next();
+        });
+    });
+
+    // h) rapport
+    steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
+    {
+        if (sp != nullptr && sp->edit != nullptr)
+            sp->edit->getTransport().ensureContextAllocated();
+
+        auto text = report->lines.joinIntoString ("\n") + "\n\n" + (report->ok ? "SELFTEST OK" : "SELFTEST ECHEC") + "\n";
+        outDir.getChildFile ("report.txt").replaceWithText (text);
+        onDone (report->ok, text);
+    });
+
+    steps->run();
 }

@@ -25,6 +25,8 @@ namespace CommandIDs
         record,
         toggleMetronome,
         countInMenu,
+        toggleLoop,
+        loopSelection,
 
         setTempo,
         setKey,

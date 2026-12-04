@@ -1,21 +1,21 @@
-## DOC ART STUDIO - studio voix - V1, étape 2 : enregistrer
+## DOC ART STUDIO - studio voix - V1, étape 3 : les prises
 
 Nouveau dans cette étape :
-- **R** sur une piste voix : la piste est armée (bande rouge) et enregistre quand tu appuies sur **Enregistrer**.
-- **Entrée** sous le nom de la piste : choisis l'entrée de ta carte son où est branché ton micro (Entrée 1, Entrée 2...).
-- **Vumètre d'entrée** : il bouge quand tu chantes. Règle le gain de ta carte son pour qu'il ne touche pas le rouge.
-- **Casque** sur la piste : l'écoute. Allume-la pour t'entendre à travers le logiciel. Si ta carte son a un bouton « direct monitor », laisse-la éteinte.
-- **Bouton rond rouge** (ou touche **R**) : enregistrer, après le **décompte** (1 mesure au départ). Barre d'espace pour arrêter.
-- **Métronome** (touche **C**) et case **Décompte** : nombre de temps avant la prise, volume du clic.
-- La prise apparaît en rouge pendant que tu chantes, puis la session est **sauvegardée toute seule**. Prise ratée : **Cmd+Z** (Ctrl+Z sur Windows).
-- Une nouvelle prise par-dessus une ancienne la **remplace** (les prises multiples arrivent à l'étape 3).
+- **Boucle** : glisse sur la règle (au-dessus des pistes) pour choisir la zone, ou touche **L** / bouton boucle. Touche **P** : la boucle prend la place du clip sélectionné.
+- **Une prise par passage** : en boucle, chaque tour enregistré donne une prise. C'est la dernière qui est jouée.
+- **Rechanter au même endroit** ajoute une prise au lieu d'effacer l'ancienne.
+- **Couloirs de prises** (comme les lanes de Cubase) : bouton **« ▸ 5 prises »** sur la piste. Ils s'ouvrent tout seuls après l'enregistrement.
+  - **Clic** sur une prise : elle est jouée pour ce morceau.
+  - **Glisser** sur un passage d'une prise : seul ce passage est pris dans cette prise (le clip est coupé en morceaux, avec un petit fondu aux raccords).
+  - **Clic sur « Prise 2 »** à gauche : la prise 2 partout sur la piste.
+  - Clic droit sur un clip : choisir la prise, cacher les couloirs, ou oublier les autres prises.
+- **Envois Reverb et Delay à zéro** dans les nouvelles sessions : tu entends ta voix telle quelle (réglage dans la console, à l'étape 5). Dans tes anciennes sessions, clique sur **M** des pistes Reverb et Delay pour les couper.
+- Tout s'annule avec **Cmd+Z** (Ctrl+Z sur Windows) et la session se sauvegarde après chaque prise.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
-2. Ouvre l'appli. Si macOS la bloque : **Réglages Système > Confidentialité et sécurité**, tout en bas, **Ouvrir quand même**.
-3. Quand l'appli demande le **micro**, clique sur **Autoriser**.
+2. Si macOS la bloque : **Réglages Système > Confidentialité et sécurité**, tout en bas, **Ouvrir quand même**.
 
 ### Windows
 1. Télécharge `DOC-ART-STUDIO-Windows.zip`, clic droit > **Extraire tout**, puis double-clique sur **DOC ART STUDIO.exe**.
 2. Si Windows affiche « Windows a protégé votre ordinateur » : **Informations complémentaires** puis **Exécuter quand même**.
-3. Dans la roue dentée, choisis le pilote **ASIO** de ta carte son.
