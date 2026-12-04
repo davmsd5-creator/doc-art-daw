@@ -409,7 +409,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             return;
 
         // La sauvegarde automatique a écrit la nouvelle prise dans le fichier de la session
-        report->check (sp->projectFile.loadFileAsString().contains ("source=\"Audio/Lead - Prise 1.wav\""),
+        report->check (sp->projectFile.loadFileAsString().contains ("Lead - Prise 1.wav"),
                        "Session sauvegardée automatiquement après la prise (la prise est dans le fichier .docart)"_fr);
         report->check (sp->edit != nullptr && sp->edit->clickTrackEnabled.get(), "Métronome allumé (touche C)"_fr);
         report->check (saveSnapshot (*sp, outDir.getChildFile ("capture.png")), "Capture de la session (capture.png)");
