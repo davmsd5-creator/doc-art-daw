@@ -25,6 +25,9 @@
 - **Carte son surveillée** : si elle ne fait pas tourner l'appli, un message le dit tout de suite, avec **Studio > Relancer la carte son**.
 - **Mac : autorisation du micro** demandée dès l'ouverture. Sans elle, macOS bloque complètement une carte son qui a des entrées (comme la Volt) : ni lecture, ni enregistrement. Elle reste maintenant valable pour les prochaines versions.
 - Les messages du moteur audio s'affichent en français dans la barre du bas.
+- **La lecture ne s'arrête plus toute seule** (corrigé dans le moteur audio) : quand le Mac ou le PC fait apparaître un appareil (MIDI, casque, carte son) ou redémarre la carte son, la lecture continue au même endroit. C'est ce qui coupait la lecture au bout d'une demi-seconde sur les Mac Apple Silicon.
+- **Lecture surveillée** : si elle est lancée mais n'avance pas, l'appli la relance toute seule, puis relance la carte son. Si rien n'y fait, un message explique ce qui bloque.
+- **Studio > Tester la carte son (diagnostic)** : en 40 secondes, l'appli teste la lecture, la boucle et l'enregistrement avec ta carte son, rouvre ta session et affiche le rapport (aussi enregistré sur le Bureau).
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

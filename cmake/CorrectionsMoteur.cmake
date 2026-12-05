@@ -14,6 +14,11 @@
 #     - après la zone, la lecture continue sans boucler ;
 #     - lancer la lecture ou cliquer dans la règle pendant la lecture garde la
 #       position choisie, même hors de la boucle.
+#
+#  2) La lecture ne s'arrête jamais toute seule :
+#     - quand le moteur reconstruit ses appareils pendant la lecture (une carte
+#       son, un appareil MIDI ou un casque apparaît, la carte son redémarre...),
+#       la lecture continue au même endroit au lieu de s'arrêter en silence.
 # =============================================================================
 
 # docart_corriger(<fichier> <marqueur> <correction> [<correction> ...])
@@ -270,3 +275,27 @@ set(TC_RAPIDE_APRES [==[
 docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
                 "DOCART-BOUCLE-CUBASE"
                 TC_LECTURE TC_DEPART TC_CURSEUR TC_RAPIDE)
+
+# -----------------------------------------------------------------------------
+#  2) La lecture ne s'arrête jamais toute seule (TransportControl)
+# -----------------------------------------------------------------------------
+set(TC_REPRISE_AVANT [==[
+        if (isPlaying())
+            stop (false, false);
+    }
+    else if (! isPlaying())
+]==])
+
+set(TC_REPRISE_APRES [==[
+        // DOCART-REPRISE: the engine stopped the play head by itself because it rebuilt its devices
+        // (a MIDI or audio device appeared, the sound card restarted...). Nobody asked to stop, so
+        // playback goes on from where it was instead of stopping silently.
+        if (isPlaying())
+            playHeadWrapper->play();
+    }
+    else if (! isPlaying())
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
+                "DOCART-REPRISE"
+                TC_REPRISE)

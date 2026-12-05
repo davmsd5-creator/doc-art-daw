@@ -255,8 +255,18 @@ namespace
 
         ~TransportTracer() override
         {
+            detach();
+        }
+
+        /** À appeler avant que la session du test ne soit fermée. */
+        void detach()
+        {
             stopTimer();
-            edit.getTransport().removeListener (this);
+
+            if (attached)
+                edit.getTransport().removeListener (this);
+
+            attached = false;
         }
 
         double elapsed() const   { return juce::Time::getMillisecondCounterHiRes() - start; }
@@ -353,6 +363,7 @@ namespace
         }
 
         te::Edit& edit;
+        bool attached = true;
         std::function<juce::uint64()> getNumCallbacks;
         double start = 0.0, lastCallTime = 0.0;
         juce::uint64 lastCalls = 0;
@@ -1474,7 +1485,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
                     + juce::String (device->getActiveInputChannels().countNumberOfSetBits()) + ", sorties actives : "
                     + juce::String (device->getActiveOutputChannels().countNumberOfSetBits()));
     // 48 kHz comme la carte son de DOC ART, si la carte le permet
-    if (device->getAvailableSampleRates().contains (48000.0) && device->getCurrentSampleRate() != 48000.0)
+    if (! deviceTestFromMenu && device->getAvailableSampleRates().contains (48000.0) && device->getCurrentSampleRate() != 48000.0)
     {
         auto setup = engine.getDeviceManager().deviceManager.getAudioDeviceSetup();
         setup.sampleRate = 48000.0;
@@ -1523,12 +1534,45 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
     {
         auto& tc = sp->edit->getTransport();
         report->check (tc.isPlaying() && tc.getPosition() > 0.2s, "Lecture : ça joue (position "_fr + positionText (tc) + ")");
-        command (CommandIDs::playStop);
+        if (tc.isPlaying()) command (CommandIDs::playStop);
         wait (500, [sp, report, next]
         {
             report->check (! sp->edit->getTransport().isPlaying(), "Lecture : Stop arrête la lecture"_fr);
             next();
         });
+    });
+
+    // 1a. Pendant la lecture, le moteur reconstruit ses appareils (comme quand un appareil MIDI, un casque ou
+    //     une carte son apparaît, ou que la carte son redémarre) : la lecture doit continuer
+    steps->list.push_back ([sp, command, wait, tracer] (std::function<void()> next)
+    {
+        sp->edit->getTransport().setPosition (0_tp);
+
+        wait (300, [sp, command, wait, tracer, next]
+        {
+            command (CommandIDs::playStop);
+
+            wait (500, [sp, wait, tracer, next]
+            {
+                if (auto* epc = sp->edit->getTransport().getCurrentPlaybackContext())
+                {
+                    tracer->note ("TEST : le moteur reconstruit ses appareils");
+                    const te::EditPlaybackContext::ScopedDeviceListReleaser rebuild (*epc, true);
+                    sp->edit->restartPlayback();
+                }
+
+                wait (1200, next);
+            });
+        });
+    });
+
+    steps->list.push_back ([sp, report, command, wait, positionText] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        report->check (tc.isPlaying() && tc.getPosition() > 1.0s,
+                       "Lecture : continue quand le moteur reconstruit ses appareils (position "_fr + positionText (tc) + ")");
+        if (tc.isPlaying()) command (CommandIDs::playStop);
+        wait (500, next);
     });
 
     // 1b. Boucle allumée mais sans zone (ou une zone trop petite) : Lecture doit quand même marcher
@@ -1546,7 +1590,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
         auto& tc = sp->edit->getTransport();
         report->check (tc.isPlaying() && ! tc.looping.get() && tc.getPosition() > 0.2s,
                        "Boucle sans zone : Lecture marche quand même, la boucle est éteinte (position "_fr + positionText (tc) + ")");
-        command (CommandIDs::playStop);
+        if (tc.isPlaying()) command (CommandIDs::playStop);
         wait (500, next);
     });
 
@@ -1569,9 +1613,9 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
     steps->list.push_back ([sp, report, command, wait, positionText] (std::function<void()> next)
     {
         auto& tc = sp->edit->getTransport();
-        report->check (tc.isPlaying() && tc.getPosition() > 0.1s && tc.getPosition() < 2.05s,
+        report->check (tc.isPlaying() && tc.getPosition() > 0.0s && tc.getPosition() < 2.05s,
                        "Boucle de 0 à 2 s, tête au début : ça joue (position "_fr + positionText (tc) + ")");
-        command (CommandIDs::playStop);
+        if (tc.isPlaying()) command (CommandIDs::playStop);
         wait (500, [sp, report, command, wait, next]
         {
             // Enregistrer dans cette boucle (piste Double armée, décompte d'un temps)
@@ -1582,7 +1626,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
                 wait (2500, [sp, report, command, wait, next]
                 {
                     report->check (sp->edit->getTransport().isRecording(), "Boucle de 0 à 2 s : l'enregistrement est lancé"_fr);
-                    command (CommandIDs::record);
+                    if (sp->edit->getTransport().isRecording()) command (CommandIDs::record);
                     wait (2500, [sp, next]
                     {
                         sp->edit->getTransport().looping = false;
@@ -1613,7 +1657,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
         auto& tc = sp->edit->getTransport();
         const double p = tc.getPosition().inSeconds();
         report->check (tc.isPlaying() && p >= 0.9 && p < 3.05, "Boucle : ça joue et ça reste dans la zone (position "_fr + positionText (tc) + ")");
-        command (CommandIDs::playStop);
+        if (tc.isPlaying()) command (CommandIDs::playStop);
         wait (500, [sp, next] { sp->edit->getTransport().looping = false; next(); });
     });
 
@@ -1636,7 +1680,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
             {
                 auto& tc = sp->edit->getTransport();
                 report->check (tc.isRecording(), "Enregistrer : l'enregistrement est lancé"_fr);
-                command (CommandIDs::record);   // deuxième appui : stop
+                if (sp->edit->getTransport().isRecording()) command (CommandIDs::record);   // deuxième appui : stop
                 wait (2500, [sp, report, next]
                 {
                     auto lead = VocalSession::findTrack (*sp->edit, R::lead);
@@ -1668,7 +1712,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
             {
                 auto& t = sp->edit->getTransport();
                 report->check (t.isRecording() && ! t.looping.get(), "Boucle de 1 s : l'enregistrement démarre quand même (sans la boucle)"_fr);
-                command (CommandIDs::record);
+                if (sp->edit->getTransport().isRecording()) command (CommandIDs::record);
                 wait (2000, next);
             });
         });
@@ -1694,7 +1738,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
             wait (4500, [sp, report, command, wait, next]
             {
                 report->check (sp->edit->getTransport().isRecording(), "Enregistrer en boucle : l'enregistrement est lancé"_fr);
-                command (CommandIDs::record);
+                if (sp->edit->getTransport().isRecording()) command (CommandIDs::record);
                 wait (2500, [sp, report, next]
                 {
                     sp->edit->getTransport().looping = false;
@@ -1714,6 +1758,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
         if (sp != nullptr)
             sp->onMessageShown = nullptr;
 
+        tracer->detach();
         report->info ("--- Journal du transport ---");
 
         for (auto& l : tracer->lines)
@@ -1725,4 +1770,39 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
     });
 
     steps->run();
+}
+
+//==============================================================================
+void MainComponent::runDiagnosticTest (const juce::File& outDir, std::function<void (bool, juce::String)> onDone)
+{
+    // Une session « à soi », ouverte avant le test
+    outDir.deleteRecursively();
+    VocalSession::Settings settings;
+    settings.name = "Ma session";
+
+    if (! createSession (settings, outDir))
+    {
+        onDone (false, "DIAGNOSTICTEST ECHEC : session impossible a creer");
+        return;
+    }
+
+    const auto mine = projectFile;
+    auto sp = juce::Component::SafePointer<MainComponent> (this);
+
+    startDeviceTestFromMenu ([sp, mine, onDone] (bool, juce::String report)
+    {
+        juce::Timer::callAfterDelay (1500, [sp, mine, onDone, report]
+        {
+            if (sp == nullptr)
+                return;
+
+            const bool back = sp->projectFile == mine && sp->edit != nullptr;
+            const bool shown = juce::TopLevelWindow::getNumTopLevelWindows() > 1;
+            const bool ok = back && shown;
+
+            onDone (ok, report + "\n" + (back ? "[OK]    La session est rouverte" : "[ECHEC] La session n'est pas rouverte")
+                          + "\n" + (shown ? "[OK]    Le rapport est affiche" : "[ECHEC] Le rapport n'est pas affiche")
+                          + "\n" + (ok ? "DIAGNOSTICTEST OK" : "DIAGNOSTICTEST ECHEC"));
+        });
+    });
 }

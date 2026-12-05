@@ -115,6 +115,9 @@ jobs:
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac-Apple-Silicon.txt" || true
           "./DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO" --devicetest "$RUNNER_TEMP/devicetest" || true
           cp "$RUNNER_TEMP/devicetest/report-device.txt" "dist/Test-Mac-Apple-Silicon-carte-son.txt" || true
+          # Le diagnostic du menu Studio (session ouverte, test, session rouverte, rapport affiché)
+          "./DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO" --diagnostictest "$RUNNER_TEMP/diagtest" > "$RUNNER_TEMP/diag.log" 2>&1 || true
+          grep -E "^\[(OK|ECHEC)\]|DIAGNOSTICTEST" "$RUNNER_TEMP/diag.log" > "dist/Test-Mac-Apple-Silicon-diagnostic.txt" || true
           cat dist/* || true
 
       - name: Publier les rapports

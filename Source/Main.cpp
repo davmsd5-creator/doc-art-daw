@@ -41,7 +41,7 @@ public:
         centreWithSize (juce::jmin (1480, area.getWidth() - 40), juce::jmin (920, area.getHeight() - 40));
         setVisible (true);
 
-        if (commandLine.contains ("--selftest") || commandLine.contains ("--devicetest"))
+        if (commandLine.contains ("--selftest") || commandLine.contains ("--devicetest") || commandLine.contains ("--diagnostictest"))
             startSelfTest (commandLine);
         else
         {
@@ -55,7 +55,8 @@ public:
     {
         auto args = juce::StringArray::fromTokens (commandLine, true);
         const bool deviceTest = args.contains ("--devicetest");
-        auto index = args.indexOf (deviceTest ? "--devicetest" : "--selftest");
+        const bool diagnosticTest = args.contains ("--diagnostictest");
+        auto index = args.indexOf (deviceTest ? "--devicetest" : (diagnosticTest ? "--diagnostictest" : "--selftest"));
         auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DocArtStudioSelfTest");
 
         if (index >= 0 && index + 1 < args.size())
@@ -66,7 +67,7 @@ public:
                 folder = juce::File (path);
         }
 
-        juce::Timer::callAfterDelay (800, [this, folder, deviceTest]
+        juce::Timer::callAfterDelay (800, [this, folder, deviceTest, diagnosticTest]
         {
             auto done = [] (bool ok, juce::String report)
             {
@@ -75,7 +76,9 @@ public:
                 juce::JUCEApplication::getInstance()->quit();
             };
 
-            if (deviceTest)
+            if (diagnosticTest)
+                main->runDiagnosticTest (folder, done);
+            else if (deviceTest)
                 main->runDeviceTest (folder, done);
             else
                 main->runSelfTest (folder, done);

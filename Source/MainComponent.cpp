@@ -10,6 +10,10 @@ MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm
 {
     uiBehaviour.onMessage = [this] (const juce::String& m) { showMessage (m); };
 
+    // Pas de MIDI dans le studio pour l'instant : on ne cherche pas les appareils MIDI toutes les 4 secondes
+    // (chaque changement trouvé obligeait le moteur à reconstruire ses appareils, ce qui coupait la lecture)
+    engine.getDeviceManager().setMidiDeviceScanIntervalSeconds (0);
+
     addAndMakeVisible (transportBar);
     addAndMakeVisible (statusBar);
     addAndMakeVisible (startScreen);
@@ -722,6 +726,7 @@ void MainComponent::updateTitle()
 void MainComponent::timerCallback()
 {
     checkAudioDeviceRunning();
+    checkPlaybackRunning();
 
     const bool recordingNow = edit != nullptr && edit->getTransport().isRecording();
 
@@ -970,6 +975,298 @@ void MainComponent::restartAudioDevice (bool tellUser)
     }
 }
 
+//==============================================================================
+// Surveillance de la lecture : une fois lancée, la position doit avancer
+//==============================================================================
+void MainComponent::checkPlaybackRunning()
+{
+    if (edit == nullptr || selfTestMode)
+    {
+        playbackStuckSince = 0;
+        return;
+    }
+
+    auto& tc = edit->getTransport();
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto pos = tc.getPosition();
+
+    if (! tc.isPlaying() || tc.isUserDragging())
+    {
+        playbackStuckSince = 0;
+        lastPlaybackPosition = pos;
+        return;
+    }
+
+    if (playbackStuckSince == 0 || pos != lastPlaybackPosition)
+    {
+        if (playbackStuckSince != 0)
+            playbackRecoverySteps = 0;   // ça avance : tout va bien
+
+        lastPlaybackPosition = pos;
+        playbackStuckSince = now;
+        return;
+    }
+
+    // Lecture lancée, mais la position n'a pas bougé depuis 1,5 seconde
+    if (now - playbackStuckSince > 1500)
+        recoverPlayback();
+}
+
+void MainComponent::recoverPlayback()
+{
+    auto& tc = edit->getTransport();
+    const bool recording = tc.isRecording();
+    const auto pos = tc.getPosition();
+
+    ++playbackRecoverySteps;
+    playbackStuckSince = juce::Time::getMillisecondCounter();
+
+    // En enregistrement, ou si les relances n'ont rien donné : on arrête et on explique
+    if (recording || playbackRecoverySteps > 2)
+    {
+        tc.stop (false, false);
+        playbackRecoverySteps = 0;
+        showPlaybackProblem (recording);
+        return;
+    }
+
+    if (playbackRecoverySteps == 1)
+    {
+        // 1re relance : le moteur refait toute sa lecture (sans toucher à la carte son)
+        showMessage ("La lecture était bloquée : je la relance."_fr);
+        tc.stop (false, false);
+        tc.freePlaybackContext();
+        tc.ensureContextAllocated (true);
+        tc.setPosition (pos);
+        tc.play (false);
+        return;
+    }
+
+    // 2e relance : on relance aussi la carte son
+    showMessage ("La lecture était toujours bloquée : je relance la carte son."_fr);
+    restartAudioDevice (false);
+
+    juce::Timer::callAfterDelay (600, [sp = juce::Component::SafePointer<MainComponent> (this), pos]
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        auto& t = sp->edit->getTransport();
+        t.setPosition (pos);
+        t.play (false);
+        sp->playbackStuckSince = 0;
+    });
+}
+
+void MainComponent::showPlaybackProblem (bool wasRecording)
+{
+    // Si la carte son ne nous appelle plus, c'est elle (ou l'autorisation du micro sur Mac)
+    if (! isAudioDeviceRunning() || juce::Time::getMillisecondCounter() - lastAudioCallbackTime > 1000)
+    {
+        showAudioDeviceProblem();
+        return;
+    }
+
+    auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+    auto* epc = edit != nullptr ? edit->getTransport().getCurrentPlaybackContext() : nullptr;
+
+    const auto deviceText = device != nullptr
+                              ? device->getName() + ", " + juce::String (juce::roundToInt (device->getCurrentSampleRate()))
+                                  + " Hz, tampon "_fr + juce::String (device->getCurrentBufferSizeSamples())
+                              : juce::String ("aucune");
+
+    juce::String text;
+    text << (wasRecording ? "L'enregistrement est lancé mais n'avance pas."_fr : "La lecture est lancée mais n'avance pas : "
+                                                                                 "je l'ai relancée, puis j'ai relancé la carte son."_fr)
+         << "\n\nCe que le studio voit :\n"_fr
+         << "- Carte son : "_fr << deviceText << "\n"
+         << "- La carte son fait tourner le studio : oui\n"_fr
+         << "- Moteur audio prêt : "_fr << (epc != nullptr && epc->isPlaybackGraphAllocated() ? "oui" : "non") << "\n\n"
+         << "Lance « Tester la carte son » : le rapport montre exactement ce qui bloque."_fr;
+
+    showMessage (wasRecording ? "L'enregistrement n'avance pas."_fr : "La lecture n'avance pas."_fr);
+
+    auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+                                            .withTitle (wasRecording ? "L'enregistrement n'avance pas"_fr : "La lecture n'avance pas"_fr)
+                                            .withMessage (text)
+                                            .withButton ("Tester la carte son"_fr, 1)
+                                            .withButton ("Relancer la carte son", 2)
+                                            .withButton ("Fermer", 0);
+
+    juce::AlertWindow::showAsync (options, [sp = juce::Component::SafePointer<MainComponent> (this)] (int result)
+    {
+        if (sp == nullptr)
+            return;
+
+        if (result == 1)
+            sp->runDeviceTestFromMenu();
+        else if (result == 2)
+            sp->restartAudioDevice (true);
+    });
+}
+
+//==============================================================================
+// Test de la carte son depuis le menu Studio (diagnostic)
+//==============================================================================
+namespace
+{
+    /** Le rapport du test de la carte son, lisible et copiable. */
+    struct DiagnosticView  : public juce::Component
+    {
+        DiagnosticView (const juce::String& summary, const juce::String& report, const juce::File& file)
+        {
+            title.setText (summary, juce::dontSendNotification);
+            title.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
+            addAndMakeVisible (title);
+
+            where.setText ("Rapport enregistré ici : "_fr + file.getFullPathName(), juce::dontSendNotification);
+            where.setFont (juce::Font (juce::FontOptions (13.0f)));
+            addAndMakeVisible (where);
+
+            text.setMultiLine (true);
+            text.setReadOnly (true);
+            text.setScrollbarsShown (true);
+            text.setCaretVisible (false);
+            text.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain)));
+            text.setText (report, false);
+            addAndMakeVisible (text);
+
+            copy.onClick = [this, report]
+            {
+                juce::SystemClipboard::copyTextToClipboard (report);
+                copy.setButtonText ("Rapport copié"_fr);
+            };
+            addAndMakeVisible (copy);
+
+            show.onClick = [file] { file.revealToUser(); };
+            addAndMakeVisible (show);
+
+            setSize (820, 600);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (14);
+            title.setBounds (r.removeFromTop (30));
+            where.setBounds (r.removeFromTop (24));
+            r.removeFromTop (6);
+
+            auto buttons = r.removeFromBottom (36);
+            copy.setBounds (buttons.removeFromLeft (220).reduced (3));
+            show.setBounds (buttons.removeFromLeft (220).reduced (3));
+
+            r.removeFromBottom (8);
+            text.setBounds (r);
+        }
+
+        juce::Label title, where;
+        juce::TextEditor text;
+        juce::TextButton copy { "Copier le rapport" }, show { "Montrer le fichier" };
+    };
+}
+
+void MainComponent::runDeviceTestFromMenu()
+{
+    if (deviceTestFromMenu || (edit != nullptr && edit->getTransport().isRecording()))
+        return;
+
+    if (engine.getDeviceManager().deviceManager.getCurrentAudioDevice() == nullptr)
+    {
+        showInfo ("Tester la carte son"_fr, "Aucune carte son n'est choisie : ouvre la configuration du studio (roue dentée)."_fr,
+                  juce::MessageBoxIconType::WarningIcon);
+        return;
+    }
+
+    auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
+                                            .withTitle ("Tester la carte son"_fr)
+                                            .withMessage ("Le studio va tester ta carte son pendant environ 40 secondes, avec une session de test : "
+                                                          "lecture, boucle et enregistrement, avec les vrais boutons.\n\n"
+                                                          "Baisse un peu le volume (le test joue un beat) et ne touche à rien pendant le test.\n\n"
+                                                          "À la fin, ta session se rouvre et le rapport s'affiche. Il est aussi enregistré sur le Bureau."_fr)
+                                            .withButton ("Lancer le test"_fr, 1)
+                                            .withButton ("Annuler", 0);
+
+    juce::AlertWindow::showAsync (options, [sp = juce::Component::SafePointer<MainComponent> (this)] (int result)
+    {
+        if (sp == nullptr || result != 1)
+            return;
+
+        sp->maybeSaveChanges ([sp] (bool proceed)
+        {
+            if (sp != nullptr && proceed)
+                sp->startDeviceTestFromMenu (nullptr);
+        });
+    });
+}
+
+void MainComponent::startDeviceTestFromMenu (std::function<void (bool ok, juce::String report)> whenShown)
+{
+    const auto previousProject = edit != nullptr ? projectFile : juce::File();
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DOC ART STUDIO diagnostic");
+
+    deviceTestFromMenu = true;
+    startScreen.setVisible (false);
+    resized();
+    showMessage ("Test de la carte son en cours : ne touche à rien (environ 40 secondes)..."_fr);
+
+    runDeviceTest (folder, [sp = juce::Component::SafePointer<MainComponent> (this), previousProject, folder, whenShown] (bool ok, juce::String report)
+    {
+        if (sp == nullptr)
+            return;
+
+        sp->deviceTestFromMenu = false;
+        sp->selfTestMode = false;
+
+        // On rouvre la session de DOC ART (ou l'accueil s'il n'y en avait pas)
+        if (previousProject.existsAsFile())
+        {
+            sp->openProjectFile (previousProject);
+        }
+        else
+        {
+            sp->closeEdit();
+            sp->showStartScreen();
+        }
+
+        auto file = juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile ("DOC ART STUDIO - diagnostic.txt");
+
+        if (! file.getParentDirectory().isDirectory() || ! file.replaceWithText (report))
+        {
+            file = folder.getSiblingFile ("DOC ART STUDIO - diagnostic.txt");
+            file.replaceWithText (report);
+        }
+
+        sp->showDiagnosticReport (ok, report, file);
+
+        if (whenShown != nullptr)
+            whenShown (ok, report);
+    });
+}
+
+void MainComponent::showDiagnosticReport (bool ok, const juce::String& report, const juce::File& savedFile)
+{
+    int problems = 0;
+
+    for (auto& line : juce::StringArray::fromLines (report))
+        if (line.startsWith ("[ECHEC]"))
+            ++problems;
+
+    const auto summary = ok ? juce::String ("Résultat : tout marche avec ta carte son."_fr)
+                            : "Résultat : "_fr + juce::String (problems) + (problems > 1 ? " problèmes trouvés (lignes ECHEC)."_fr
+                                                                                       : " problème trouvé (ligne ECHEC)."_fr);
+
+    showMessage (summary);
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new DiagnosticView (summary, report, savedFile));
+    o.dialogTitle = "Test de la carte son"_fr;
+    o.dialogBackgroundColour = getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId);
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.launchAsync();
+}
+
 void MainComponent::checkMicrophonePermission()
 {
    #if JUCE_MAC
@@ -1067,6 +1364,9 @@ void MainComponent::startRecordingNow()
 {
     if (edit == nullptr)
         return;
+
+    playbackRecoverySteps = 0;
+    playbackStuckSince = 0;
 
     auto& transport = edit->getTransport();
     juce::StringArray names;
@@ -1211,7 +1511,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     playStop, stop, goToStart, record, toggleMetronome, countInMenu, toggleLoop, loopSelection,
                                     setTempo, setKey,
                                     zoomIn, zoomOut, zoomToFit,
-                                    studioSetup, restartAudio, about };
+                                    studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
 
@@ -1294,6 +1594,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
         case studioSetup:       info.setInfo ("Configuration du studio...", "Carte son, entrées et sorties"_fr, "Studio", 0); break;
         case restartAudio:      info.setInfo ("Relancer la carte son", "Arrête puis redémarre la carte son"_fr, "Studio", 0); break;
+        case deviceTest:        info.setInfo ("Tester la carte son (diagnostic)..."_fr, "Teste la lecture, la boucle et l'enregistrement avec ta carte son"_fr, "Studio", 0); break;
         case about:             info.setInfo ("À propos de DOC ART STUDIO"_fr, "À propos"_fr, "Aide", 0); break;
         default: break;
     }
@@ -1317,6 +1618,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case goHome:            showStartScreen(); return true;
         case studioSetup:       showStudioSetup(); return true;
         case restartAudio:      restartAudioDevice (true); return true;
+        case deviceTest:        runDeviceTestFromMenu(); return true;
         case about:             showAbout(); return true;
         default: break;
     }
@@ -1346,6 +1648,8 @@ bool MainComponent::perform (const InvocationInfo& info)
             else
             {
                 makeLoopPlayable (false);
+                playbackRecoverySteps = 0;
+                playbackStuckSince = 0;
                 transport.play (false);
                 checkTransportStarted (false);
 
@@ -1469,6 +1773,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 5:
             m.addCommandItem (cm, studioSetup);
             m.addCommandItem (cm, restartAudio);
+            m.addCommandItem (cm, deviceTest);
             break;
 
         case 6:

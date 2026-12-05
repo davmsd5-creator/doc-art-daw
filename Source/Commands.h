@@ -37,6 +37,7 @@ namespace CommandIDs
 
         studioSetup,
         restartAudio,
-        about
+        about,
+        deviceTest
     };
 }

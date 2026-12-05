@@ -32,6 +32,10 @@ public:
     /** Test avec la vraie carte son (lancé avec --devicetest) : Lecture, boucle, Enregistrer, par les vraies commandes. */
     void runDeviceTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
 
+    /** Test du diagnostic du menu Studio (lancé avec --diagnostictest) : avec une session ouverte, le test de la
+        carte son doit rouvrir cette session et afficher le rapport. */
+    void runDiagnosticTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
+
     std::function<void (const juce::String&)> onTitleChanged;
 
     //==============================================================================
@@ -92,6 +96,21 @@ private:
     juce::uint64 lastAudioCallbacks = 0;
     juce::uint32 lastAudioCallbackTime = 0;
     bool audioDeviceRunning = true;
+
+    // Surveillance de la lecture : une fois lancée, elle doit avancer (sinon on la relance, puis on explique)
+    void checkPlaybackRunning();
+    void recoverPlayback();
+    void showPlaybackProblem (bool wasRecording);
+    te::TimePosition lastPlaybackPosition;
+    juce::uint32 playbackStuckSince = 0;
+    int playbackRecoverySteps = 0;
+
+    // Test de la carte son lancé depuis le menu Studio (diagnostic sur la machine de l'utilisateur)
+    void runDeviceTestFromMenu();
+    /** Lance le test de la carte son (sans la question de départ), rouvre la session, puis montre le rapport. */
+    void startDeviceTestFromMenu (std::function<void (bool ok, juce::String report)> whenShown);
+    void showDiagnosticReport (bool ok, const juce::String& report, const juce::File& savedFile);
+    bool deviceTestFromMenu = false;
     void doLoopSelection();
     Lanes::Snapshot snapshotBeforeRecording;
     void startRecordingNow();
@@ -101,6 +120,7 @@ private:
     void showAbout();
 
     juce::File getProjectFolder() const     { return projectFile.getParentDirectory(); }
+    juce::File getProjectFile() const       { return projectFile; }
     juce::String getProjectName() const     { return projectFile.getFileNameWithoutExtension(); }
     void updateTitle();
     void showMessage (const juce::String&);
