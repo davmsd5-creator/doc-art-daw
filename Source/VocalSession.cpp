@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V1 - étape 3 : les prises"_fr;
+    return "V1 - étape 4 : les pistes"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V1 - ÉTAPE 3 : LES PRISES"_fr;
+    return "V1 - ÉTAPE 4 : LES PISTES"_fr;
 }
 
 //==============================================================================
@@ -20,7 +20,8 @@ static const juce::Identifier roleProperty ("docartRole");
 static const juce::Identifier keyRootProperty ("docartKeyRoot");
 static const juce::Identifier keyMinorProperty ("docartKeyMinor");
 
-static const char* roleIds[] = { "beat", "lead", "double", "backs", "choirs", "adlibs", "voice", "reverb", "delay", "bus", "other" };
+static const char* roleIds[] = { "beat", "lead", "double", "backs", "choirs", "adlibs", "voice", "reverb", "delay", "bus", "other",
+                                  "group", "fx" };
 
 Role getRole (const te::Track& t)
 {
@@ -52,6 +53,8 @@ juce::String getRoleLabel (Role r)
         case Role::reverb:       return "RETOUR FX";
         case Role::delay:        return "RETOUR FX";
         case Role::bus:          return "BUS";
+        case Role::group:        return "GROUPE";
+        case Role::fx:           return "EFFET";
         case Role::other:        break;
     }
 
@@ -72,6 +75,8 @@ juce::String getRoleHint (Role r)
         case Role::reverb:       return "Retour d'effet : la réverbération partagée par toutes les voix (envois « Reverb »)."_fr;
         case Role::delay:        return "Retour d'effet : l'écho (croche pointée, calé sur le tempo) partagé par toutes les voix."_fr;
         case Role::bus:          return "Toutes les voix et leurs effets arrivent ici : un seul fader pour monter ou baisser toutes les voix."_fr;
+        case Role::group:        return "Piste groupe : les pistes envoyées ici sont mixées ensemble. Un seul fader, un seul mute pour toutes."_fr;
+        case Role::fx:           return "Piste d'effet : reçoit les envois des pistes (clic droit sur une piste, « Envois ») et renvoie l'effet."_fr;
         case Role::other:        break;
     }
 
@@ -92,6 +97,8 @@ juce::Colour getRoleColour (Role r)
         case Role::reverb:       return juce::Colour (0xff4691d8);
         case Role::delay:        return juce::Colour (0xff38b7d2);
         case Role::bus:          return juce::Colour (0xff42bd72);
+        case Role::group:        return juce::Colour (0xff8fbf4a);
+        case Role::fx:           return juce::Colour (0xff6f8ff0);
         case Role::other:        break;
     }
 
@@ -106,7 +113,17 @@ bool isVocal (Role r)
 
 bool isReturnOrBus (Role r)
 {
-    return r == Role::reverb || r == Role::delay || r == Role::bus;
+    return isGroupRole (r) || isFxRole (r);
+}
+
+bool isGroupRole (Role r)
+{
+    return r == Role::bus || r == Role::group;
+}
+
+bool isFxRole (Role r)
+{
+    return r == Role::reverb || r == Role::delay || r == Role::fx;
 }
 
 //==============================================================================

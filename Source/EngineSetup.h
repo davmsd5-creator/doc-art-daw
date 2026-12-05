@@ -176,7 +176,8 @@ public:
         return {};
     }
 
-    /** On décrit nous-mêmes les entrées : une entrée mono par prise (idéal pour un micro). */
+    /** On décrit nous-mêmes les entrées, comme les bus d'entrée de Cubase : une entrée mono par prise
+        (idéal pour un micro), puis les paires stéréo (1+2, 3+4...) pour les pistes stéréo. */
     bool isDescriptionOfWaveDevicesSupported() override     { return true; }
 
     void describeWaveDevices (std::vector<te::WaveDeviceDescription>& devices,
@@ -186,13 +187,13 @@ public:
         const auto names = isInput ? device.getInputChannelNames() : device.getOutputChannelNames();
         const int numChannels = names.size();
 
-        const bool stereoInputs = AppSettings::get() != nullptr
-                                    && AppSettings::get()->getBool ("stereoInputs", false);
-
-        if (isInput && ! stereoInputs)
+        if (isInput)
         {
             for (int i = 0; i < numChannels; ++i)
                 devices.push_back (te::WaveDeviceDescription::withNumChannels ({}, (uint32_t) i, 1, true));
+
+            for (int i = 0; i + 1 < numChannels; i += 2)
+                devices.push_back (te::WaveDeviceDescription::withNumChannels ({}, (uint32_t) i, 2, true));
         }
         else
         {
@@ -200,6 +201,18 @@ public:
                 devices.push_back (te::WaveDeviceDescription::withNumChannels ({}, (uint32_t) i,
                                                                                (uint32_t) juce::jmin (2, numChannels - i), true));
         }
+    }
+
+    /** Pistes sans limite (comme Cubase) : le moteur en accepte bien plus que ce qu'on utilisera jamais.
+        Beaucoup de clips par piste (les couloirs de prises en créent) et de quoi envoyer vers beaucoup d'effets. */
+    te::EditLimits getEditLimits() override
+    {
+        te::EditLimits limits;
+        limits.maxNumTracks = 100000;
+        limits.maxClipsInTrack = 100000;
+        limits.maxPluginsOnTrack = 256;
+        limits.maxNumMasterPlugins = 16;
+        return limits;
     }
 };
 

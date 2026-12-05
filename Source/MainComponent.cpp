@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "AddTrackDialog.h"
 
 #ifndef DOCART_BUILD_NUMBER
  #define DOCART_BUILD_NUMBER 0
@@ -976,6 +977,157 @@ void MainComponent::restartAudioDevice (bool tellUser)
 }
 
 //==============================================================================
+// Les pistes (étape 4) : ajouter, dupliquer, renommer, monter, descendre, supprimer
+//==============================================================================
+te::Track* MainComponent::getSelectedTrackItem() const
+{
+    return arrangeView != nullptr ? arrangeView->getViewState().getSelectedItem() : nullptr;
+}
+
+void MainComponent::showAddTrackDialog()
+{
+    if (edit == nullptr || arrangeView == nullptr)
+        return;
+
+    auto* dialog = new AddTrackDialog (*edit, getSelectedTrackItem(),
+                                       [sp = juce::Component::SafePointer<MainComponent> (this)] (juce::Array<te::Track*> created)
+                                       {
+                                           if (sp != nullptr)
+                                               sp->tracksAdded (created);
+                                       });
+
+    showPanelWindow ("Ajouter une piste", dialog, this, false);
+}
+
+void MainComponent::tracksAdded (const juce::Array<te::Track*>& created)
+{
+    if (edit == nullptr || arrangeView == nullptr)
+        return;
+
+    if (created.isEmpty())
+    {
+        showMessage ("Aucune piste ajoutée (32 pistes d'effet au plus : il n'y a plus de bus d'effet libre)."_fr);
+        return;
+    }
+
+    auto& vs = arrangeView->getViewState();
+    auto* first = created.getFirst();
+    vs.setSelectedTrack (first);
+    vs.scrollToShow (*first, arrangeView->getCanvas().getHeight());
+
+    juce::String text = created.size() > 1 ? juce::String (created.size()) + " pistes ajoutées : « "_fr + first->getName() + " » à « "_fr
+                                                   + created.getLast()->getName() + " »."_fr
+                                             : "Piste « "_fr + first->getName() + " » ajoutée."_fr;
+
+    if (Tracks::isFolder (*first))
+        text << " Glisse des pistes sur son nom pour les ranger dedans."_fr;
+    else if (Tracks::isGroupTrack (*first))
+        text << " Pour y envoyer une piste : clic droit sur la piste, « Sortie »."_fr;
+    else if (Tracks::isFxTrack (*first))
+        text << " Pour y envoyer du son : clic droit sur une piste, « Envois vers les effets »."_fr;
+
+    showMessage (text);
+}
+
+void MainComponent::duplicateSelectedTrack()
+{
+    auto t = getSelectedTrackItem();
+
+    if (edit == nullptr || t == nullptr || edit->getTransport().isRecording())
+        return;
+
+    if (auto copy = Tracks::duplicate (*t))
+    {
+        arrangeView->getViewState().setSelectedTrack (copy);
+        arrangeView->getViewState().scrollToShow (*copy, arrangeView->getCanvas().getHeight());
+        showMessage ("« "_fr + copy->getName() + " » créée (mêmes clips, mêmes réglages)."_fr);
+    }
+}
+
+void MainComponent::renameSelectedTrack()
+{
+    if (auto t = getSelectedTrackItem())
+    {
+        te::Track::Ptr track (t);
+        askForText (Tracks::isFolder (*t) ? "Renommer le dossier" : "Renommer la piste", "Nouveau nom :", t->getName(), "Renommer",
+                    [track] (juce::String name) { Tracks::rename (*track, name); });
+    }
+}
+
+void MainComponent::moveSelectedTrack (bool up)
+{
+    if (auto t = getSelectedTrackItem())
+    {
+        const auto id = t->itemID;
+
+        if (up ? Tracks::moveUp (*t) : Tracks::moveDown (*t))
+            arrangeView->getViewState().setSelectedTrack (te::findTrackForID (*edit, id));
+    }
+}
+
+void MainComponent::deleteSelectedTrack()
+{
+    auto t = getSelectedTrackItem();
+
+    if (edit == nullptr || t == nullptr)
+        return;
+
+    if (edit->getTransport().isRecording())
+    {
+        showMessage ("Arrête d'abord l'enregistrement pour supprimer une piste."_fr);
+        return;
+    }
+
+    te::Track::Ptr track (t);
+    auto sp = juce::Component::SafePointer<MainComponent> (this);
+
+    auto doDelete = [sp, track]
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        const auto name = track->getName();
+        const bool folder = Tracks::isFolder (*track);
+        sp->edit->getTransport().stop (false, false);
+        Tracks::deleteTracks (*sp->edit, { track.get() });
+        sp->arrangeView->getViewState().setSelectedTrack (nullptr);
+
+       #if JUCE_MAC
+        const juce::String undo ("Cmd+Z");
+       #else
+        const juce::String undo ("Ctrl+Z");
+       #endif
+
+        sp->showMessage ((folder ? "Dossier « "_fr : "Piste « "_fr) + name + " » supprimé"_fr + (folder ? "" : "e")
+                           + ". Pour revenir en arrière : "_fr + undo + ".");
+    };
+
+    const auto content = Tracks::describeContent (*t);
+
+    if (content.isEmpty())
+    {
+        doDelete();
+        return;
+    }
+
+    const bool folder = Tracks::isFolder (*t);
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                    .withTitle ((folder ? "Supprimer le dossier « "_fr : "Supprimer la piste « "_fr) + t->getName() + " » ?"_fr)
+                                    .withMessage ((folder ? "Le dossier contient : "_fr : "La piste contient : "_fr) + content
+                                                    + ".\n\nLes fichiers audio restent dans le dossier de la session, et Annuler la fait revenir."_fr)
+                                    .withButton ("Supprimer", 1)
+                                    .withButton ("Annuler", 0)
+                                    .withAssociatedComponent (this),
+                                  [doDelete] (int result)
+                                  {
+                                      if (result == 1)
+                                          doDelete();
+                                  });
+}
+
+//==============================================================================
 // Surveillance de la lecture : une fois lancée, la position doit avancer
 //==============================================================================
 void MainComponent::checkPlaybackRunning()
@@ -1510,6 +1662,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     undo, redo, deleteSelection,
                                     playStop, stop, goToStart, record, toggleMetronome, countInMenu, toggleLoop, loopSelection,
                                     setTempo, setKey,
+                                    addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -1584,6 +1737,23 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
         case setTempo:          info.setInfo ("Tempo...", "Changer le tempo du projet", "Projet", 0); info.setActive (hasEdit); break;
         case setKey:            info.setInfo ("Tonalité..."_fr, "Changer la tonalité du morceau"_fr, "Projet", 0); info.setActive (hasEdit); break;
+
+        case addTrack:          info.setInfo ("Ajouter une piste...", "Audio mono ou stéréo, groupe, effet, dossier"_fr, "Projet", 0);
+                                info.addDefaultKeypress ('t', cmd); info.setActive (working); break;
+        case duplicateTrack:    info.setInfo ("Dupliquer la piste", "Dupliquer la piste sélectionnée (avec ses clips)"_fr, "Projet", 0);
+                                info.addDefaultKeypress ('d', cmd | shift); info.setActive (working && getSelectedTrackItem() != nullptr); break;
+        case deleteTrack:       info.setInfo ("Supprimer la piste", "Supprimer la piste sélectionnée"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::backspaceKey, cmd | shift);
+                                info.addDefaultKeypress (juce::KeyPress::deleteKey, cmd | shift);
+                                info.setActive (working && getSelectedTrackItem() != nullptr && ! edit->getTransport().isRecording()); break;
+        case renameTrack:       info.setInfo ("Renommer la piste...", "Renommer la piste sélectionnée"_fr, "Projet", 0);
+                                info.setActive (working && getSelectedTrackItem() != nullptr); break;
+        case moveTrackUp:       info.setInfo ("Monter la piste", "Monter la piste sélectionnée d'un cran"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::upKey, cmd | juce::ModifierKeys::altModifier);
+                                info.setActive (working && getSelectedTrackItem() != nullptr && Tracks::canMoveUp (*getSelectedTrackItem())); break;
+        case moveTrackDown:     info.setInfo ("Descendre la piste", "Descendre la piste sélectionnée d'un cran"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::downKey, cmd | juce::ModifierKeys::altModifier);
+                                info.setActive (working && getSelectedTrackItem() != nullptr && Tracks::canMoveDown (*getSelectedTrackItem())); break;
 
         case zoomIn:            info.setInfo ("Zoom avant", "Zoom avant", "Affichage", 0);
                                 info.addDefaultKeypress ('h', 0); info.setActive (working); break;
@@ -1683,6 +1853,13 @@ bool MainComponent::perform (const InvocationInfo& info)
         case setTempo:          askForTempo(); break;
         case setKey:            showKeyMenu(); break;
 
+        case addTrack:          showAddTrackDialog(); break;
+        case duplicateTrack:    duplicateSelectedTrack(); break;
+        case deleteTrack:       deleteSelectedTrack(); break;
+        case renameTrack:       renameSelectedTrack(); break;
+        case moveTrackUp:       moveSelectedTrack (true); break;
+        case moveTrackDown:     moveSelectedTrack (false); break;
+
         case zoomIn:            vs.zoom (1.5, vs.timeToX (transport.getPosition())); break;
         case zoomOut:           vs.zoom (1.0 / 1.5, vs.timeToX (transport.getPosition())); break;
         case zoomToFit:         arrangeView->zoomToFitProject(); break;
@@ -1760,6 +1937,13 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             break;
 
         case 3:
+            m.addCommandItem (cm, addTrack);
+            m.addCommandItem (cm, duplicateTrack);
+            m.addCommandItem (cm, renameTrack);
+            m.addCommandItem (cm, moveTrackUp);
+            m.addCommandItem (cm, moveTrackDown);
+            m.addCommandItem (cm, deleteTrack);
+            m.addSeparator();
             m.addCommandItem (cm, setTempo);
             m.addCommandItem (cm, setKey);
             break;

@@ -6,6 +6,7 @@
 
 #include "MainComponent.h"
 #include "Commands.h"
+#include "AddTrackDialog.h"
 #include <tracktion_graph/tracktion_graph.h>
 
 namespace
@@ -634,6 +635,10 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         hp.outputChannels = 2;
         hosted.initialise (hp);
         hosted.prepareToPlay (44100.0, 512);
+
+        // La carte simulée du moteur force toutes ses entrées en mono : on remet nos entrées,
+        // comme sur une vraie carte son (Entrée 1, Entrée 2 et la paire stéréo Entrée 1 + 2)
+        dm.applyWaveDeviceLayout (dm.getCurrentWaveDeviceLayout());
         dm.dispatchPendingUpdates();
 
         // Une vraie carte son arrive en écoute « automatique » (la carte simulée, elle, arrive en écoute « allumée »)
@@ -860,6 +865,11 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         {
             if (sp != nullptr && beatTrack != nullptr)
                 beatTrack->setMute (false);
+
+            // Le rendu libère la lecture de la session : on la remet, comme dans le logiciel
+            // (sinon la session n'a plus d'entrées de carte son)
+            if (sp != nullptr && sp->edit != nullptr)
+                sp->edit->getTransport().ensureContextAllocated();
 
             done (ok, error);
         });
@@ -1548,6 +1558,510 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
 
         next();
     });
+
+    // l) Étape 4 : les pistes (ajouter, sorties vers un groupe, envois vers un effet, dossiers, réorganiser,
+    //    dupliquer, supprimer, annuler, sans limite), avec des rendus audio pour vérifier où va vraiment le son
+    {
+        using NT = Tracks::NewType;
+
+        auto findByName = [sp] (const juce::String& name) -> te::Track*
+        {
+            for (auto& item : Tracks::getTracksInOrder (*sp->edit, false))
+                if (item.track->getName() == name)
+                    return item.track;
+
+            return nullptr;
+        };
+
+        auto audioByName = [findByName] (const juce::String& name) { return dynamic_cast<te::AudioTrack*> (findByName (name)); };
+
+        auto orderNames = [sp]
+        {
+            juce::StringArray names;
+
+            for (auto& item : Tracks::getTracksInOrder (*sp->edit, false))
+                names.add (item.track->getName());
+
+            return names;
+        };
+
+        auto childNames = [sp] (te::Track* folder)
+        {
+            juce::StringArray names;
+
+            if (auto f = dynamic_cast<te::FolderTrack*> (folder))
+                for (auto c : Tracks::getChildren (*sp->edit, f))
+                    names.add (c->getName());
+
+            return names;
+        };
+
+        // Rendu de 0 à 4 s en n'écoutant que la piste `onlyName` (les autres pistes à clips coupées), puis crête du son
+        auto renderOnly = [sp, renderSession, outDir] (const juce::String& onlyName, const juce::String& fileName, std::function<void (float)> done)
+        {
+            juce::ReferenceCountedArray<te::AudioTrack> muted;
+
+            for (auto t : te::getAudioTracks (*sp->edit))
+            {
+                if (Tracks::canHoldClips (*t) && t->getName() != onlyName && ! t->isMuted (false))
+                {
+                    t->setMute (true);
+                    muted.add (t);
+                }
+            }
+
+            auto f = outDir.getChildFile (fileName);
+
+            renderSession (f, false, [sp, muted, f, done] (bool ok, juce::String)
+            {
+                for (auto t : muted)
+                    t->setMute (false);
+
+                done (ok ? peakBetween (sp->engine, f, 0.2, 3.8) : -1.0f);
+            });
+        };
+
+        auto level = [] (float peak) { return juce::String (juce::Decibels::gainToDecibels (peak, -100.0f), 1) + " dB"; };
+
+        // l1) « Ajouter une piste » : 3 voix mono, une piste stéréo, un groupe, une piste d'effet (delay), un dossier
+        steps->list.push_back ([sp, report, outDir, audioByName, findByName, orderNames] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+            auto& vs = sp->arrangeView->getViewState();
+            edit.getTransport().ensureContextAllocated();
+            edit.dispatchPendingUpdatesSynchronously();
+            vs.setSelectedTrack (VocalSession::findTrack (edit, R::lead));
+            const int tracksBefore = te::getAudioTracks (edit).size();
+
+            juce::StringArray ins;
+
+            for (auto in : EditHelpers::getWaveInputs (edit))
+                ins.add (EditHelpers::getInputName (in) + " (" + juce::String (EditHelpers::getInputNumChannels (in)) + ")");
+
+            report->info ("Entrées de la carte simulée : "_fr + ins.joinIntoString (", "));
+
+            auto addWith = [sp, &edit, &vs, outDir] (NT type, const juce::String& name, int count, juce::Colour colour,
+                                                       std::function<void (AddTrackDialog&)> extra, bool snapshot)
+            {
+                juce::Array<te::Track*> got;
+                AddTrackDialog dlg (edit, vs.getSelectedItem(), [&got, sp] (juce::Array<te::Track*> created)
+                {
+                    got = created;
+                    sp->tracksAdded (created);
+                });
+
+                dlg.chooseType (type);
+                dlg.nameEditor.setText (name, false);
+
+                if (dlg.nameEditor.onTextChange)     // comme si on avait tapé le nom
+                    dlg.nameEditor.onTextChange();
+
+                dlg.countSlider.setValue ((double) count, juce::sendNotificationSync);
+                dlg.colourChoice.setSelectedColour (colour);
+
+                if (extra)
+                    extra (dlg);
+
+                if (snapshot)
+                    saveSnapshot (dlg, outDir.getChildFile ("capture-ajouter.png"));
+
+                dlg.add();
+                return got;
+            };
+
+            auto voices = addWith (NT::audioMono, "Chœur"_fr, 3, Theme::trackColour (4), {}, true);
+            auto names = orderNames();
+            const int leadIndex = names.indexOf ("Lead");
+
+            report->check (voices.size() == 3 && names[leadIndex + 1] == "Chœur 1"_fr && names[leadIndex + 2] == "Chœur 2"_fr
+                             && names[leadIndex + 3] == "Chœur 3"_fr && te::getAudioTracks (edit).size() == tracksBefore + 3,
+                           "Ajouter une piste : 3 pistes audio mono « Chœur 1, 2, 3 » ajoutées sous le Lead (piste sélectionnée)"_fr);
+
+            bool voicesOk = voices.size() == 3;
+            auto bus = VocalSession::findTrack (edit, R::bus);
+
+            for (auto t : voices)
+            {
+                auto at = dynamic_cast<te::AudioTrack*> (t);
+                voicesOk = voicesOk && at != nullptr && ! EditHelpers::isStereoTrack (*at)
+                             && EditHelpers::getTrackInput (*at) != nullptr
+                             && EditHelpers::getInputNumChannels (EditHelpers::getTrackInput (*at)) == 1
+                             && at->getOutput().getDestinationTrack() == bus && at->getColour() == Theme::trackColour (4)
+                             && VocalSession::getRole (*at) == R::voice;
+            }
+
+            report->check (voicesOk, "Les 3 voix : mono, sur une entrée mono, vers le Bus Voix, avec la couleur choisie"_fr);
+
+            vs.setSelectedTrack (findByName ("Chœur 3"_fr));
+            auto synth = addWith (NT::audioStereo, "Synthé"_fr, 1, {}, {}, false);
+            auto s1 = synth.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (synth.getFirst());
+
+            report->check (s1 != nullptr && EditHelpers::isStereoTrack (*s1)
+                             && EditHelpers::getInputNumChannels (EditHelpers::getTrackInput (*s1)) == 2
+                             && s1->getOutput().getDestinationTrack() == nullptr && s1->getName() == "Synthé"_fr,
+                           "Piste audio stéréo « Synthé » : stéréo, sur une paire d'entrées ("_fr
+                             + (s1 != nullptr ? EditHelpers::getInputName (EditHelpers::getTrackInput (*s1)) : juce::String()) + "), vers le Master");
+
+            auto groups = addWith (NT::group, "Groupe Chœurs"_fr, 1, {}, {}, false);
+            auto g1 = groups.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (groups.getFirst());
+
+            report->check (g1 != nullptr && Tracks::isGroupTrack (*g1) && VocalSession::getRole (*g1) == R::group
+                             && g1->getOutput().getDestinationTrack() == nullptr && vs.getMainHeightFor (*g1) == vs.compactHeight,
+                           "Piste groupe « Groupe Chœurs » : rôle groupe, vers le Master, ligne compacte (pas de clips)"_fr);
+
+            int delayId = 1;
+            auto effects = EditHelpers::getBuiltInEffects();
+
+            for (int i = 0; i < (int) effects.size(); ++i)
+                if (effects[(size_t) i].xmlType == te::DelayPlugin::xmlTypeName)
+                    delayId = i + 2;
+
+            auto fx = addWith (NT::fx, "Écho"_fr, 1, {}, [delayId] (AddTrackDialog& d) { d.effectBox.setSelectedId (delayId); }, false);
+            auto f1 = fx.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (fx.getFirst());
+            bool hasDelay = false;
+
+            if (f1 != nullptr)
+                for (auto p : f1->pluginList)
+                    if (dynamic_cast<te::DelayPlugin*> (p) != nullptr)
+                        hasDelay = true;
+
+            report->check (f1 != nullptr && Tracks::getFxBus (*f1) == 2 && hasDelay && edit.getAuxBusName (2) == "Écho"_fr
+                             && f1->getOutput().getDestinationTrack() == bus,
+                           "Piste d'effet « Écho » : reçoit le bus d'envoi 3 (libre), un delay dedans, vers le Bus Voix"_fr);
+
+            vs.setSelectedTrack (VocalSession::findTrack (edit, R::lead));
+            auto folders = addWith (NT::folder, "Les chœurs"_fr, 1, Theme::trackColour (5), {}, false);
+
+            report->check (folders.size() == 1 && Tracks::isFolder (*folders.getFirst()) && folders.getFirst()->getName() == "Les chœurs"_fr
+                             && orderNames()[leadIndex + 1] == "Les chœurs"_fr,
+                           "Dossier « Les chœurs » ajouté sous le Lead"_fr);
+
+            report->check (outDir.getChildFile ("capture-ajouter.png").existsAsFile(), "Capture de la fenêtre « Ajouter une piste » (capture-ajouter.png)"_fr);
+            next();
+        });
+
+        // l2) Sortie vers un groupe : on l'entend par le groupe, et plus du tout quand le groupe est coupé
+        steps->list.push_back ([sp, report, audioByName, renderOnly, level, takeFiles] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+            auto group = audioByName ("Groupe Chœurs"_fr);
+            auto bus = VocalSession::findTrack (edit, R::bus);
+            bool routed = group != nullptr;
+
+            edit.getUndoManager().beginNewTransaction ("Sorties");
+
+            for (auto name : { "Chœur 1"_fr, "Chœur 2"_fr, "Chœur 3"_fr })
+                if (auto t = audioByName (name))
+                    routed = routed && Tracks::setOutput (*t, group) && t->getOutput().getDestinationTrack() == group;
+
+            report->check (routed && Tracks::getSources (*group).size() == 3,
+                           "Sortie : Chœur 1, 2 et 3 envoient leur son dans « Groupe Chœurs »"_fr);
+
+            // Pas de boucle : le groupe va dans le Bus Voix, donc le Bus Voix ne peut pas aller dans le groupe
+            Tracks::setOutput (*group, bus);
+            report->check (group->getOutput().getDestinationTrack() == bus && ! Tracks::getPossibleOutputs (*bus).contains (group)
+                             && ! Tracks::setOutput (*bus, group),
+                           "Pas de boucle possible : le Bus Voix ne peut pas sortir vers un groupe qui sort déjà vers lui"_fr);
+
+            auto ch1 = audioByName ("Chœur 1"_fr);
+            EditHelpers::insertAudioFile (*ch1, (*takeFiles)[1], 0_tp);
+
+            renderOnly ("Chœur 1"_fr, "pistes-groupe.wav", [report, group, ch1, level, renderOnly, next] (float peak)
+            {
+                report->check (peak > 0.05f, "Rendu : Chœur 1 -> Groupe Chœurs -> Bus Voix -> Master, on l'entend ("_fr + level (peak) + ")");
+
+                group->setMute (true);
+
+                renderOnly ("Chœur 1"_fr, "pistes-groupe-coupe.wav", [report, group, ch1, level, renderOnly, next] (float silent)
+                {
+                    report->check (silent >= 0.0f && silent < 0.001f,
+                                   "Rendu : groupe coupé (M), Chœur 1 ne s'entend plus : le son passe bien par le groupe ("_fr + level (silent) + ")");
+
+                    // Comme dans Cubase : mettre en solo (S) une piste qui va dans le groupe ne rallume pas le groupe coupé
+                    if (ch1 != nullptr)
+                        ch1->setSolo (true);
+
+                    renderOnly ("Chœur 1"_fr, "pistes-groupe-coupe-solo.wav", [report, group, ch1, level, next] (float soloed)
+                    {
+                        report->check (ch1 != nullptr && soloed >= 0.0f && soloed < 0.001f,
+                                       "Rendu : groupe coupé (M) et Chœur 1 en solo (S) : le groupe reste coupé, comme dans Cubase ("_fr + level (soloed) + ")");
+
+                        if (ch1 != nullptr)
+                            ch1->setSolo (false);
+
+                        group->setMute (false);
+                        next();
+                    });
+                });
+            });
+        });
+
+        // l3) Envoi vers la piste d'effet : on entend l'écho seul (le groupe est coupé), puis plus rien quand l'envoi est coupé
+        steps->list.push_back ([sp, report, audioByName, renderOnly, level] (std::function<void()> next)
+        {
+            auto group = audioByName ("Groupe Chœurs"_fr);
+            auto ch1 = audioByName ("Chœur 1"_fr);
+            auto fx = audioByName ("Écho"_fr);
+            const int bus = fx != nullptr ? Tracks::getFxBus (*fx) : -1;
+
+            group->setMute (true);
+            sp->edit->getUndoManager().beginNewTransaction ("Envoi");
+            Tracks::setSendDb (*ch1, bus, 0.0f);
+
+            report->check (std::abs (Tracks::getSendDb (*ch1, bus)) < 0.01f && Tracks::getSendingTracks (*sp->edit, bus).contains (ch1),
+                           "Envoi : Chœur 1 envoie vers la piste d'effet « Écho » à 0 dB"_fr);
+
+            renderOnly ("Chœur 1"_fr, "pistes-effet.wav", [sp, report, group, ch1, bus, level, renderOnly, next] (float peak)
+            {
+                report->check (peak > 0.01f, "Rendu : l'écho de Chœur 1 s'entend par la piste d'effet, même groupe coupé ("_fr + level (peak) + ")");
+
+                Tracks::setSendDb (*ch1, bus, -100.0f);
+
+                renderOnly ("Chœur 1"_fr, "pistes-effet-coupe.wav", [report, group, level, next] (float silent)
+                {
+                    report->check (silent >= 0.0f && silent < 0.001f, "Rendu : envoi coupé, plus d'écho ("_fr + level (silent) + ")");
+                    group->setMute (false);
+                    next();
+                });
+            });
+        });
+
+        // l4) Dossiers : ranger, ouvrir / fermer, glisser une piste sur un dossier, monter / descendre, sortir du dossier
+        steps->list.push_back ([sp, report, audioByName, findByName, childNames, orderNames] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+            auto& vs = sp->arrangeView->getViewState();
+            auto folder = dynamic_cast<te::FolderTrack*> (findByName ("Les chœurs"_fr));
+
+            edit.getUndoManager().beginNewTransaction ("Ranger");
+
+            for (auto name : { "Chœur 1"_fr, "Chœur 2"_fr, "Chœur 3"_fr, "Groupe Chœurs"_fr })
+                if (auto t = findByName (name))
+                    Tracks::moveTrack (*t, folder, nullptr);
+
+            report->check (childNames (folder) == juce::StringArray { "Chœur 1"_fr, "Chœur 2"_fr, "Chœur 3"_fr, "Groupe Chœurs"_fr }
+                             && Tracks::getDepth (*findByName ("Chœur 2"_fr)) == 1,
+                           "Dossier : Chœur 1, 2, 3 et Groupe Chœurs rangés dans « Les chœurs »"_fr);
+
+            report->check (audioByName ("Chœur 1"_fr)->getOutput().getDestinationTrack() == audioByName ("Groupe Chœurs"_fr)
+                             && audioByName ("Groupe Chœurs"_fr)->getOutput().getDestinationTrack() == VocalSession::findTrack (edit, R::bus),
+                           "Après le rangement : Chœur 1 envoie toujours dans Groupe Chœurs, qui va toujours dans le Bus Voix"_fr);
+
+            const auto rowsOpen = vs.getRows().size();
+            Tracks::setCollapsed (*folder, true);
+            const auto rowsClosed = vs.getRows().size();
+            Tracks::setCollapsed (*folder, false);
+
+            report->check (rowsOpen == rowsClosed + 4 && vs.getRows().size() == rowsOpen,
+                           "Dossier fermé : ses 4 pistes sont cachées ; rouvert : elles reviennent"_fr);
+
+            // Glisser « Synthé » sur le dossier (au milieu de sa ligne) : il va dedans, à la fin
+            auto synth = findByName ("Synthé"_fr);
+            int folderMiddle = -1;
+
+            for (auto& r : vs.getRows())
+                if (r.item == folder)
+                    folderMiddle = r.y - vs.scrollY + r.mainHeight / 2;
+
+            auto& headers = sp->arrangeView->getHeaders();
+            auto drop = headers.findDropTarget (*synth, folderMiddle);
+            headers.headerDropped (*synth, { 40, folderMiddle });
+
+            report->check (drop.valid && drop.into == folder && childNames (folder).strings.getLast() == "Synthé"_fr,
+                           "Glisser l'en-tête de « Synthé » sur le dossier : il est rangé dedans, à la fin"_fr);
+
+            // Monter puis redescendre Chœur 3
+            Tracks::moveUp (*findByName ("Chœur 3"_fr));
+            const bool upOk = childNames (folder)[1] == "Chœur 3"_fr;
+            Tracks::moveDown (*findByName ("Chœur 3"_fr));
+
+            report->check (upOk && childNames (folder)[2] == "Chœur 3"_fr, "Monter puis descendre une piste dans le dossier"_fr);
+
+            // Sortir « Synthé » du dossier : juste sous le dossier
+            edit.getUndoManager().beginNewTransaction ("Sortir");
+            auto top = Tracks::getTopLevelTracks (edit);
+            const int fi = top.indexOf (folder);
+            Tracks::moveTrack (*findByName ("Synthé"_fr), nullptr, fi + 1 < top.size() ? top[fi + 1] : nullptr);
+            auto names = orderNames();
+
+            report->check (Tracks::getDepth (*findByName ("Synthé"_fr)) == 0 && names[names.indexOf ("Groupe Chœurs"_fr) + 1] == "Synthé"_fr,
+                           "Sortir « Synthé » du dossier : il revient juste sous le dossier"_fr);
+
+            // On ne range pas un dossier dans lui-même
+            report->check (! Tracks::moveTrack (*folder, folder, nullptr) && ! Tracks::canGoInto (*folder, *folder),
+                           "Un dossier ne peut pas être rangé dans lui-même"_fr);
+
+            next();
+        });
+
+        // l5) Le son des pistes rangées dans un dossier passe toujours par le groupe ; le mute du dossier coupe tout
+        steps->list.push_back ([sp, report, findByName, renderOnly, level] (std::function<void()> next)
+        {
+            renderOnly ("Chœur 1"_fr, "pistes-dossier.wav", [sp, report, findByName, renderOnly, level, next] (float peak)
+            {
+                report->check (peak > 0.05f, "Rendu : Chœur 1, rangé dans le dossier, s'entend toujours par son groupe ("_fr + level (peak) + ")");
+
+                auto folder = findByName ("Les chœurs"_fr);
+                folder->setMute (true);
+
+                renderOnly ("Chœur 1"_fr, "pistes-dossier-coupe.wav", [report, folder, level, next] (float silent)
+                {
+                    report->check (silent >= 0.0f && silent < 0.001f, "Rendu : dossier coupé (M), plus rien ne sort de ses pistes ("_fr + level (silent) + ")");
+                    folder->setMute (false);
+                    next();
+                });
+            });
+        });
+
+        // l6) Dupliquer : une piste (mêmes clips, même sortie), une piste d'effet (son propre bus), un dossier entier
+        steps->list.push_back ([sp, report, audioByName, findByName, childNames, undoCommand] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+
+            auto ch1 = audioByName ("Chœur 1"_fr);
+            auto copy = dynamic_cast<te::AudioTrack*> (Tracks::duplicate (*ch1));
+            auto folder = findByName ("Les chœurs"_fr);
+
+            report->check (copy != nullptr && copy->getName() == "Chœur 1 (copie)"_fr && childNames (folder)[1] == "Chœur 1 (copie)"_fr
+                             && copy->getClips().size() == ch1->getClips().size()
+                             && copy->getOutput().getDestinationTrack() == audioByName ("Groupe Chœurs"_fr),
+                           "Dupliquer Chœur 1 : la copie est juste dessous, avec ses clips et la même sortie (Groupe Chœurs)"_fr);
+
+            auto fx = audioByName ("Écho"_fr);
+            auto fxCopy = dynamic_cast<te::AudioTrack*> (Tracks::duplicate (*fx));
+
+            report->check (fxCopy != nullptr && Tracks::getFxBus (*fxCopy) >= 0 && Tracks::getFxBus (*fxCopy) != Tracks::getFxBus (*fx),
+                           "Dupliquer la piste d'effet : la copie a son propre bus (l'effet n'est pas doublé)"_fr);
+
+            const int subsBefore = folder->getAllSubTracks (true).size();
+            auto folderCopy = Tracks::duplicate (*folder);
+
+            report->check (folderCopy != nullptr && Tracks::isFolder (*folderCopy) && folderCopy->getAllSubTracks (true).size() == subsBefore,
+                           "Dupliquer le dossier : la copie contient les mêmes pistes ("_fr + juce::String (subsBefore) + ")");
+
+            // On annule les trois copies
+            undoCommand();
+            undoCommand();
+            undoCommand();
+
+            report->check (findByName ("Chœur 1 (copie)"_fr) == nullptr && findByName ("Écho (copie)"_fr) == nullptr
+                             && findByName ("Les chœurs (copie)"_fr) == nullptr && childNames (findByName ("Les chœurs"_fr)).size() == 4,
+                           "Annuler (x3) : les trois copies disparaissent"_fr);
+
+            juce::ignoreUnused (edit);
+            next();
+        });
+
+        // l7) Sauvegarder et rouvrir : dossiers, sorties vers le groupe, piste d'effet et pistes stéréo sont gardés
+        steps->list.push_back ([sp, report, audioByName, findByName, childNames] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+            Tracks::setSendDb (*audioByName ("Chœur 1"_fr), Tracks::getFxBus (*audioByName ("Écho"_fr)), -6.0f);
+
+            const auto file = sp->projectFile;
+            te::EditFileOperations (edit).save (false, true, false);
+            sp->openProjectFile (file);
+
+            auto group = audioByName ("Groupe Chœurs"_fr);
+            auto fx = audioByName ("Écho"_fr);
+            auto folder = findByName ("Les chœurs"_fr);
+            bool outputs = group != nullptr;
+
+            for (auto name : { "Chœur 1"_fr, "Chœur 2"_fr, "Chœur 3"_fr })
+                outputs = outputs && audioByName (name) != nullptr && audioByName (name)->getOutput().getDestinationTrack() == group;
+
+            report->check (folder != nullptr && childNames (folder) == juce::StringArray { "Chœur 1"_fr, "Chœur 2"_fr, "Chœur 3"_fr, "Groupe Chœurs"_fr },
+                           "Après réouverture : le dossier et ses 4 pistes"_fr);
+            report->check (outputs && group->getOutput().getDestinationTrack() == VocalSession::findTrack (*sp->edit, R::bus),
+                           "Après réouverture : Chœur 1, 2, 3 vont toujours dans Groupe Chœurs, qui va dans le Bus Voix"_fr);
+            report->check (fx != nullptr && Tracks::getFxBus (*fx) == 2
+                             && std::abs (Tracks::getSendDb (*audioByName ("Chœur 1"_fr), 2) + 6.0f) < 0.1f
+                             && audioByName ("Synthé"_fr) != nullptr && EditHelpers::isStereoTrack (*audioByName ("Synthé"_fr)),
+                           "Après réouverture : la piste d'effet, l'envoi de Chœur 1 (-6 dB) et la piste stéréo sont là"_fr);
+            next();
+        });
+
+        // l8) Supprimer (groupe, piste d'effet, dossier) puis annuler
+        steps->list.push_back ([sp, report, audioByName, findByName, childNames, undoCommand] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+            auto bus = VocalSession::findTrack (edit, R::bus);
+
+            Tracks::deleteTracks (edit, { audioByName ("Groupe Chœurs"_fr) });
+            report->check (audioByName ("Groupe Chœurs"_fr) == nullptr && audioByName ("Chœur 2"_fr)->getOutput().getDestinationTrack() == bus,
+                           "Supprimer le groupe : ses pistes partent là où il allait (le Bus Voix)"_fr);
+
+            undoCommand();
+            report->check (audioByName ("Groupe Chœurs"_fr) != nullptr
+                             && audioByName ("Chœur 2"_fr)->getOutput().getDestinationTrack() == audioByName ("Groupe Chœurs"_fr),
+                           "Annuler : le groupe revient, Chœur 2 y envoie de nouveau son son"_fr);
+
+            const int bus2 = Tracks::getFxBus (*audioByName ("Écho"_fr));
+            Tracks::deleteTracks (edit, { audioByName ("Écho"_fr) });
+            report->check (audioByName ("Écho"_fr) == nullptr && VocalSession::getSend (*audioByName ("Chœur 1"_fr), bus2) == nullptr,
+                           "Supprimer la piste d'effet : l'envoi de Chœur 1 vers elle est retiré"_fr);
+
+            undoCommand();
+            report->check (audioByName ("Écho"_fr) != nullptr && std::abs (Tracks::getSendDb (*audioByName ("Chœur 1"_fr), bus2) + 6.0f) < 0.1f,
+                           "Annuler : la piste d'effet et l'envoi de Chœur 1 (-6 dB) reviennent"_fr);
+
+            Tracks::deleteTracks (edit, { findByName ("Les chœurs"_fr) });
+            report->check (findByName ("Les chœurs"_fr) == nullptr && findByName ("Chœur 1"_fr) == nullptr,
+                           "Supprimer le dossier : il part avec ses pistes"_fr);
+
+            undoCommand();
+            report->check (findByName ("Les chœurs"_fr) != nullptr && childNames (findByName ("Les chœurs"_fr)).size() == 4
+                             && audioByName ("Chœur 1"_fr)->getOutput().getDestinationTrack() == audioByName ("Groupe Chœurs"_fr),
+                           "Annuler : le dossier revient avec ses 4 pistes, et les sorties sont justes"_fr);
+
+            // Renommer la piste d'effet : son bus d'envoi prend le nouveau nom ; changer une couleur
+            Tracks::rename (*audioByName ("Écho"_fr), "Écho court"_fr);
+            Tracks::setColour (*findByName ("Les chœurs"_fr), Theme::trackColour (2));
+            report->check (audioByName ("Écho court"_fr) != nullptr && edit.getAuxBusName (bus2) == "Écho court"_fr
+                             && findByName ("Les chœurs"_fr)->getColour() == Theme::trackColour (2),
+                           "Renommer la piste d'effet (son envoi suit) et changer la couleur du dossier"_fr);
+            next();
+        });
+
+        // l9) Capture de la fenêtre projet avec le dossier, le groupe, la piste d'effet et la piste stéréo
+        steps->list.push_back ([sp, report, outDir, findByName] (std::function<void()> next)
+        {
+            auto& vs = sp->arrangeView->getViewState();
+            vs.setSelectedTrack (findByName ("Les chœurs"_fr));
+            vs.setScrollY (0);
+            sp->arrangeView->zoomToFitProject();
+
+            juce::Timer::callAfterDelay (1200, [sp, report, outDir, next]
+            {
+                if (sp == nullptr)
+                    return;
+
+                report->check (saveSnapshot (*sp, outDir.getChildFile ("capture-pistes.png")), "Capture des pistes (capture-pistes.png)");
+                next();
+            });
+        });
+
+        // l10) Sans limite : 401 pistes d'un coup (le moteur s'arrêtait à 400), puis Annuler
+        steps->list.push_back ([sp, report, undoCommand] (std::function<void()> next)
+        {
+            auto& edit = *sp->edit;
+            const int before = te::getAudioTracks (edit).size();
+
+            Tracks::NewTracks o;
+            o.type = Tracks::NewType::audioMono;
+            o.name = "Test";
+            o.count = 401;
+            o.inputName = "-";
+            auto created = Tracks::addTracks (edit, o, nullptr);
+
+            report->check (created.size() == 401 && te::getAudioTracks (edit).size() == before + 401,
+                           "Sans limite : 401 pistes ajoutées d'un coup ("_fr + juce::String (te::getAudioTracks (edit).size()) + " pistes au total)");
+
+            undoCommand();
+            report->check (te::getAudioTracks (edit).size() == before, "Annuler : les 401 pistes disparaissent"_fr);
+            next();
+        });
+    }
 
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)

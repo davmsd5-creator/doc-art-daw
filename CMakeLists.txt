@@ -66,6 +66,7 @@ set(DOCART_SOURCES
     Source/ArrangeView.cpp
     Source/VocalSession.cpp
     Source/Lanes.cpp
+    Source/Tracks.cpp
     Source/SelfTest.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})

@@ -45,6 +45,177 @@ namespace
        #endif
     }
 
+    /** Lance une commande du studio (menus, raccourcis) depuis un clic droit. */
+    void runCommand (int id)
+    {
+        if (AppCommands::manager != nullptr)
+            AppCommands::manager->invokeDirectly (id, true);
+    }
+
+    /** Renommer une piste ou un dossier. */
+    void askToRename (te::Track& track)
+    {
+        te::Track::Ptr t (&track);
+        const bool isFolder = Tracks::isFolder (track);
+
+        askForText (isFolder ? "Renommer le dossier" : "Renommer la piste", "Nouveau nom :", track.getName(), "Renommer",
+                    [t] (juce::String name) { Tracks::rename (*t, name); });
+    }
+
+    /** Les choix communs aux pistes et aux dossiers (clic droit sur l'en-tête) : couleur, sortie, envois,
+        dupliquer, monter, descendre, ranger dans un dossier, ajouter une piste, supprimer. */
+    void addTrackMenuItems (juce::PopupMenu& m, EditViewState& vs, te::Track& track)
+    {
+        te::Track::Ptr t (&track);
+        auto& edit = track.edit;
+        const bool isFolder = Tracks::isFolder (track);
+        auto* viewState = &vs;
+
+        // Couleur
+        {
+            juce::PopupMenu colours;
+            const auto names = Theme::trackColourNames();
+            const auto current = Tracks::getColour (track);
+
+            for (int i = 0; i < names.size(); ++i)
+            {
+                const auto c = Theme::trackColour (i);
+                colours.addItem (juce::PopupMenu::Item (names[i]).setColour (c).setTicked (current == c)
+                                   .setAction ([t, c] { Tracks::setColour (*t, c); }));
+            }
+
+            m.addSubMenu ("Couleur", colours);
+        }
+
+        // Sortie : vers le Master ou un groupe
+        if (auto at = dynamic_cast<te::AudioTrack*> (&track))
+        {
+            juce::ReferenceCountedObjectPtr<te::AudioTrack> a (at);
+            auto current = at->getOutput().getDestinationTrack();
+            juce::PopupMenu outputs;
+
+            outputs.addItem (juce::PopupMenu::Item ("Master").setTicked (current == nullptr).setAction ([a, viewState]
+            {
+                a->edit.getUndoManager().beginNewTransaction ("Sortie de la piste");
+                Tracks::setOutput (*a, nullptr);
+
+                if (viewState->showMessage)
+                    viewState->showMessage ("« "_fr + a->getName() + " » sort maintenant vers le Master."_fr);
+            }));
+
+            for (auto g : Tracks::getPossibleOutputs (*at))
+            {
+                juce::ReferenceCountedObjectPtr<te::AudioTrack> dest (g);
+
+                outputs.addItem (juce::PopupMenu::Item (g->getName()).setTicked (current == g).setAction ([a, dest, viewState]
+                {
+                    a->edit.getUndoManager().beginNewTransaction ("Sortie de la piste");
+
+                    if (Tracks::setOutput (*a, dest.get()) && viewState->showMessage)
+                        viewState->showMessage ("« "_fr + a->getName() + " » envoie maintenant son son dans « "_fr + dest->getName() + " »."_fr);
+                }));
+            }
+
+            if (Tracks::getGroupTracks (edit).isEmpty())
+                outputs.addItem ("(Pas encore de groupe : Ajouter une piste, Groupe)", false, false, [] {});
+
+            m.addSubMenu ("Sortie (vers un groupe)", outputs);
+
+            // Envois vers les pistes d'effet
+            if (Tracks::canSend (*at))
+            {
+                juce::PopupMenu sends;
+                auto fxTracks = Tracks::getFxTracks (edit);
+
+                for (auto fx : fxTracks)
+                {
+                    const int bus = Tracks::getFxBus (*fx);
+                    const float db = Tracks::getSendDb (*at, bus);
+                    juce::PopupMenu levels;
+
+                    for (float level : { -100.0f, -24.0f, -18.0f, -12.0f, -6.0f, 0.0f })
+                    {
+                        const auto label = level <= -99.0f ? juce::String ("Coupé"_fr) : juce::String (juce::roundToInt (level)) + " dB";
+
+                        levels.addItem (juce::PopupMenu::Item (label).setTicked (std::abs (db - level) < 0.5f)
+                                          .setAction ([a, bus, level, name = fx->getName(), viewState]
+                        {
+                            a->edit.getUndoManager().beginNewTransaction ("Envoi vers un effet");
+                            Tracks::setSendDb (*a, bus, level);
+
+                            if (viewState->showMessage)
+                                viewState->showMessage (level <= -99.0f ? "Envoi de « "_fr + a->getName() + " » vers « "_fr + name + " » coupé."_fr
+                                                                        : "« "_fr + a->getName() + " » envoie vers « "_fr + name + " » à "_fr
+                                                                            + juce::String (juce::roundToInt (level)) + " dB.");
+                        }));
+                    }
+
+                    sends.addSubMenu (fx->getName() + (db > -99.0f ? "  (" + juce::String (juce::roundToInt (db)) + " dB)" : juce::String ("  (coupé)"_fr)),
+                                      levels);
+                }
+
+                if (fxTracks.isEmpty())
+                    sends.addItem ("(Pas encore de piste d'effet : Ajouter une piste, Effet)", false, false, [] {});
+
+                m.addSubMenu ("Envois vers les effets", sends);
+            }
+        }
+
+        m.addSeparator();
+        m.addItem (isFolder ? "Dupliquer le dossier (avec son contenu)" : "Dupliquer la piste", [] { runCommand (CommandIDs::duplicateTrack); });
+        m.addItem (juce::PopupMenu::Item ("Monter").setEnabled (Tracks::canMoveUp (track)).setAction ([] { runCommand (CommandIDs::moveTrackUp); }));
+        m.addItem (juce::PopupMenu::Item ("Descendre").setEnabled (Tracks::canMoveDown (track)).setAction ([] { runCommand (CommandIDs::moveTrackDown); }));
+
+        // Dossiers : ranger dedans, ou sortir du dossier
+        {
+            juce::PopupMenu folders;
+
+            for (auto f : Tracks::getFolders (edit))
+            {
+                if (f == track.getParentFolderTrack() || ! Tracks::canGoInto (track, *f))
+                    continue;
+
+                juce::ReferenceCountedObjectPtr<te::FolderTrack> folder (f);
+
+                folders.addItem (f->getName(), [t, folder, viewState]
+                {
+                    t->edit.getUndoManager().beginNewTransaction ("Ranger dans le dossier");
+
+                    if (Tracks::moveTrack (*t, folder.get(), nullptr) && viewState->showMessage)
+                        viewState->showMessage ("« "_fr + t->getName() + " » rangée dans le dossier « "_fr + folder->getName() + " »."_fr);
+                });
+            }
+
+            if (folders.getNumItems() > 0)
+                m.addSubMenu ("Ranger dans le dossier", folders);
+
+            if (auto parent = track.getParentFolderTrack())
+            {
+                m.addItem ("Sortir du dossier « "_fr + parent->getName() + " »"_fr, [t, viewState]
+                {
+                    auto parentFolder = t->getParentFolderTrack();
+
+                    if (parentFolder == nullptr)
+                        return;
+
+                    // Juste sous le dossier
+                    auto siblings = Tracks::getChildren (t->edit, parentFolder->getParentFolderTrack());
+                    const int i = siblings.indexOf (parentFolder);
+                    auto before = i >= 0 && i + 1 < siblings.size() ? siblings[i + 1] : nullptr;
+
+                    t->edit.getUndoManager().beginNewTransaction ("Sortir du dossier");
+
+                    if (Tracks::moveTrack (*t, parentFolder->getParentFolderTrack(), before) && viewState->showMessage)
+                        viewState->showMessage ("« "_fr + t->getName() + " » sortie du dossier « "_fr + parentFolder->getName() + " »."_fr);
+                });
+            }
+        }
+
+        m.addSeparator();
+        m.addItem (isFolder ? "Ajouter une piste dans le dossier..." : "Ajouter une piste...", [] { runCommand (CommandIDs::addTrack); });
+        m.addItem (isFolder ? "Supprimer le dossier (et ce qu'il contient)" : "Supprimer la piste", [] { runCommand (CommandIDs::deleteTrack); });
+    }
+
     /** Un petit œil (bouton « masquer le couloir »). */
     void drawEye (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour colour)
     {
@@ -369,6 +540,33 @@ void TimeRuler::timerCallback()
         repaint (juce::Rectangle<int> ((int) x - 8, 0, 16, getHeight()));
         lastPlayheadX = x;
     }
+}
+
+//==============================================================================
+// Glisser un en-tête pour réorganiser les pistes
+//==============================================================================
+void HeaderBase::dragHeader (const juce::MouseEvent& e)
+{
+    if (! dragging && e.getDistanceFromDragStart() < 6)
+        return;
+
+    dragging = true;
+
+    if (auto* panel = findParentComponentOfClass<TrackHeadersPanel>())
+        panel->headerDragged (getItem(), e.getEventRelativeTo (panel).getPosition());
+}
+
+bool HeaderBase::finishDrag (const juce::MouseEvent& e)
+{
+    if (! dragging)
+        return false;
+
+    dragging = false;
+
+    if (auto* panel = findParentComponentOfClass<TrackHeadersPanel>())
+        panel->headerDropped (getItem(), e.getEventRelativeTo (panel).getPosition());
+
+    return true;
 }
 
 //==============================================================================
@@ -699,7 +897,16 @@ void TrackHeader::paint (juce::Graphics& g)
         g.setFont (Theme::font (13.0f, true));
         const int nameW = juce::jmin (r.getWidth() - 80, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), track.getName()) + 10);
         g.drawText (track.getName(), r.removeFromLeft (nameW), juce::Justification::centredLeft, true);
-        drawBadge (r);
+        r.removeFromLeft (drawBadge (r) + 6);
+
+        // Où part le son (un groupe peut sortir vers un autre groupe)
+        if (r.getWidth() > 30)
+        {
+            g.setColour (Theme::textFaint);
+            g.setFont (Theme::font (11.0f));
+            g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, r, juce::Justification::centredLeft, true);
+        }
+
         return;
     }
 
@@ -712,11 +919,13 @@ void TrackHeader::paint (juce::Graphics& g)
     auto row2 = juce::Rectangle<int> (14, 33, getWidth() - 28, 18);
     row2.removeFromLeft (drawBadge (row2) + 8);
 
-    if (VocalSession::isVocal (role) || role == VocalSession::Role::other)
+    // Où part le son, et piste mono ou stéréo
     {
         g.setColour (Theme::textFaint);
         g.setFont (Theme::font (11.5f));
-        g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, row2, juce::Justification::centredLeft, true);
+        const auto config = canRecord() ? (EditHelpers::isStereoTrack (track) ? "stéréo  "_fr : juce::String ("mono  "))
+                                        : juce::String();
+        g.drawText (config + juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, row2, juce::Justification::centredLeft, true);
     }
 
     // Vumètre d'entrée (actif quand la piste est armée ou en écoute)
@@ -880,7 +1089,32 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
     m.addItem ("Renommer...", [sp] { if (sp != nullptr) sp->rename(); });
 
     if (canRecord())
+    {
         m.addItem ("Choisir l'entrée..."_fr, [sp] { if (sp != nullptr) sp->showInputMenu(); });
+
+        // Mono ou stéréo : la piste prend la première entrée qui lui convient
+        const bool stereo = EditHelpers::isStereoTrack (track);
+        m.addItem (stereo ? "Passer la piste en mono"_fr : "Passer la piste en stéréo"_fr, [t, stereo, vs]
+        {
+            t->edit.getUndoManager().beginNewTransaction (stereo ? "Piste en mono" : "Piste en stéréo"_fr);
+            const bool wasArmed = EditHelpers::isArmed (*t);
+            EditHelpers::setStereoTrack (*t, ! stereo);
+
+            if (auto in = EditHelpers::getWaveInputsFor (t->edit, ! stereo); ! in.isEmpty())
+                EditHelpers::setTrackInput (*t, in.getFirst());
+            else
+                EditHelpers::setTrackInput (*t, nullptr);
+
+            if (wasArmed)
+                EditHelpers::setArmed (*t, true);
+
+            if (vs->showMessage)
+                vs->showMessage ("« "_fr + t->getName() + " » est maintenant "_fr + (stereo ? "mono" : "stéréo"_fr) + ", sur l'entrée "_fr
+                                   + EditHelpers::getInputName (EditHelpers::getTrackInput (*t)) + ".");
+        });
+    }
+
+    addTrackMenuItems (m, viewState, track);
 
     // Les prises de la piste
     if (Lanes::hasLanes (track))
@@ -920,8 +1154,17 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
+void TrackHeader::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.mouseDownPosition.y < getMainHeight() && ! e.mods.isPopupMenu())
+        dragHeader (e);
+}
+
 void TrackHeader::mouseUp (const juce::MouseEvent& e)
 {
+    if (finishDrag (e))
+        return;
+
     if (e.mods.isPopupMenu() || ! e.mouseWasClicked())
         return;
 
@@ -978,16 +1221,152 @@ void TrackHeader::mouseDoubleClick (const juce::MouseEvent& e)
 
 void TrackHeader::rename()
 {
-    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (&track);
+    askToRename (track);
+}
 
-    askForText ("Renommer la piste", "Nouveau nom :", track.getName(), "Renommer", [t] (juce::String name)
+//==============================================================================
+// En-tête de dossier
+//==============================================================================
+FolderHeader::FolderHeader (EditViewState& vs, te::FolderTrack& f)
+    : viewState (vs), folderPtr (&f), folder (f)
+{
+    muteButton.setTooltip ("Muet : coupe tout le dossier");
+    soloButton.setTooltip ("Solo : n'écouter que les pistes du dossier"_fr);
+    muteButton.onClick = [this] { folder.setMute (! folder.isMuted (false)); updateFromModel(); };
+    soloButton.onClick = [this] { folder.setSolo (! folder.isSolo (false)); updateFromModel(); };
+    addAndMakeVisible (muteButton);
+    addAndMakeVisible (soloButton);
+
+    setTooltip ("Dossier : la flèche l'ouvre ou le ferme. Glisse des pistes dessus pour les ranger dedans, "
+                "glisse-le pour le déplacer avec tout son contenu."_fr);
+    updateFromModel();
+    startTimerHz (6);
+}
+
+FolderHeader::~FolderHeader()
+{
+    stopTimer();
+}
+
+void FolderHeader::timerCallback()
+{
+    updateFromModel();
+}
+
+void FolderHeader::updateFromModel()
+{
+    muteButton.setToggleState (folder.isMuted (false), juce::dontSendNotification);
+    soloButton.setToggleState (folder.isSolo (false), juce::dontSendNotification);
+
+    juce::String state;
+    state << folder.getName() << "|" << (int) Tracks::isCollapsed (folder) << "|" << folder.getAllSubTracks (true).size()
+          << "|" << Tracks::getColour (folder).toString() << "|" << (int) (viewState.selectedTrackID == folder.itemID);
+
+    if (state != lastState)
     {
-        if (name.isNotEmpty())
-        {
-            t->edit.getUndoManager().beginNewTransaction ("Renommer la piste");
-            t->setName (name);
-        }
+        lastState = state;
+        repaint();
+    }
+}
+
+void FolderHeader::paint (juce::Graphics& g)
+{
+    const bool selected = viewState.selectedTrackID == folder.itemID;
+    const bool collapsed = Tracks::isCollapsed (folder);
+    const auto colour = Tracks::getColour (folder);
+
+    g.setColour (selected ? Theme::surface3 : juce::Colour (0xff1b1c20));
+    g.fillAll();
+    g.setColour (colour.withAlpha (0.08f));
+    g.fillAll();
+
+    g.setColour (Theme::border);
+    g.fillRect (0, getHeight() - 1, getWidth(), 1);
+    g.setColour (colour);
+    g.fillRect (0, 0, 5, getHeight() - 1);
+
+    // La flèche (ouvrir / fermer)
+    g.setColour (Theme::text.withAlpha (0.85f));
+    g.setFont (Theme::font (13.0f));
+    g.drawText (juce::String::fromUTF8 (collapsed ? "\xe2\x96\xb8" : "\xe2\x96\xbe"), getArrowBounds(), juce::Justification::centred, false);
+
+    // L'icône du dossier
+    auto iconArea = juce::Rectangle<float> (31.0f, ((float) getHeight() - 18.0f) * 0.5f, 18.0f, 18.0f);
+    auto icon = Icons::folder();
+    icon.applyTransform (icon.getTransformToScaleToFit (iconArea, true));
+    g.setColour (colour);
+    g.fillPath (icon);
+
+    // Le nom et ce qu'il contient
+    auto text = getLocalBounds().withTrimmedLeft (56).withTrimmedRight (64);
+    g.setColour (Theme::text);
+    g.setFont (Theme::font (14.0f, true));
+    const int nameW = juce::jmin (text.getWidth() - 50, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), folder.getName()) + 10);
+    g.drawText (folder.getName(), text.removeFromLeft (nameW), juce::Justification::centredLeft, true);
+
+    const int n = folder.getAllSubTracks (true).size();
+    g.setColour (Theme::textFaint);
+    g.setFont (Theme::font (11.5f));
+    g.drawText (n == 0 ? juce::String ("vide") : (n > 1 ? juce::String (n) + " pistes" : juce::String ("1 piste")), text,
+                juce::Justification::centredLeft, true);
+}
+
+void FolderHeader::resized()
+{
+    auto r = getLocalBounds().removeFromRight (60).withSizeKeepingCentre (46, 20);
+    muteButton.setBounds (r.removeFromLeft (20));
+    r.removeFromLeft (6);
+    soloButton.setBounds (r.removeFromLeft (20));
+}
+
+void FolderHeader::mouseDown (const juce::MouseEvent& e)
+{
+    viewState.setSelectedTrack (&folder);
+
+    if (! e.mods.isPopupMenu())
+        return;
+
+    te::Track::Ptr t (&folder);
+    auto* vs = &viewState;
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Dossier « "_fr + folder.getName() + " »"_fr);
+    m.addItem ("Renommer...", [t] { askToRename (*t); });
+    m.addItem (Tracks::isCollapsed (folder) ? "Ouvrir le dossier" : "Fermer le dossier", [t, vs]
+    {
+        Tracks::setCollapsed (*t, ! Tracks::isCollapsed (*t));
+        vs->notify();
     });
+
+    addTrackMenuItems (m, viewState, folder);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
+void FolderHeader::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu())
+        dragHeader (e);
+}
+
+void FolderHeader::mouseUp (const juce::MouseEvent& e)
+{
+    if (finishDrag (e))
+        return;
+
+    if (e.mods.isPopupMenu() || ! e.mouseWasClicked())
+        return;
+
+    if (getArrowBounds().expanded (4, 0).contains (e.getPosition()) || e.x < 52)
+    {
+        Tracks::setCollapsed (folder, ! Tracks::isCollapsed (folder));
+        viewState.notify();
+    }
+}
+
+void FolderHeader::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.x >= 52)
+        askToRename (folder);
 }
 
 //==============================================================================
@@ -1018,8 +1397,13 @@ void TrackHeadersPanel::rebuild()
 {
     headers.clear();
 
-    for (auto t : EditHelpers::getTracks (viewState.edit))
-        addAndMakeVisible (headers.add (new TrackHeader (viewState, *t)));
+    for (auto& row : viewState.getRows())
+    {
+        if (row.track != nullptr)
+            addAndMakeVisible (headers.add (new TrackHeader (viewState, *row.track)));
+        else if (row.folder != nullptr)
+            addAndMakeVisible (headers.add (new FolderHeader (viewState, *row.folder)));
+    }
 
     resized();
     repaint();
@@ -1028,8 +1412,47 @@ void TrackHeadersPanel::rebuild()
 void TrackHeadersPanel::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::surface1);
+
+    // Les pistes rangées dans un dossier : un trait de la couleur de chaque dossier, sur leur gauche
+    for (auto& row : viewState.getRows())
+    {
+        int level = row.depth - 1;
+
+        for (auto p = row.item->getParentFolderTrack(); p != nullptr && level >= 0; p = p->getParentFolderTrack(), --level)
+        {
+            g.setColour (Tracks::getColour (*p).withAlpha (0.55f));
+            g.fillRect (level * EditViewState::indentWidth + EditViewState::indentWidth / 2 - 1, row.y - viewState.scrollY, 2, row.height);
+        }
+    }
+
     g.setColour (Theme::border);
     g.fillRect (getWidth() - 1, 0, 1, getHeight());
+}
+
+void TrackHeadersPanel::paintOverChildren (juce::Graphics& g)
+{
+    if (! draggedID.isValid() || ! currentDrop.valid)
+        return;
+
+    g.setColour (Theme::gold);
+
+    if (currentDrop.into != nullptr)
+    {
+        for (auto& row : viewState.getRows())
+        {
+            if (row.item == currentDrop.into)
+            {
+                const int x = row.depth * EditViewState::indentWidth;
+                g.drawRoundedRectangle (juce::Rectangle<int> (x, row.y - viewState.scrollY, getWidth() - 1 - x, row.mainHeight).toFloat().reduced (1.5f),
+                                        4.0f, 2.0f);
+                break;
+            }
+        }
+
+        return;
+    }
+
+    g.fillRect (juce::Rectangle<int> (currentDrop.lineX, currentDrop.lineY - 1, getWidth() - 1 - currentDrop.lineX, 3));
 }
 
 void TrackHeadersPanel::resized()
@@ -1038,15 +1461,146 @@ void TrackHeadersPanel::resized()
 
     for (auto* h : headers)
     {
+        bool placed = false;
+
         for (auto& row : rows)
         {
-            if (row.track == &h->getTrack())
+            if (row.item == &h->getItem())
             {
-                h->setBounds (0, row.y - viewState.scrollY, getWidth() - 1, row.height);
+                const int x = row.depth * EditViewState::indentWidth;
+                h->setBounds (x, row.y - viewState.scrollY, getWidth() - 1 - x, row.height);
+                placed = true;
                 break;
             }
         }
+
+        h->setVisible (placed);
     }
+}
+
+TrackHeadersPanel::DropTarget TrackHeadersPanel::findDropTarget (te::Track& dragged, int y) const
+{
+    DropTarget d;
+    auto& edit = viewState.edit;
+    const auto rows = viewState.getRows();
+    const int contentY = y + viewState.scrollY;
+    const EditViewState::Row* hit = nullptr;
+
+    for (auto& r : rows)
+    {
+        if (contentY >= r.y && contentY < r.y + r.height)
+        {
+            hit = &r;
+            break;
+        }
+    }
+
+    auto nextSibling = [&edit] (te::Track& t) -> te::Track*
+    {
+        auto siblings = Tracks::getChildren (edit, t.getParentFolderTrack());
+        const int i = siblings.indexOf (&t);
+        return i >= 0 && i + 1 < siblings.size() ? siblings[i + 1] : nullptr;
+    };
+
+    if (hit == nullptr)
+    {
+        // Sous toutes les pistes : à la fin, hors des dossiers
+        d.lineY = (rows.empty() ? 0 : rows.back().y + rows.back().height) - viewState.scrollY;
+        d.valid = true;
+    }
+    else
+    {
+        auto* item = hit->item;
+        const float frac = (float) (contentY - hit->y) / (float) juce::jmax (1, hit->mainHeight);
+
+        if (hit->folder != nullptr && frac >= 0.28f && frac <= 0.72f && Tracks::canGoInto (dragged, *hit->folder))
+        {
+            // Sur un dossier : dedans, à la fin
+            d.into = hit->folder;
+            d.parent = hit->folder;
+            d.valid = true;
+        }
+        else if (frac < 0.5f)
+        {
+            // Moitié haute d'une ligne : juste au-dessus
+            d.parent = item->getParentFolderTrack();
+            d.before = item;
+            d.lineY = hit->y - viewState.scrollY;
+            d.lineX = hit->depth * EditViewState::indentWidth;
+            d.valid = true;
+        }
+        else
+        {
+            // Moitié basse : juste en dessous (sous un dossier ouvert qui a des pistes : en premier dedans)
+            auto children = hit->folder != nullptr ? Tracks::getChildren (edit, hit->folder) : juce::Array<te::Track*>();
+
+            if (hit->folder != nullptr && ! Tracks::isCollapsed (*hit->folder) && ! children.isEmpty()
+                 && Tracks::canGoInto (dragged, *hit->folder))
+            {
+                d.parent = hit->folder;
+                d.before = children.getFirst();
+                d.lineX = (hit->depth + 1) * EditViewState::indentWidth;
+            }
+            else
+            {
+                d.parent = item->getParentFolderTrack();
+                d.before = nextSibling (*item);
+                d.lineX = hit->depth * EditViewState::indentWidth;
+            }
+
+            d.lineY = hit->y + hit->height - viewState.scrollY;
+            d.valid = true;
+        }
+    }
+
+    // On ne range pas un dossier dans lui-même ; lâcher une piste juste avant elle-même ne fait rien
+    if (d.parent != nullptr && ! Tracks::canGoInto (dragged, *d.parent))
+        d.valid = false;
+
+    if (d.before == &dragged)
+        d.valid = false;
+
+    return d;
+}
+
+void TrackHeadersPanel::headerDragged (te::Track& t, juce::Point<int> p)
+{
+    draggedID = t.itemID;
+
+    // Défilement tout seul près des bords
+    if (p.y < 18)
+        viewState.setScrollY (viewState.scrollY - 14);
+    else if (p.y > getHeight() - 18)
+        viewState.setScrollY (viewState.scrollY + 14);
+
+    currentDrop = findDropTarget (t, p.y);
+    repaint();
+}
+
+void TrackHeadersPanel::headerDropped (te::Track& t, juce::Point<int> p)
+{
+    auto target = findDropTarget (t, p.y);
+    draggedID = {};
+    currentDrop = {};
+    repaint();
+
+    if (! target.valid)
+        return;
+
+    te::Track::Ptr keep (&t);
+    const auto id = t.itemID;
+    const auto name = t.getName();
+    t.edit.getUndoManager().beginNewTransaction ("Déplacer la piste"_fr);
+
+    if (! Tracks::moveTrack (t, target.parent, target.before))
+        return;
+
+    // La piste a pu être recréée par le moteur (changement de dossier) : on la retrouve par son identifiant
+    viewState.setSelectedTrack (te::findTrackForID (viewState.edit, id));
+
+    if (viewState.showMessage)
+        viewState.showMessage (target.parent != nullptr ? "« "_fr + name + " » rangée dans le dossier « "_fr + target.parent->getName() + " »."_fr
+                                                        : "« "_fr + name + " » déplacée. Pour revenir en arrière : "_fr + undoKeys() + ".");
 }
 
 void TrackHeadersPanel::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
@@ -1121,8 +1675,8 @@ void ArrangeCanvas::paint (juce::Graphics& g)
         if (y > getHeight() || y + row.height < 0)
             continue;
 
-        const bool selected = viewState.selectedTrackID == row.track->itemID;
-        const bool isDropTarget = dragActive && dropTrack == row.track;
+        const bool selected = viewState.selectedTrackID == row.item->itemID;
+        const bool isDropTarget = dragActive && row.track != nullptr && dropTrack == row.track;
 
         g.setColour (isDropTarget ? Theme::gold.withAlpha (0.10f)
                                   : (selected ? Theme::laneSelected : (row.compact ? juce::Colour (0xff111214) : Theme::lane)));
@@ -1150,18 +1704,15 @@ void ArrangeCanvas::paint (juce::Graphics& g)
         g.fillRect (0, y + row.mainHeight - 1, getWidth(), 1);
         g.fillRect (0, y + row.height - 1, getWidth(), 1);
 
-        if (row.compact)
+        if (row.folder != nullptr)
         {
-            const auto role = VocalSession::getRole (*row.track);
-            juce::String text;
-
-            if (role == VocalSession::Role::reverb)      text = juce::String::fromUTF8 ("\xe2\x86\x90 ") + "reçoit les envois « Reverb » de toutes les voix"_fr;
-            else if (role == VocalSession::Role::delay)  text = juce::String::fromUTF8 ("\xe2\x86\x90 ") + "reçoit les envois « Delay » de toutes les voix"_fr;
-            else                                         text = juce::String::fromUTF8 ("\xe2\x86\x90 ") + "toutes les voix et leurs effets arrivent ici, puis partent au Master"_fr;
-
+            paintFolderRow (g, row);
+        }
+        else if (row.compact)
+        {
             g.setColour (Theme::textFaint.withAlpha (0.8f));
             g.setFont (Theme::font (12.0f));
-            g.drawText (text, juce::Rectangle<int> (12, y, getWidth() - 24, row.mainHeight), juce::Justification::centredLeft, true);
+            g.drawText (getRoutingText (*row.track), juce::Rectangle<int> (12, y, getWidth() - 24, row.mainHeight), juce::Justification::centredLeft, true);
         }
     }
 
@@ -1235,6 +1786,88 @@ void ArrangeCanvas::paint (juce::Graphics& g)
     {
         g.setColour (Theme::gold);
         g.fillRect (juce::Rectangle<float> (x - 0.5f, 0.0f, 1.5f, (float) getHeight()));
+    }
+}
+
+juce::String ArrangeCanvas::getRoutingText (te::AudioTrack& t) const
+{
+    const auto arrowIn = juce::String::fromUTF8 ("\xe2\x86\x90 ");
+    const auto arrowOut = juce::String::fromUTF8 ("  \xe2\x86\x92 ");
+    juce::StringArray names;
+
+    // Un groupe (ou le Bus Voix) : les pistes qui y envoient leur son, et où il part
+    if (Tracks::isGroupTrack (t))
+    {
+        for (auto src : Tracks::getSources (t))
+            names.add (src->getName());
+
+        if (names.isEmpty())
+            return arrowIn + "aucune piste n'y envoie son son pour l'instant (clic droit sur une piste, « Sortie »)"_fr
+                     + arrowOut + "part vers « "_fr + Tracks::getOutputName (t) + " »"_fr;
+
+        return arrowIn + "reçoit : "_fr + names.joinIntoString (", ") + arrowOut + "part vers « "_fr + Tracks::getOutputName (t) + " »"_fr;
+    }
+
+    // Une piste d'effet : les pistes qui y envoient un peu de leur son
+    if (const int bus = Tracks::getFxBus (t); bus >= 0)
+    {
+        for (auto src : Tracks::getSendingTracks (edit, bus))
+            names.add (src->getName());
+
+        if (names.isEmpty())
+            return arrowIn + "reçoit les envois « "_fr + t.getName() + " » (aucun envoi ouvert : clic droit sur une piste, « Envois »)"_fr
+                     + arrowOut + "« "_fr + Tracks::getOutputName (t) + " »"_fr;
+
+        return arrowIn + "reçoit les envois de : "_fr + names.joinIntoString (", ") + arrowOut + "« "_fr + Tracks::getOutputName (t) + " »"_fr;
+    }
+
+    return {};
+}
+
+void ArrangeCanvas::paintFolderRow (juce::Graphics& g, const EditViewState::Row& row)
+{
+    // Un dossier : un aperçu des clips des pistes rangées dedans, une petite bande par piste
+    const int y = row.y - viewState.scrollY;
+    auto subs = row.folder->getAllAudioSubTracks (true);
+    const auto colour = Tracks::getColour (*row.folder);
+
+    g.setColour (colour.withAlpha (0.05f));
+    g.fillRect (0, y, getWidth(), row.mainHeight - 1);
+
+    if (subs.isEmpty())
+    {
+        g.setColour (Theme::textFaint.withAlpha (0.8f));
+        g.setFont (Theme::font (12.0f));
+        g.drawText ("Dossier vide : glisse des pistes sur son nom (à gauche) pour les ranger dedans"_fr,
+                    juce::Rectangle<int> (12, y, getWidth() - 24, row.mainHeight), juce::Justification::centredLeft, true);
+        return;
+    }
+
+    const float top = (float) y + 5.0f;
+    const float height = (float) row.mainHeight - 11.0f;
+    const float bandH = juce::jlimit (2.0f, 6.0f, height / (float) subs.size());
+    const int maxBands = juce::jmax (1, (int) (height / bandH));
+
+    for (int i = 0; i < subs.size(); ++i)
+    {
+        const auto c = EditHelpers::getTrackColour (*subs[i]);
+        const float by = top + (float) (i % maxBands) * bandH;
+
+        for (auto clip : subs[i]->getClips())
+        {
+            if (clip->isMuted())
+                continue;
+
+            const auto pos = clip->getPosition();
+            const float x1 = viewState.timeToX (pos.getStart());
+            const float x2 = viewState.timeToX (pos.getEnd());
+
+            if (x2 < 0.0f || x1 > (float) getWidth())
+                continue;
+
+            g.setColour (c.withAlpha (0.75f));
+            g.fillRect (juce::Rectangle<float> (x1, by, juce::jmax (1.0f, x2 - x1), juce::jmax (1.0f, bandH - 1.0f)));
+        }
     }
 }
 
@@ -1646,10 +2279,10 @@ void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    viewState.setSelectedTrack (row->track);
+    viewState.setSelectedTrack (row->item);
 
     // Clic sur un clip (ce qui est joué) : on le sélectionne
-    if (! row->compact)
+    if (! row->compact && row->track != nullptr)
     {
         for (auto c : row->track->getClips())
         {
@@ -1741,7 +2374,7 @@ void ArrangeCanvas::updateDropTarget (int x, int y)
     auto* row = rowAt (rows, (float) y);
     dropTrack = nullptr;
 
-    if (row != nullptr && ! row->compact)
+    if (row != nullptr && ! row->compact && row->track != nullptr)
         dropTrack = row->track;
 
     if (dropTrack == nullptr)
@@ -1836,6 +2469,15 @@ ArrangeView::ArrangeView (te::Edit& e, te::SelectionManager& sm)
     addAndMakeVisible (vScroll);
     addAndMakeVisible (zoomInButton);
     addAndMakeVisible (zoomOutButton);
+    addAndMakeVisible (addTrackButton);
+
+   #if JUCE_MAC
+    addTrackButton.setTooltip ("Ajouter des pistes : audio mono ou stéréo, groupe, effet, dossier (Cmd+T)"_fr);
+   #else
+    addTrackButton.setTooltip ("Ajouter des pistes : audio mono ou stéréo, groupe, effet, dossier (Ctrl+T)"_fr);
+   #endif
+    addTrackButton.setFlat (true);
+    addTrackButton.onClick = [] { runCommand (CommandIDs::addTrack); };
 
     zoomInButton.setTooltip ("Zoom avant (H)");
     zoomOutButton.setTooltip ("Zoom arrière (G)"_fr);
@@ -1885,6 +2527,8 @@ void ArrangeView::resized()
     auto corner = top.removeFromLeft (EditViewState::headerWidth);
     zoomInButton.setBounds (corner.removeFromRight (34).reduced (4));
     zoomOutButton.setBounds (corner.removeFromRight (30).reduced (4));
+    corner.removeFromLeft (70);
+    addTrackButton.setBounds (corner.removeFromLeft (30).reduced (4));
     top.removeFromRight (10);
     ruler.setBounds (top);
 
@@ -1947,9 +2591,16 @@ void ArrangeView::scrollToPlayhead()
 }
 
 //==============================================================================
+static bool isTrackTree (const juce::ValueTree& v)
+{
+    return v.hasType (te::IDs::TRACK) || v.hasType (te::IDs::FOLDERTRACK);
+}
+
 void ArrangeView::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identifier& id)
 {
-    if (v.hasType (te::IDs::TRACK) && (id == te::IDs::name || id == te::IDs::colour))
+    static const juce::Identifier collapsed ("docartCollapsed"), role ("docartRole"), stereo ("docartStereo");
+
+    if (isTrackTree (v) && (id == te::IDs::name || id == te::IDs::colour || id == collapsed || id == role || id == stereo))
         tracksChanged = true;
     else
         contentChanged = true;
@@ -1959,7 +2610,7 @@ void ArrangeView::valueTreePropertyChanged (juce::ValueTree& v, const juce::Iden
 
 void ArrangeView::valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child)
 {
-    if (child.hasType (te::IDs::TRACK))
+    if (isTrackTree (child))
         tracksChanged = true;
 
     contentChanged = true;
@@ -1968,7 +2619,7 @@ void ArrangeView::valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child)
 
 void ArrangeView::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int)
 {
-    if (child.hasType (te::IDs::TRACK))
+    if (isTrackTree (child))
         tracksChanged = true;
 
     contentChanged = true;

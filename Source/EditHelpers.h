@@ -130,6 +130,64 @@ namespace EditHelpers
         return in->getInputDevice().getAliasOrName();
     }
 
+    /** Nombre de canaux d'une entrée de la carte son (1 = mono, 2 = paire stéréo). */
+    inline int getInputNumChannels (te::InputDeviceInstance* in)
+    {
+        int n = 0;
+
+        if (in != nullptr)
+            if (auto wip = dynamic_cast<te::WaveInputDevice*> (&in->getInputDevice()))
+                for (auto& ch : wip->getChannels())
+                    if (ch.indexInDevice >= 0)
+                        ++n;
+
+        return juce::jmax (1, n);
+    }
+
+    /** Piste mono ou stéréo (comme la configuration des pistes audio de Cubase), rangée dans le projet. */
+    inline const juce::Identifier stereoTrackProperty { "docartStereo" };
+
+    inline bool isStereoTrack (te::AudioTrack& t)
+    {
+        if (t.state.hasProperty (stereoTrackProperty))
+            return (bool) t.state.getProperty (stereoTrackProperty);
+
+        // Pistes des sessions d'avant : stéréo si leur entrée est une paire stéréo, ou pour le beat
+        if (auto in = getTrackInput (t))
+            return getInputNumChannels (in) >= 2;
+
+        return t.state.getProperty ("docartRole").toString() == "beat";
+    }
+
+    inline void setStereoTrack (te::AudioTrack& t, bool stereo)
+    {
+        if (! t.state.hasProperty (stereoTrackProperty) || isStereoTrack (t) != stereo)
+            t.state.setProperty (stereoTrackProperty, stereo, &t.edit.getUndoManager());
+    }
+
+    /** Les entrées qui conviennent : mono pour une piste mono, paires stéréo pour une piste stéréo. */
+    inline juce::Array<te::InputDeviceInstance*> getWaveInputsFor (te::Edit& edit, bool stereo)
+    {
+        juce::Array<te::InputDeviceInstance*> list;
+
+        for (auto in : getWaveInputs (edit))
+            if ((getInputNumChannels (in) >= 2) == stereo)
+                list.add (in);
+
+        return list;
+    }
+
+    /** L'entrée prise quand on arme une piste qui n'en a pas encore : la première qui lui convient. */
+    inline te::InputDeviceInstance* getDefaultInputFor (te::AudioTrack& t)
+    {
+        auto list = getWaveInputsFor (t.edit, isStereoTrack (t));
+
+        if (list.isEmpty())
+            list = getWaveInputs (t.edit);
+
+        return list.isEmpty() ? nullptr : list.getFirst();
+    }
+
     inline void setTrackInput (te::AudioTrack& t, te::InputDeviceInstance* newInput)
     {
         auto* um = &t.edit.getUndoManager();
@@ -152,6 +210,10 @@ namespace EditHelpers
             if (wasArmed)
                 newInput->setRecordingEnabled (t.itemID, true);
         }
+
+        // Une entrée stéréo rend la piste stéréo, une entrée mono la rend mono
+        if (newInput != nullptr)
+            setStereoTrack (t, getInputNumChannels (newInput) >= 2);
     }
 
     inline bool isArmed (te::AudioTrack& t)
@@ -166,14 +228,12 @@ namespace EditHelpers
     {
         auto in = getTrackInput (t);
 
-        // Pas encore d'entrée choisie : on prend la première entrée de la carte son
+        // Pas encore d'entrée choisie : on prend la première entrée de la carte son qui convient (mono ou stéréo)
         if (in == nullptr && shouldBeArmed)
         {
-            auto inputs = getWaveInputs (t.edit);
-
-            if (! inputs.isEmpty())
+            if (auto first = getDefaultInputFor (t))
             {
-                setTrackInput (t, inputs.getFirst());
+                setTrackInput (t, first);
                 in = getTrackInput (t);
             }
         }
@@ -196,11 +256,9 @@ namespace EditHelpers
 
         if (in == nullptr && shouldMonitor)
         {
-            auto inputs = getWaveInputs (t.edit);
-
-            if (! inputs.isEmpty())
+            if (auto first = getDefaultInputFor (t))
             {
-                setTrackInput (t, inputs.getFirst());
+                setTrackInput (t, first);
                 in = getTrackInput (t);
             }
         }

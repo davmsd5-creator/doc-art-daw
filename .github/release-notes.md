@@ -1,34 +1,33 @@
-## DOC ART STUDIO - studio voix - V1, étape 3 corrigée : la boucle et les couloirs de prises
+## DOC ART STUDIO - studio voix - V1, étape 4 : les pistes
 
-### La boucle, corrigée dans le moteur audio (comme dans Cubase)
-- Allumer ou éteindre la boucle pendant la lecture ne déplace plus la tête de lecture.
-- Avant la zone : la lecture avance normalement, entre dans la boucle, puis revient au début de la zone à la fin.
-- Après la zone : la lecture continue, sans boucler.
-- Lancer la lecture ou cliquer dans la règle, même hors de la zone : la lecture part de là.
-- Glisse sur la règle pour choisir la zone. Touche **L** ou bouton boucle pour l'allumer. Touche **P** : la boucle prend la place du clip sélectionné.
+### Ajouter des pistes, sans limite
+- Bouton **+** à côté de « PISTES » (en haut de la liste), **Projet > Ajouter une piste...** ou **Cmd+T** (Ctrl+T sur Windows).
+- Choisis le type :
+  - **Audio mono** : pour chanter (une voix, un micro). Elle prend une entrée mono de ta carte son.
+  - **Audio stéréo** : pour un son stéréo (synthé, instru...). Elle prend une paire d'entrées (Entrée 1 + 2...).
+  - **Groupe** : rassemble plusieurs pistes pour régler leur volume et leurs effets ensemble.
+  - **Effet** : une piste d'effet (réverbe, écho...) où les pistes envoient un peu de leur son.
+  - **Dossier** : pour ranger des pistes.
+- Puis le **nom**, le **nombre** (par exemple 3 pistes « Chœur » donnent Chœur 1, 2 et 3), la **couleur**, l'**entrée** et la **sortie** (le Master, le Bus Voix ou un groupe).
+- Les nouvelles pistes arrivent sous la piste sélectionnée (dans le dossier si un dossier est sélectionné). Pas de limite au nombre de pistes.
+- Ta carte son : chaque entrée existe en mono (Entrée 1, Entrée 2...) et en paire stéréo (Entrée 1 + 2...).
 
-### Les couloirs de prises (comme les Take Lanes de Cubase)
-- Chaque nouvelle prise arrive dans **son propre couloir**, empilé sous la piste. Rien n'est jamais effacé : les anciennes prises restent dans leurs couloirs.
-- En boucle, chaque passage donne une prise, chacune dans son couloir.
-- La dernière prise est jouée au départ. Ensuite, c'est toi qui choisis :
-  - **Clic** sur un morceau d'une prise : il est gardé à cet endroit.
-  - **Glisser** sur un passage : seul ce passage est gardé dans cette prise (petit fondu aux raccords).
-  - **Clic sur le nom** du couloir (à gauche) : toute la prise est gardée.
-- **S** : écouter une prise seule (ton montage ne change pas). **L'œil** : masquer un couloir.
-- **Clic droit sur une prise** : garder ce passage ou toute la prise, copier ou déplacer le passage ou la prise vers une **nouvelle piste** (seulement quand tu le demandes), monter ou descendre le couloir, masquer, supprimer la prise.
-- **Clic droit sur la piste** : afficher les prises masquées, supprimer les morceaux non gardés.
-- Les morceaux non gardés sont seulement rendus muets : tu peux changer tes choix à tout moment. Tout s'annule avec **Cmd+Z** (Ctrl+Z sur Windows).
-- Tes sessions de l'étape 3 s'ouvrent avec leurs prises rangées en couloirs, et ce que tu entendais est gardé.
+### Gérer les pistes
+- **Clic droit sur une piste** : renommer, couleur, sortie, envois vers les effets, dupliquer, monter, descendre, ranger dans un dossier, supprimer, passer en mono ou en stéréo.
+- **Renommer** : double-clic sur le nom.
+- **Dupliquer** (Cmd+Maj+D) : la copie arrive juste dessous, avec ses clips et la même sortie.
+- **Supprimer** (Cmd+Maj+⌫) : l'appli demande d'abord si la piste a des clips, des pistes dedans ou des pistes qui y envoient leur son. Les pistes qui allaient dans un groupe supprimé partent là où il allait.
+- **Réorganiser** : glisse l'en-tête d'une piste (à gauche) vers le haut ou le bas. Ou Option+Cmd+Flèche haut / bas.
+- Tout s'annule avec **Cmd+Z**.
+- Sur Windows : Ctrl à la place de Cmd, Alt à la place d'Option, Suppr à la place de ⌫.
 
-### Corrections
-- **Lecture et Enregistrer ne restent plus bloqués** par une boucle allumée sans zone (ou trop petite) : la boucle s'éteint toute seule et un message l'explique. Glisser sur la règle crée toujours une vraie zone.
-- **Carte son surveillée** : si elle ne fait pas tourner l'appli, un message le dit tout de suite, avec **Studio > Relancer la carte son**.
-- **Mac : autorisation du micro** demandée dès l'ouverture. Sans elle, macOS bloque complètement une carte son qui a des entrées (comme la Volt) : ni lecture, ni enregistrement. Elle reste maintenant valable pour les prochaines versions.
-- Les messages du moteur audio s'affichent en français dans la barre du bas.
-- **La lecture ne s'arrête plus toute seule** (corrigé dans le moteur audio) : quand le Mac ou le PC fait apparaître un appareil (MIDI, casque, carte son) ou redémarre la carte son, la lecture continue au même endroit. C'est ce qui coupait la lecture au bout d'une demi-seconde sur les Mac Apple Silicon.
-- **Un clic dans la règle n'est plus perdu** (corrigé dans le moteur audio) : même si la carte son est en pause à ce moment-là, Lecture part bien de l'endroit cliqué.
-- **Lecture surveillée** : si elle est lancée mais n'avance pas, l'appli la relance toute seule, puis relance la carte son. Si rien n'y fait, un message explique ce qui bloque.
-- **Studio > Tester la carte son (diagnostic)** : en 40 secondes, l'appli teste la lecture, la boucle et l'enregistrement avec ta carte son, rouvre ta session et affiche le rapport (aussi enregistré sur le Bureau).
+### Groupes, effets et dossiers
+- **Envoyer une piste vers un groupe** : clic droit > **Sortie**, puis le groupe. Une piste ne peut pas aller dans un groupe qui revient vers elle.
+- **Envoyer vers une piste d'effet** : clic droit > **Envois vers les effets**, puis le niveau (de -24 dB à 0 dB, ou Coupé).
+- La ligne d'un groupe montre qui y va et où il part. Celle d'un effet montre qui y envoie.
+- **Couper un groupe (M)** marche comme dans Cubase (corrigé dans le moteur audio) : seul le groupe se tait, les envois vers les effets s'entendent toujours. Et il reste coupé même si tu mets en solo une piste qui va dedans.
+- **Dossiers** : glisse une piste sur un dossier pour l'y ranger. La flèche ouvre ou ferme le dossier. M et S du dossier coupent ou isolent toutes ses pistes. Ranger une piste dans un dossier ne change pas où va son son.
+- Tes sessions des étapes précédentes s'ouvrent comme avant.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

@@ -38,6 +38,13 @@ namespace CommandIDs
         studioSetup,
         restartAudio,
         about,
-        deviceTest
+        deviceTest,
+
+        addTrack,
+        duplicateTrack,
+        deleteTrack,
+        renameTrack,
+        moveTrackUp,
+        moveTrackDown
     };
 }

@@ -2,7 +2,7 @@
 
 #include <set>
 
-#include "VocalSession.h"
+#include "Tracks.h"
 #include "InputMeter.h"
 #include "Lanes.h"
 
@@ -65,10 +65,14 @@ public:
 
     //==============================================================================
     /** Une ligne de la fenêtre projet : la piste, sa position verticale (sans défilement) et sa hauteur.
-        Sous une piste voix, on peut ouvrir les couloirs de prises (un couloir par prise). */
+        Sous une piste voix, on peut ouvrir les couloirs de prises (un couloir par prise).
+        Un dossier a sa ligne à lui ; les pistes rangées dedans sont décalées vers la droite. */
     struct Row
     {
-        te::AudioTrack* track = nullptr;
+        te::AudioTrack* track = nullptr;    // la piste audio (nullptr pour un dossier)
+        te::FolderTrack* folder = nullptr;  // le dossier (nullptr pour une piste audio)
+        te::Track* item = nullptr;          // l'un ou l'autre
+        int depth = 0;                      // dans combien de dossiers elle est rangée
         int y = 0, height = 0;
         bool compact = false;
         int mainHeight = 0;     // la piste elle-même
@@ -101,15 +105,32 @@ public:
         std::vector<Row> rows;
         int y = 0;
 
-        for (auto t : EditHelpers::getTracks (edit))
+        for (auto& item : Tracks::getTracksInOrder (edit, true))
         {
             Row r;
-            r.track = t;
+            r.item = item.track;
+            r.depth = item.depth;
             r.y = y;
-            r.mainHeight = getMainHeightFor (*t);
-            r.numLanes = getNumLanesShown (*t);
-            r.height = getHeightFor (*t);
-            r.compact = r.mainHeight == compactHeight;
+
+            if (auto folder = dynamic_cast<te::FolderTrack*> (item.track))
+            {
+                r.folder = folder;
+                r.mainHeight = r.height = folderHeight;
+                r.compact = true;
+            }
+            else if (auto t = dynamic_cast<te::AudioTrack*> (item.track))
+            {
+                r.track = t;
+                r.mainHeight = getMainHeightFor (*t);
+                r.numLanes = getNumLanesShown (*t);
+                r.height = getHeightFor (*t);
+                r.compact = r.mainHeight == compactHeight;
+            }
+            else
+            {
+                continue;
+            }
+
             rows.push_back (r);
             y += r.height;
         }
@@ -187,15 +208,39 @@ public:
     }
 
     //==============================================================================
+    /** La piste audio sélectionnée (nullptr si c'est un dossier ou rien). */
     te::AudioTrack* getSelectedTrack() const
     {
         return te::findAudioTrackForID (edit, selectedTrackID);
     }
 
-    void setSelectedTrack (te::AudioTrack* t)
+    /** La piste ou le dossier sélectionné. */
+    te::Track* getSelectedItem() const
+    {
+        return te::findTrackForID (edit, selectedTrackID);
+    }
+
+    void setSelectedTrack (te::Track* t)
     {
         selectedTrackID = t != nullptr ? t->itemID : te::EditItemID();
         notify();
+    }
+
+    /** Fait défiler pour que la ligne de cette piste se voie. */
+    void scrollToShow (te::Track& t, int visibleHeight)
+    {
+        for (auto& r : getRows())
+        {
+            if (r.item == &t)
+            {
+                if (r.y < scrollY)
+                    setScrollY (r.y);
+                else if (r.y + r.mainHeight > scrollY + visibleHeight)
+                    setScrollY (r.y + r.mainHeight - visibleHeight + 10);
+
+                return;
+            }
+        }
     }
 
     //==============================================================================
@@ -205,7 +250,9 @@ public:
     double viewStart = 0.0;          // secondes au bord gauche
     double pixelsPerSecond = 24.0;   // zoom horizontal
     int trackHeight = 76;            // hauteur des pistes avec clips
-    int compactHeight = 34;          // hauteur des retours d'effets et du bus
+    int compactHeight = 34;          // hauteur des retours d'effets, du bus et des groupes
+    int folderHeight = 36;           // hauteur d'un dossier
+    static constexpr int indentWidth = 14;   // décalage des pistes rangées dans un dossier
     int laneHeight = 42;             // hauteur d'un couloir de prise
     int scrollY = 0;                 // défilement vertical en pixels
 

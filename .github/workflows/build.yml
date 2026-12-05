@@ -19,8 +19,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v1-etape-3
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 3 corrigée : boucle et couloirs de prises"
+  RELEASE_TAG: voix-v1-etape-4
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 4 : les pistes"
 
 jobs:
   mac:
@@ -79,6 +79,8 @@ jobs:
           cp "$RUNNER_TEMP/devicetest/report-device.txt" "dist/Test-Mac-carte-son.txt" || true
           cp "$RUNNER_TEMP/selftest/capture.png" "dist/Apercu-session-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-accueil.png" "dist/Apercu-accueil-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-pistes.png" "dist/Apercu-pistes-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-ajouter.png" "dist/Apercu-ajouter-une-piste-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
           ls -la dist
 

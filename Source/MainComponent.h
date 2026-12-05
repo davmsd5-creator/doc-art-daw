@@ -77,6 +77,15 @@ private:
     void doToggleLoop();
     void deleteSelectedClips();
 
+    // Les pistes (étape 4)
+    te::Track* getSelectedTrackItem() const;
+    void showAddTrackDialog();
+    void tracksAdded (const juce::Array<te::Track*>&);
+    void duplicateSelectedTrack();
+    void renameSelectedTrack();
+    void moveSelectedTrack (bool up);
+    void deleteSelectedTrack();
+
     /** La boucle est allumée mais sa zone est trop courte : on l'éteint (sinon Lecture ou Enregistrer ne démarrent pas). */
     void makeLoopPlayable (bool forRecording);
 

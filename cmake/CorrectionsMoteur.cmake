@@ -23,6 +23,19 @@
 #  3) Un clic dans la règle n'est jamais perdu :
 #     - tant que le moteur n'a pas encore pris la nouvelle position, l'affichage
 #       ne la remplace plus par l'ancienne (sinon Lecture repartait de l'ancienne).
+#
+#  4) Les sorties des pistes (envoyer une piste vers un groupe) suivent la bonne
+#     piste même quand on ajoute, déplace, range dans un dossier ou supprime des
+#     pistes : le moteur retrouvait la piste de destination par son NUMÉRO, qui
+#     change à chaque fois. On garde aussi son identifiant, et c'est lui qui compte.
+#     Sauvegarder ne crée plus d'étapes dans « Annuler ».
+#
+#  5) Couper un groupe (M) marche comme dans Cubase :
+#     - seul le groupe se tait : les pistes qui vont dedans continuent de jouer,
+#       donc leurs envois vers les pistes d'effet (réverbe, écho...) s'entendent
+#       toujours (le moteur coupait aussi ces pistes et leurs envois) ;
+#     - un groupe coupé reste coupé même si on met en solo (S) une piste qui va
+#       dedans (le moteur le rallumait).
 # =============================================================================
 
 # docart_corriger(<fichier> <marqueur> <correction> [<correction> ...])
@@ -325,3 +338,195 @@ set(TC_CURSEUR_SUR_APRES [==[
 docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
                 "DOCART-CURSEUR-SUR"
                 TC_CURSEUR_SUR)
+
+# -----------------------------------------------------------------------------
+#  4) Les sorties des pistes suivent la bonne piste (TrackOutput)
+# -----------------------------------------------------------------------------
+set(TO_CHERCHER_AVANT [==[
+    if (outputDevice.get().startsWith ("track "))
+    {
+        auto trackNum = outputDevice.get().upToFirstOccurrenceOf ("(", false, false).trim().getTrailingIntValue();
+
+        for (auto at : getAudioTracks (owner.edit))
+        {
+            if (at->getAudioTrackNumber() == trackNum)
+            {
+                if (! at->getOutput().feedsInto (&owner))  // check for recursion
+                    destTrackID = at->itemID;
+
+                break;
+            }
+        }
+
+        if (oldTrackID == destTrackID)
+            return;
+    }
+]==])
+
+set(TO_CHERCHER_APRES [==[
+    if (outputDevice.get().startsWith ("track "))
+    {
+        // DOCART-SORTIES: the destination is found by its ID first (track numbers change when tracks are added,
+        // moved, put in folders or deleted), then by its number (files saved without the ID)
+        const auto savedID = EditItemID::fromVar (state.getChildWithName (IDs::DEVICE).getProperty ("docartDestID"));
+        AudioTrack* found = savedID.isValid() ? findAudioTrackForID (owner.edit, savedID) : nullptr;
+
+        if (found == nullptr)
+        {
+            auto trackNum = outputDevice.get().upToFirstOccurrenceOf ("(", false, false).trim().getTrailingIntValue();
+
+            for (auto at : getAudioTracks (owner.edit))
+            {
+                if (at->getAudioTrackNumber() == trackNum)
+                {
+                    found = at;
+                    break;
+                }
+            }
+        }
+
+        if (found != nullptr && found != &owner && ! found->getOutput().feedsInto (&owner))  // check for recursion
+            destTrackID = found->itemID;
+
+        if (oldTrackID == destTrackID)
+            return;
+    }
+]==])
+
+set(TO_ENREGISTRER_AVANT [==[
+    if (auto at = findAudioTrackForID (owner.edit, destTrackID))
+        setOutputToTrack (at);
+}
+]==])
+
+set(TO_ENREGISTRER_APRES [==[
+    // DOCART-SORTIES: written without the undo manager (saving must never add steps to Undo)
+    if (auto at = findAudioTrackForID (owner.edit, destTrackID))
+    {
+        state.getChildWithName (IDs::DEVICE).setProperty ("docartDestID", at->itemID.toString(), nullptr);
+        outputDevice.setValue (juce::String ("track") + " " + juce::String (at->getAudioTrackNumber()), nullptr);
+    }
+}
+]==])
+
+set(TO_PISTE_AVANT [==[
+void TrackOutput::setOutputToTrack (AudioTrack* track)
+{
+    outputDevice = track != nullptr ? juce::String ("track") + " " + juce::String (track->getAudioTrackNumber())
+                                    : juce::String();
+}
+
+void TrackOutput::setOutputToDefaultDevice (bool isMidi)
+{
+    outputDevice = isMidi ? DeviceManager::getDefaultMidiOutDeviceName (false)
+                          : DeviceManager::getDefaultAudioOutDeviceName (false);
+}
+
+void TrackOutput::setOutputToNone()
+{
+    outputDevice = "(none)";
+}
+]==])
+
+set(TO_PISTE_APRES [==[
+void TrackOutput::setOutputToTrack (AudioTrack* track)
+{
+    // DOCART-SORTIES: the destination's ID is kept beside its number
+    state.getChildWithName (IDs::DEVICE).setProperty ("docartDestID", track != nullptr ? track->itemID.toString() : juce::String(),
+                                                      &owner.edit.getUndoManager());
+    outputDevice = track != nullptr ? juce::String ("track") + " " + juce::String (track->getAudioTrackNumber())
+                                    : juce::String();
+}
+
+void TrackOutput::setOutputToDefaultDevice (bool isMidi)
+{
+    state.getChildWithName (IDs::DEVICE).removeProperty ("docartDestID", &owner.edit.getUndoManager());
+    outputDevice = isMidi ? DeviceManager::getDefaultMidiOutDeviceName (false)
+                          : DeviceManager::getDefaultAudioOutDeviceName (false);
+}
+
+void TrackOutput::setOutputToNone()
+{
+    state.getChildWithName (IDs::DEVICE).removeProperty ("docartDestID", &owner.edit.getUndoManager());
+    outputDevice = "(none)";
+}
+]==])
+
+set(TO_APPAREIL_AVANT [==[
+void TrackOutput::setOutputToDeviceID (const juce::String& deviceID)
+{
+    outputDevice = deviceID;
+}
+]==])
+
+set(TO_APPAREIL_APRES [==[
+void TrackOutput::setOutputToDeviceID (const juce::String& deviceID)
+{
+    if (! deviceID.startsWith ("track "))
+        state.getChildWithName (IDs::DEVICE).removeProperty ("docartDestID", &owner.edit.getUndoManager());
+
+    outputDevice = deviceID;
+}
+]==])
+
+set(TO_ECOUTE_AVANT [==[
+    if (v.hasType (IDs::DEVICE) && ident == IDs::name)
+]==])
+
+set(TO_ECOUTE_APRES [==[
+    if (v.hasType (IDs::DEVICE) && (ident == IDs::name || ident == juce::Identifier ("docartDestID")))
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/tracks/tracktion_TrackOutput.cpp"
+                "DOCART-SORTIES"
+                TO_CHERCHER TO_ENREGISTRER TO_PISTE TO_APPAREIL TO_ECOUTE)
+
+# -----------------------------------------------------------------------------
+#  5) Couper un groupe comme dans Cubase (tracktion_AudioTrack.cpp)
+# -----------------------------------------------------------------------------
+set(MG_MUET_AVANT [==[
+    if (includeMutingByDestination)
+    {
+        if (auto p = getParentFolderTrack())
+            return p->isMuted (true);
+
+        if (auto dest = output->getDestinationTrack())
+            return dest->isMuted (true);
+    }
+
+    return false;
+}
+]==])
+
+set(MG_MUET_APRES [==[
+    if (includeMutingByDestination)
+    {
+        // DOCART-MUET-GROUPE: like Cubase, muting a group (the track this one outputs to) only
+        // silences the group itself. This track keeps playing into it, so its sends to effect
+        // tracks are still heard. Muting a folder still mutes every track inside it.
+        if (auto p = getParentFolderTrack())
+            return p->isMuted (true);
+    }
+
+    return false;
+}
+]==])
+
+set(MG_SOLO_AVANT [==[
+bool AudioTrack::isTrackAudible (bool areAnyTracksSolo) const
+{
+    if (areAnyTracksSolo && isInputTrackSolo (*this))
+        return true;
+]==])
+
+set(MG_SOLO_APRES [==[
+bool AudioTrack::isTrackAudible (bool areAnyTracksSolo) const
+{
+    // DOCART-MUET-GROUPE: a muted group stays muted when a track going into it is soloed
+    if (areAnyTracksSolo && isInputTrackSolo (*this))
+        return ! isMuted (true);
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.cpp"
+                "DOCART-MUET-GROUPE"
+                MG_MUET MG_SOLO)

@@ -30,8 +30,25 @@ private:
 };
 
 //==============================================================================
+/** Ce qu'ont en commun les en-têtes de pistes et de dossiers : on peut les glisser pour réorganiser. */
+class HeaderBase  : public juce::Component
+{
+public:
+    virtual te::Track& getItem() = 0;
+
+    /** Rafraîchit le vumètre d'entrée (appelé par la colonne des en-têtes). */
+    virtual void updateMeter() {}
+
+protected:
+    /** Glisser l'en-tête vers le haut ou le bas : déplace la piste (dans un dossier, ou hors d'un dossier). */
+    void dragHeader (const juce::MouseEvent&);
+    bool finishDrag (const juce::MouseEvent&);     // true si c'était un glisser (pas un clic)
+    bool dragging = false;
+};
+
+//==============================================================================
 /** L'en-tête d'une piste : couleur, nom, rôle (LEAD, BACKS...), où va le son, Mute et Solo. */
-class TrackHeader  : public juce::Component,
+class TrackHeader  : public HeaderBase,
                      public juce::SettableTooltipClient,
                      private juce::Timer
 {
@@ -40,14 +57,16 @@ public:
     ~TrackHeader() override;
 
     te::AudioTrack& getTrack()      { return track; }
+    te::Track& getItem() override   { return track; }
 
     /** Rafraîchit le vumètre d'entrée (appelé par la colonne des en-têtes). */
-    void updateMeter();
+    void updateMeter() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
@@ -95,7 +114,39 @@ private:
 };
 
 //==============================================================================
-/** La colonne des en-têtes de pistes (défile avec la fenêtre projet). */
+/** L'en-tête d'un dossier : flèche pour l'ouvrir ou le fermer, nom, nombre de pistes dedans, Mute et Solo. */
+class FolderHeader  : public HeaderBase,
+                      public juce::SettableTooltipClient,
+                      private juce::Timer
+{
+public:
+    FolderHeader (EditViewState&, te::FolderTrack&);
+    ~FolderHeader() override;
+
+    te::Track& getItem() override   { return folder; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    void updateFromModel();
+    juce::Rectangle<int> getArrowBounds() const     { return { 9, 0, 20, getHeight() }; }
+
+    EditViewState& viewState;
+    juce::ReferenceCountedObjectPtr<te::FolderTrack> folderPtr;
+    te::FolderTrack& folder;
+    LetterButton muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
+    juce::String lastState;
+};
+
+//==============================================================================
+/** La colonne des en-têtes de pistes (défile avec la fenêtre projet).
+    On y glisse les en-têtes pour réorganiser les pistes et les ranger dans les dossiers. */
 class TrackHeadersPanel  : public juce::Component,
                            private juce::Timer,
                            private EditViewState::Listener
@@ -106,15 +157,35 @@ public:
 
     void rebuild();
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    /** Glisser-déposer d'un en-tête (position dans cette colonne). */
+    void headerDragged (te::Track&, juce::Point<int>);
+    void headerDropped (te::Track&, juce::Point<int>);
+
+    /** Où irait une piste lâchée à cette hauteur (pour le glisser-déposer et le test automatique). */
+    struct DropTarget
+    {
+        bool valid = false;
+        te::FolderTrack* parent = nullptr;  // le dossier où elle va (nullptr = hors dossier)
+        te::Track* before = nullptr;        // juste avant cette piste (nullptr = à la fin)
+        te::FolderTrack* into = nullptr;    // lâchée sur un dossier : dedans, à la fin
+        int lineY = -1, lineX = 0;          // le trait qui montre où elle va
+    };
+
+    DropTarget findDropTarget (te::Track& dragged, int y) const;
 
 private:
     void viewStateChanged() override     { resized(); repaint(); }
     void timerCallback() override;
 
     EditViewState& viewState;
-    juce::OwnedArray<TrackHeader> headers;
+    juce::OwnedArray<HeaderBase> headers;
+
+    te::EditItemID draggedID;
+    DropTarget currentDrop;
 };
 
 //==============================================================================
@@ -185,6 +256,10 @@ private:
     void paintLanes (juce::Graphics&, const EditViewState::Row&);
     void paintLoop (juce::Graphics&);
 
+    // Dossiers, groupes et pistes d'effet
+    void paintFolderRow (juce::Graphics&, const EditViewState::Row&);
+    juce::String getRoutingText (te::AudioTrack&) const;
+
     struct LaneDrag
     {
         te::EditItemID trackID;
@@ -227,6 +302,7 @@ public:
 
     EditViewState& getViewState()     { return viewState; }
     ArrangeCanvas& getCanvas()        { return canvas; }
+    TrackHeadersPanel& getHeaders()   { return headers; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -254,6 +330,7 @@ private:
     ArrangeCanvas canvas { viewState };
     juce::ScrollBar hScroll { false }, vScroll { true };
     IconButton zoomInButton { "zoomIn", Icons::zoomIn() }, zoomOutButton { "zoomOut", Icons::zoomOut() };
+    IconButton addTrackButton { "ajouterPiste", Icons::plus() };
 
     bool tracksChanged = false, contentChanged = false, updatingScrollBars = false;
 };

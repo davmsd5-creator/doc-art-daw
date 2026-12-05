@@ -70,14 +70,11 @@ public:
         help.setColour (juce::Label::textColourId, Theme::textDim);
         addAndMakeVisible (help);
 
-        stereoInputs.setButtonText ("Entrées en paires stéréo (1+2, 3+4...) au lieu d'entrées mono"_fr);
-        stereoInputs.setToggleState (AppSettings::get()->getBool ("stereoInputs", false), juce::dontSendNotification);
-        stereoInputs.onClick = [this]
-        {
-            AppSettings::get()->setBool ("stereoInputs", stereoInputs.getToggleState());
-            engine.getDeviceManager().rescanWaveDeviceList();
-        };
-        addAndMakeVisible (stereoInputs);
+        inputsInfo.setText ("Entrées : chaque prise existe en mono (Entrée 1, 2...) et en paire stéréo (1 + 2, 3 + 4...). "
+                            "Une piste mono prend une entrée mono, une piste stéréo une paire."_fr, juce::dontSendNotification);
+        inputsInfo.setFont (Theme::font (12.5f));
+        inputsInfo.setColour (juce::Label::textColourId, Theme::textDim);
+        addAndMakeVisible (inputsInfo);
 
         copyFiles.setButtonText ("Copier les fichiers importés dans le dossier de la session (recommandé)"_fr);
         copyFiles.setToggleState (AppSettings::get()->getBool ("copyImportedFiles", true), juce::dontSendNotification);
@@ -99,7 +96,7 @@ public:
         help.setBounds (r.removeFromTop (46));
         r.removeFromTop (6);
         copyFiles.setBounds (r.removeFromBottom (26));
-        stereoInputs.setBounds (r.removeFromBottom (26));
+        inputsInfo.setBounds (r.removeFromBottom (34));
         r.removeFromBottom (8);
         selector.setBounds (r);
     }
@@ -107,8 +104,8 @@ public:
 private:
     te::Engine& engine;
     juce::AudioDeviceSelectorComponent selector;
-    juce::Label title, help;
-    juce::ToggleButton stereoInputs, copyFiles;
+    juce::Label title, help, inputsInfo;
+    juce::ToggleButton copyFiles;
 };
 
 //==============================================================================

@@ -26,7 +26,9 @@ namespace VocalSession
         reverb,        // retour d'effet Reverb
         delay,         // retour d'effet Delay
         bus,           // Bus Voix (toutes les voix passent par lui)
-        other          // piste audio ajoutée à la main
+        other,         // piste audio ajoutée à la main
+        group,         // piste groupe ajoutée (les pistes envoyées ici sont mixées ensemble)
+        fx             // piste d'effet ajoutée (reçoit les envois des pistes)
     };
 
     Role getRole (const te::Track&);
@@ -37,7 +39,9 @@ namespace VocalSession
     juce::Colour getRoleColour (Role);
 
     bool isVocal (Role);                    // une piste où l'on enregistre une voix
-    bool isReturnOrBus (Role);              // Reverb, Delay ou Bus Voix (pas de clips)
+    bool isReturnOrBus (Role);              // retour d'effet, Bus Voix ou groupe (pas de clips)
+    bool isGroupRole (Role);                // Bus Voix ou groupe : d'autres pistes peuvent y envoyer leur son
+    bool isFxRole (Role);                   // Reverb, Delay ou piste d'effet ajoutée
 
     //==============================================================================
     /** Ce qu'on choisit en créant une session. */
