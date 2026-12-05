@@ -1,0 +1,1199 @@
+#include "Lanes.h"
+#include "VocalSession.h"
+
+#include <map>
+#include <set>
+
+namespace Lanes
+{
+
+static const juce::Identifier laneID ("docartLane"), takeID ("docartTake"), activeID ("docartActive"),
+                              hiddenID ("docartHidden"), nextTakeID ("docartNextTake"), soloLaneID ("docartSoloLane");
+
+// Les prises de l'étape 3 (une liste de fichiers sur chaque clip), converties à l'ouverture
+static const juce::Identifier oldTakesID ("DOCART_TAKES"), oldSourceID ("source"), oldAnchorID ("anchor");
+
+static constexpr double tiny = 0.002;            // deux instants à moins de 2 ms : le même endroit
+static constexpr double sliver = 0.05;           // un bout de prise de moins de 50 ms ne compte pas
+static constexpr double joinFadeSeconds = 0.008; // petit fondu à chaque raccord entre deux prises
+
+using Range = te::TimeRange;
+using IDs = juce::Array<te::EditItemID>;
+
+//==============================================================================
+static juce::UndoManager* undoFor (te::Edit& e)     { return &e.getUndoManager(); }
+
+static double startOf (const te::Clip& c)          { return c.getPosition().getStart().inSeconds(); }
+static double endOf (const te::Clip& c)            { return c.getPosition().getEnd().inSeconds(); }
+static juce::File sourceOf (te::Clip& c)           { return c.getSourceFileReference().getFile(); }
+static double seconds (te::TimePosition t)         { return t.inSeconds(); }
+static double lengthOf (Range r)                   { return r.getLength().inSeconds(); }
+
+static juce::Array<te::AudioClipBase*> audioClips (te::AudioTrack& t)
+{
+    juce::Array<te::AudioClipBase*> r;
+
+    for (auto c : t.getClips())
+        if (auto a = dynamic_cast<te::AudioClipBase*> (c))
+            r.add (a);
+
+    return r;
+}
+
+static void sortByStart (juce::Array<te::AudioClipBase*>& clips)
+{
+    std::sort (clips.begin(), clips.end(), [] (auto* a, auto* b) { return startOf (*a) < startOf (*b); });
+}
+
+static juce::Array<te::AudioClipBase*> laneClips (te::AudioTrack& t, int lane)
+{
+    juce::Array<te::AudioClipBase*> r;
+
+    for (auto c : audioClips (t))
+        if (getLane (*c) == lane)
+            r.add (c);
+
+    sortByStart (r);
+    return r;
+}
+
+/** Les clips d'une prise dans un couloir (take < 0 : tout le couloir). */
+static juce::Array<te::AudioClipBase*> takeClips (te::AudioTrack& t, int lane, int take)
+{
+    auto clips = laneClips (t, lane);
+
+    if (take >= 0)
+        clips.removeIf ([take] (te::AudioClipBase* c) { return getTakeNumber (*c) != take; });
+
+    return clips;
+}
+
+/** Trie et fusionne des zones qui se touchent. */
+static juce::Array<Range> mergeRanges (juce::Array<Range> ranges)
+{
+    std::sort (ranges.begin(), ranges.end(), [] (const Range& a, const Range& b) { return a.getStart() < b.getStart(); });
+    juce::Array<Range> out;
+
+    for (auto& r : ranges)
+    {
+        if (lengthOf (r) <= tiny)
+            continue;
+
+        if (! out.isEmpty() && seconds (r.getStart()) <= seconds (out.getLast().getEnd()) + tiny)
+            out.set (out.size() - 1, out.getLast().getUnionWith (r));
+        else
+            out.add (r);
+    }
+
+    return out;
+}
+
+//==============================================================================
+int getLane (const te::Clip& c)          { return juce::jmax (0, (int) c.state.getProperty (laneID, 0)); }
+int getTakeNumber (const te::Clip& c)    { return juce::jmax (0, (int) c.state.getProperty (takeID, 0)); }
+bool isActive (const te::Clip& c)        { return (bool) c.state.getProperty (activeID, true); }
+
+static bool isHiddenClip (const te::Clip& c)    { return (bool) c.state.getProperty (hiddenID, false); }
+
+static void setLane (te::Clip& c, int lane)
+{
+    if (getLane (c) != lane || ! c.state.hasProperty (laneID))
+        c.state.setProperty (laneID, lane, undoFor (c.edit));
+}
+
+static void setTake (te::Clip& c, int take)
+{
+    c.state.setProperty (takeID, take, undoFor (c.edit));
+}
+
+static void setActive (te::Clip& c, bool shouldBeActive)
+{
+    if (isActive (c) != shouldBeActive || ! c.state.hasProperty (activeID))
+        c.state.setProperty (activeID, shouldBeActive, undoFor (c.edit));
+}
+
+int getNumLanes (te::AudioTrack& t)
+{
+    int n = 0;
+
+    for (auto c : audioClips (t))
+        n = juce::jmax (n, getLane (*c) + 1);
+
+    return n;
+}
+
+bool hasLanes (te::AudioTrack& t)
+{
+    return getNumLanes (t) >= 2;
+}
+
+juce::Array<te::Clip*> getClipsOnLane (te::AudioTrack& t, int lane)
+{
+    juce::Array<te::Clip*> r;
+
+    for (auto c : laneClips (t, lane))
+        r.add (c);
+
+    return r;
+}
+
+juce::String getLaneName (te::AudioTrack& t, int lane)
+{
+    juce::Array<int> takes;
+    juce::String otherName;
+
+    for (auto c : laneClips (t, lane))
+    {
+        if (const int k = getTakeNumber (*c); k > 0)
+            takes.addIfNotAlreadyThere (k);
+        else if (otherName.isEmpty())
+            otherName = c->getName();
+    }
+
+    takes.sort();
+
+    if (takes.size() == 1 && otherName.isEmpty())
+        return "Prise " + juce::String (takes[0]);
+
+    if (! takes.isEmpty())
+    {
+        juce::StringArray numbers;
+
+        for (auto k : takes)
+            numbers.add (juce::String (k));
+
+        auto text = "Prises " + numbers.joinIntoString (", ");
+
+        if (otherName.isNotEmpty())
+            text << " + " << otherName;
+
+        return text;
+    }
+
+    return otherName.isNotEmpty() ? otherName : "Couloir " + juce::String (lane + 1);
+}
+
+te::Clip* getClipAt (te::AudioTrack& t, int lane, te::TimePosition time)
+{
+    for (auto c : laneClips (t, lane))
+        if (seconds (time) >= startOf (*c) && seconds (time) < endOf (*c))
+            return c;
+
+    return nullptr;
+}
+
+bool isLaneUsed (te::AudioTrack& t, int lane)
+{
+    for (auto c : laneClips (t, lane))
+        if (isActive (*c))
+            return true;
+
+    return false;
+}
+
+bool isLaneHidden (te::AudioTrack& t, int lane)
+{
+    auto clips = laneClips (t, lane);
+    return ! clips.isEmpty() && isHiddenClip (*clips.getFirst());
+}
+
+juce::Array<int> getShownLanes (te::AudioTrack& t)
+{
+    const int n = getNumLanes (t);
+    std::vector<int> state ((size_t) n, 0);   // 0 = vide, 1 = visible, 2 = masqué
+
+    for (auto c : audioClips (t))
+    {
+        auto& s = state[(size_t) getLane (*c)];
+
+        if (s == 0)
+            s = isHiddenClip (*c) ? 2 : 1;
+    }
+
+    juce::Array<int> shown;
+
+    for (int lane = 0; lane < n; ++lane)
+        if (state[(size_t) lane] != 2)
+            shown.add (lane);
+
+    return shown;
+}
+
+int getNumHiddenLanes (te::AudioTrack& t)
+{
+    return getNumLanes (t) - getShownLanes (t).size();
+}
+
+//==============================================================================
+// Écouter une prise seule
+int getSoloLane (const te::AudioTrack& t)
+{
+    return (int) t.state.getProperty (soloLaneID, -1);
+}
+
+static void setSoloLaneValue (te::AudioTrack& t, int lane)
+{
+    if (getSoloLane (t) != lane)
+        t.state.setProperty (soloLaneID, lane, nullptr);   // une façon d'écouter, pas une modification du projet
+}
+
+void syncEngine (te::AudioTrack& t)
+{
+    int solo = getSoloLane (t);
+
+    if (solo >= getNumLanes (t))
+        solo = -1;
+
+    for (auto c : audioClips (t))
+    {
+        const bool mute = solo >= 0 ? getLane (*c) != solo : ! isActive (*c);
+
+        // Le moteur audio suit le montage : c'est un reflet, il n'entre pas dans l'historique (Annuler)
+        if ((bool) c->state.getProperty (te::IDs::mute, false) != mute)
+            c->state.setProperty (te::IDs::mute, mute, nullptr);
+    }
+}
+
+void syncEngine (te::Edit& edit)
+{
+    for (auto t : EditHelpers::getTracks (edit))
+        syncEngine (*t);
+}
+
+void setSoloLane (te::AudioTrack& t, int lane)
+{
+    setSoloLaneValue (t, (lane < 0 || lane >= getNumLanes (t)) ? -1 : lane);
+    syncEngine (t);
+}
+
+//==============================================================================
+// Mécanique du montage
+/** Coupe tous les clips de la piste (tous les couloirs) qui passent par cet instant. */
+static void splitAllAt (te::AudioTrack& t, te::TimePosition time)
+{
+    const double x = seconds (time);
+
+    for (auto c : audioClips (t))
+        if (x > startOf (*c) + tiny && x < endOf (*c) - tiny)
+            t.splitClip (*c, time);
+}
+
+static void splitLaneAt (te::AudioTrack& t, int lane, te::TimePosition time)
+{
+    const double x = seconds (time);
+
+    for (auto c : laneClips (t, lane))
+        if (x > startOf (*c) + tiny && x < endOf (*c) - tiny)
+            t.splitClip (*c, time);
+}
+
+/** Garde le couloir `lane` sur `range`. Si `exclusive`, les autres couloirs se taisent sur toute la zone,
+    sinon seulement là où ce couloir a du son. */
+static void applyComp (te::AudioTrack& t, int lane, Range range, bool exclusive)
+{
+    juce::Array<Range> parts;
+
+    if (exclusive)
+    {
+        parts.add (range);
+    }
+    else
+    {
+        for (auto c : laneClips (t, lane))
+        {
+            auto r = c->getEditTimeRange().getIntersectionWith (range);
+
+            if (lengthOf (r) > tiny)
+                parts.add (r);
+        }
+    }
+
+    for (auto& p : mergeRanges (parts))
+    {
+        splitAllAt (t, p.getStart());
+        splitAllAt (t, p.getEnd());
+
+        for (auto c : audioClips (t))
+            if (startOf (*c) >= seconds (p.getStart()) - tiny && endOf (*c) <= seconds (p.getEnd()) + tiny)
+                setActive (*c, getLane (*c) == lane);
+    }
+}
+
+/** Un tout petit bout gardé, collé à un morceau d'une autre prise : on ne le garde pas (pas de miettes). */
+static void removeSlivers (te::AudioTrack& t)
+{
+    auto clips = audioClips (t);
+
+    for (auto* c : clips)
+    {
+        if (! isActive (*c) || endOf (*c) - startOf (*c) >= sliver)
+            continue;
+
+        for (auto* o : clips)
+        {
+            if (o == c || ! isActive (*o) || getLane (*o) == getLane (*c))
+                continue;
+
+            if (std::abs (endOf (*o) - startOf (*c)) < 0.0005 || std::abs (endOf (*c) - startOf (*o)) < 0.0005)
+            {
+                setActive (*c, false);
+                break;
+            }
+        }
+    }
+}
+
+/** Deux morceaux voisins de la même prise, dans le même état : on les recolle. */
+static bool canJoin (te::AudioClipBase& a, te::AudioClipBase& b)
+{
+    if (std::abs (endOf (a) - startOf (b)) > 0.0005)
+        return false;
+
+    if (isActive (a) != isActive (b) || getTakeNumber (a) != getTakeNumber (b) || isHiddenClip (a) != isHiddenClip (b))
+        return false;
+
+    if (dynamic_cast<te::WaveAudioClip*> (&a) == nullptr || dynamic_cast<te::WaveAudioClip*> (&b) == nullptr)
+        return false;
+
+    if (sourceOf (a) != sourceOf (b) || std::abs (a.getSpeedRatio() - b.getSpeedRatio()) > 1.0e-6
+         || std::abs (a.getGainDB() - b.getGainDB()) > 0.01f)
+        return false;
+
+    const double expectedOffset = a.getPosition().getOffset().inSeconds() + a.getPosition().getLength().inSeconds();
+    return std::abs (b.getPosition().getOffset().inSeconds() - expectedOffset) < 0.0005;
+}
+
+static void heal (te::AudioTrack& t)
+{
+    const int numLanes = getNumLanes (t);
+
+    for (int lane = 0; lane < numLanes; ++lane)
+    {
+        for (bool merged = true; merged;)
+        {
+            merged = false;
+            auto clips = laneClips (t, lane);
+
+            for (int i = 0; i + 1 < clips.size(); ++i)
+            {
+                auto* a = clips[i];
+                auto* b = clips[i + 1];
+
+                if (! canJoin (*a, *b))
+                    continue;
+
+                const auto fadeOut = b->getFadeOut();
+                const auto end = b->getPosition().getEnd();
+                const auto pa = a->getPosition();
+                b->removeFromParent();
+                a->setPosition ({ { pa.getStart(), end }, pa.getOffset() });
+                a->setFadeOut (fadeOut);
+                merged = true;
+                break;
+            }
+        }
+    }
+}
+
+/** Petit fondu à chaque raccord entre deux morceaux joués (pas de clic). */
+static void smoothJoins (te::AudioTrack& t)
+{
+    juce::Array<te::AudioClipBase*> active;
+
+    for (auto c : audioClips (t))
+        if (isActive (*c))
+            active.add (c);
+
+    const auto fade = te::TimeDuration::fromSeconds (joinFadeSeconds);
+
+    for (auto* a : active)
+    {
+        for (auto* b : active)
+        {
+            if (a == b || std::abs (endOf (*a) - startOf (*b)) >= 0.0005)
+                continue;
+
+            if (a->getFadeOut() < fade)
+                a->setFadeOut (fade);
+
+            if (b->getFadeIn() < fade)
+                b->setFadeIn (fade);
+        }
+    }
+}
+
+/** Les couloirs vides disparaissent : les couloirs restants sont renumérotés dans le même ordre. */
+static void compactLanes (te::AudioTrack& t)
+{
+    std::set<int> used;
+
+    for (auto c : audioClips (t))
+        used.insert (getLane (*c));
+
+    std::map<int, int> newIndex;
+    int i = 0;
+
+    for (auto lane : used)
+        newIndex[lane] = i++;
+
+    // Chaque clip rangé porte son numéro de couloir (un clip sans numéro = un son qui vient d'arriver)
+    for (auto c : audioClips (t))
+        if (const int lane = getLane (*c); newIndex[lane] != lane || ! c->state.hasProperty (laneID))
+            setLane (*c, newIndex[lane]);
+
+    if (const int solo = getSoloLane (t); solo >= 0)
+    {
+        auto it = newIndex.find (solo);
+        setSoloLaneValue (t, it == newIndex.end() ? -1 : it->second);
+    }
+}
+
+/** Range la piste après chaque changement, puis met le moteur audio à jour. */
+static void tidy (te::AudioTrack& t)
+{
+    removeSlivers (t);
+    heal (t);
+    smoothJoins (t);
+    compactLanes (t);
+    syncEngine (t);
+}
+
+/** Le premier trou (aucun morceau joué) dans la zone, s'il y en a un. */
+static std::optional<Range> firstHole (te::AudioTrack& t, Range r)
+{
+    juce::Array<Range> covered;
+
+    for (auto c : audioClips (t))
+    {
+        if (! isActive (*c))
+            continue;
+
+        auto i = c->getEditTimeRange().getIntersectionWith (r);
+
+        if (lengthOf (i) > tiny)
+            covered.add (i);
+    }
+
+    auto pos = r.getStart();
+
+    for (auto& cv : mergeRanges (covered))
+    {
+        if (seconds (cv.getStart()) > seconds (pos) + sliver)
+            return Range (pos, cv.getStart());
+
+        pos = std::max (pos, cv.getEnd());
+    }
+
+    if (seconds (r.getEnd()) > seconds (pos) + sliver)
+        return Range (pos, r.getEnd());
+
+    return {};
+}
+
+/** Là où plus rien n'est joué (prise supprimée ou déplacée), la prise la plus récente qui reste prend le relais. */
+static void fillGaps (te::AudioTrack& t, const juce::Array<Range>& ranges)
+{
+    for (auto r : ranges)
+    {
+        for (int guard = 0; guard < 200; ++guard)
+        {
+            auto hole = firstHole (t, r);
+
+            if (! hole)
+                break;
+
+            int bestLane = -1, bestTake = -1;
+
+            for (auto c : audioClips (t))
+            {
+                if (isActive (*c) || lengthOf (c->getEditTimeRange().getIntersectionWith (*hole)) <= tiny)
+                    continue;
+
+                const int take = getTakeNumber (*c), lane = getLane (*c);
+
+                if (take > bestTake || (take == bestTake && lane > bestLane))
+                {
+                    bestTake = take;
+                    bestLane = lane;
+                }
+            }
+
+            if (bestLane < 0)
+            {
+                if (seconds (r.getEnd()) - seconds (hole->getEnd()) <= tiny)
+                    break;
+
+                r = Range (hole->getEnd(), r.getEnd());
+                continue;
+            }
+
+            applyComp (t, bestLane, *hole, false);
+        }
+    }
+}
+
+/** Le premier couloir visible qui n'a rien à cet endroit (sinon un nouveau couloir en dessous). */
+static int lowestFreeLane (te::AudioTrack& t, Range r, const IDs& ignore)
+{
+    for (int lane = 0;; ++lane)
+    {
+        bool busy = false;
+
+        for (auto c : audioClips (t))
+        {
+            if (ignore.contains (c->itemID) || getLane (*c) != lane)
+                continue;
+
+            if (isHiddenClip (*c) || lengthOf (c->getEditTimeRange().getIntersectionWith (r)) > tiny)
+            {
+                busy = true;
+                break;
+            }
+        }
+
+        if (! busy)
+            return lane;
+    }
+}
+
+static int nextTakeNumber (te::AudioTrack& t)
+{
+    int n = juce::jmax (1, (int) t.state.getProperty (nextTakeID, 1));
+
+    for (auto c : audioClips (t))
+        n = juce::jmax (n, getTakeNumber (*c) + 1);
+
+    t.state.setProperty (nextTakeID, n + 1, undoFor (t.edit));
+    return n;
+}
+
+//==============================================================================
+// Choisir ses passages
+bool activateRange (te::AudioTrack& t, int lane, Range range)
+{
+    if (lengthOf (range) < sliver)
+        return activateSegmentAt (t, lane, range.getStart());
+
+    bool hasSound = false;
+
+    for (auto c : laneClips (t, lane))
+        hasSound = hasSound || lengthOf (c->getEditTimeRange().getIntersectionWith (range)) > tiny;
+
+    if (! hasSound)
+        return false;
+
+    applyComp (t, lane, range, false);
+    tidy (t);
+    return true;
+}
+
+bool activateSegmentAt (te::AudioTrack& t, int lane, te::TimePosition time)
+{
+    if (auto c = getClipAt (t, lane, time))
+    {
+        applyComp (t, lane, c->getEditTimeRange(), false);
+        tidy (t);
+        return true;
+    }
+
+    return false;
+}
+
+void activateWholeTake (te::AudioTrack& t, int lane, int take)
+{
+    juce::Array<Range> ranges;
+
+    for (auto c : takeClips (t, lane, take))
+        ranges.add (c->getEditTimeRange());
+
+    for (auto& r : mergeRanges (ranges))
+        applyComp (t, lane, r, false);
+
+    tidy (t);
+}
+
+void activateWholeLane (te::AudioTrack& t, int lane)
+{
+    activateWholeTake (t, lane, -1);
+}
+
+juce::Array<int> getTakesOnLane (te::AudioTrack& t, int lane)
+{
+    juce::Array<int> takes;
+
+    for (auto c : laneClips (t, lane))
+        takes.addIfNotAlreadyThere (getTakeNumber (*c));
+
+    takes.sort();
+    return takes;
+}
+
+//==============================================================================
+// Gérer les prises
+void setLaneHidden (te::AudioTrack& t, int lane, bool hidden)
+{
+    for (auto c : laneClips (t, lane))
+        if (isHiddenClip (*c) != hidden)
+            c->state.setProperty (hiddenID, hidden, undoFor (t.edit));
+
+    if (hidden && getSoloLane (t) == lane)
+        setSoloLane (t, -1);
+}
+
+void showAllLanes (te::AudioTrack& t)
+{
+    for (auto c : audioClips (t))
+        if (isHiddenClip (*c))
+            c->state.setProperty (hiddenID, false, undoFor (t.edit));
+}
+
+void deleteTake (te::AudioTrack& t, int lane, int take)
+{
+    auto clips = takeClips (t, lane, take);
+
+    if (clips.isEmpty())
+        return;
+
+    const bool wholeLane = clips.size() == laneClips (t, lane).size();
+    juce::Array<Range> wasPlaying;
+
+    for (auto c : clips)
+        if (isActive (*c))
+            wasPlaying.add (c->getEditTimeRange());
+
+    for (auto c : clips)
+        c->removeFromParent();
+
+    // Le couloir est vide : ceux du dessous remontent
+    if (wholeLane)
+    {
+        for (auto c : audioClips (t))
+            if (getLane (*c) > lane)
+                setLane (*c, getLane (*c) - 1);
+
+        if (const int solo = getSoloLane (t); solo == lane)
+            setSoloLaneValue (t, -1);
+        else if (solo > lane)
+            setSoloLaneValue (t, solo - 1);
+    }
+
+    fillGaps (t, mergeRanges (wasPlaying));
+    tidy (t);
+}
+
+void deleteLane (te::AudioTrack& t, int lane)
+{
+    deleteTake (t, lane, -1);
+}
+
+bool moveLane (te::AudioTrack& t, int lane, int delta)
+{
+    const int other = lane + delta;
+    const int n = getNumLanes (t);
+
+    if (lane < 0 || lane >= n || other < 0 || other >= n || other == lane)
+        return false;
+
+    auto a = laneClips (t, lane);
+    auto b = laneClips (t, other);
+
+    for (auto c : a)
+        setLane (*c, other);
+
+    for (auto c : b)
+        setLane (*c, lane);
+
+    if (const int solo = getSoloLane (t); solo == lane)
+        setSoloLaneValue (t, other);
+    else if (solo == other)
+        setSoloLaneValue (t, lane);
+
+    syncEngine (t);
+    return true;
+}
+
+int deleteUnusedTakes (te::AudioTrack& t)
+{
+    juce::Array<te::AudioClipBase*> unused;
+
+    for (auto c : audioClips (t))
+        if (! isActive (*c))
+            unused.add (c);
+
+    for (auto c : unused)
+        c->removeFromParent();
+
+    setSoloLaneValue (t, -1);
+    tidy (t);
+    return unused.size();
+}
+
+void deleteClips (te::Edit& edit, const juce::Array<te::Clip*>& clips)
+{
+    IDs tracks;
+    juce::ReferenceCountedArray<te::Clip> toDelete;
+
+    for (auto c : clips)
+    {
+        if (c == nullptr)
+            continue;
+
+        if (auto t = dynamic_cast<te::AudioTrack*> (c->getTrack()))
+            tracks.addIfNotAlreadyThere (t->itemID);
+
+        toDelete.add (c);
+    }
+
+    for (auto c : toDelete)
+        c->removeFromParent();
+
+    for (auto id : tracks)
+        if (auto t = te::findAudioTrackForID (edit, id))
+            tidy (*t);
+}
+
+/** Enlève un passage d'un couloir (le reste de la prise reste là). */
+static void removePassage (te::AudioTrack& t, int lane, Range range)
+{
+    juce::Array<Range> wasPlaying;
+
+    for (auto c : laneClips (t, lane))
+    {
+        auto r = c->getEditTimeRange().getIntersectionWith (range);
+
+        if (lengthOf (r) > tiny && isActive (*c))
+            wasPlaying.add (r);
+    }
+
+    splitLaneAt (t, lane, range.getStart());
+    splitLaneAt (t, lane, range.getEnd());
+
+    for (auto c : laneClips (t, lane))
+        if (startOf (*c) >= seconds (range.getStart()) - tiny && endOf (*c) <= seconds (range.getEnd()) + tiny)
+            c->removeFromParent();
+
+    fillGaps (t, mergeRanges (wasPlaying));
+    tidy (t);
+}
+
+te::AudioTrack* sendToNewTrack (te::AudioTrack& t, int lane, std::optional<Range> passage, bool move, int take)
+{
+    auto clips = takeClips (t, lane, take);
+
+    if (clips.isEmpty())
+        return nullptr;
+
+    if (passage && lengthOf (*passage) < sliver)
+        return nullptr;
+
+    // Le nom dit d'où vient le son : « Lead - Prise 3 »
+    auto name = t.getName() + " - " + (take > 0 ? "Prise " + juce::String (take) : getLaneName (t, lane));
+
+    if (passage)
+        name << " (mesure " << (t.edit.tempoSequence.toBarsAndBeats (passage->getStart()).bars + 1) << ")";
+
+    const auto role = VocalSession::getRole (t);
+    const bool vocal = VocalSession::isVocal (role) || role == VocalSession::Role::other;
+    auto* nt = VocalSession::addTrackBelow (t, name, vocal ? VocalSession::Role::voice : VocalSession::Role::other);
+
+    if (nt == nullptr)
+        return nullptr;
+
+    int copied = 0;
+
+    for (auto c : clips)
+    {
+        auto r = c->getEditTimeRange();
+
+        if (passage)
+            r = r.getIntersectionWith (*passage);
+
+        if (lengthOf (r) <= tiny)
+            continue;
+
+        auto s = c->state.createCopy();
+        t.edit.createNewItemID().writeID (s, nullptr);
+        s.removeProperty (laneID, nullptr);
+        s.removeProperty (activeID, nullptr);
+        s.removeProperty (hiddenID, nullptr);
+        s.setProperty (te::IDs::mute, false, nullptr);
+
+        if (auto nc = nt->insertClipWithState (s))
+        {
+            const auto pos = nc->getPosition();
+
+            if (r.getStart() > pos.getStart() || r.getEnd() < pos.getEnd())
+                nc->setPosition ({ r, pos.getOffset() + (r.getStart() - pos.getStart()) });
+
+            ++copied;
+        }
+    }
+
+    tidy (*nt);
+
+    if (move && copied > 0)
+    {
+        if (passage)
+            removePassage (t, lane, *passage);
+        else
+            deleteTake (t, lane, take);
+    }
+
+    return nt;
+}
+
+void placeNewClip (te::AudioTrack& t, te::Clip& clip)
+{
+    const auto r = clip.getEditTimeRange();
+    setLane (clip, lowestFreeLane (t, r, { clip.itemID }));
+    applyComp (t, getLane (clip), r, false);
+    tidy (t);
+}
+
+//==============================================================================
+// Enregistrement
+Snapshot takeSnapshot (te::Edit& edit)
+{
+    Snapshot s;
+    s.valid = true;
+
+    for (auto t : EditHelpers::getTracks (edit))
+        for (auto c : t->getClips())
+            s.clipIDsBefore.add (c->itemID);
+
+    return s;
+}
+
+/** Un enregistrement en boucle arrive en un seul clip avec la liste de ses passages (format du moteur audio) :
+    chaque passage devient son propre clip. Le premier élément est le clip lui-même (premier passage). */
+static juce::Array<te::AudioClipBase*> expandPasses (te::AudioTrack& t, te::AudioClipBase& clip)
+{
+    juce::Array<te::AudioClipBase*> passes;
+    passes.add (&clip);
+
+    auto list = clip.state.getChildWithName (te::IDs::TAKES);
+
+    if (! list.isValid())
+        return passes;
+
+    juce::Array<juce::File> files;
+
+    for (auto take : list)
+    {
+        if ((bool) take.getProperty (te::IDs::isComp, false))
+            continue;
+
+        auto f = te::SourceFileReference::findFileFromString (clip.edit, take.getProperty (te::IDs::source).toString());
+
+        if (f.existsAsFile())
+            files.addIfNotAlreadyThere (f);
+    }
+
+    // Nos couloirs remplacent la liste du moteur
+    clip.state.removeChild (list, nullptr);
+
+    auto* wc = dynamic_cast<te::WaveAudioClip*> (&clip);
+
+    if (files.size() < 2 || wc == nullptr)
+        return passes;
+
+    const auto pos = clip.getPosition();
+
+    if (sourceOf (clip) != files[0])
+    {
+        wc->getSourceFileReference().setToFile (files[0], te::SourceFileReference::PathStyle::chooseBest, false);
+        clip.setOffset ({});
+    }
+
+    for (int k = 1; k < files.size(); ++k)
+    {
+        te::AudioFile af (clip.edit.engine, files[k]);
+        const double len = juce::jmin (pos.getLength().inSeconds(), af.getLength());
+
+        if (len < sliver)
+            continue;
+
+        auto nc = t.insertWaveClip (clip.getName(), files[k],
+                                     { { pos.getStart(), pos.getStart() + te::TimeDuration::fromSeconds (len) }, {} }, false);
+
+        if (nc != nullptr)
+            passes.add (nc.get());
+    }
+
+    return passes;
+}
+
+/** Le dernier passage complet de la boucle (un passage interrompu juste après la fin de la boucle ne compte pas). */
+static int lastCompletePass (const juce::Array<te::AudioClipBase*>& passes, double loopLength)
+{
+    const double tolerance = juce::jmin (0.5, loopLength * 0.1);
+
+    for (int k = passes.size(); --k >= 0;)
+        if (endOf (*passes[k]) - startOf (*passes[k]) >= loopLength - tolerance)
+            return k;
+
+    return passes.size() - 1;
+}
+
+/** Range des prises dans leurs couloirs (dans l'ordre), avec leurs numéros de prise. */
+static void placePasses (te::AudioTrack& t, const juce::Array<te::AudioClipBase*>& passes, IDs& unplaced)
+{
+    for (auto p : passes)
+    {
+        // Le clip qu'on range ne se gêne pas lui-même ; les clips pas encore rangés non plus
+        setLane (*p, lowestFreeLane (t, p->getEditTimeRange(), unplaced));
+        unplaced.removeFirstMatchingValue (p->itemID);
+        setTake (*p, nextTakeNumber (t));
+        setActive (*p, true);
+    }
+}
+
+int adoptRecording (te::Edit& edit, const Snapshot& before)
+{
+    int tracksWithLanes = 0;
+
+    for (auto t : EditHelpers::getTracks (edit))
+    {
+        juce::Array<te::AudioClipBase*> fresh;
+
+        for (auto c : audioClips (*t))
+        {
+            // Une prise déjà rangée ne bouge plus
+            if (dynamic_cast<te::WaveAudioClip*> (c) == nullptr || c->state.hasProperty (takeID))
+                continue;
+
+            const bool isNew = before.valid ? ! before.clipIDsBefore.contains (c->itemID)
+                                            : (EditHelpers::isArmed (*t) && ! c->state.hasProperty (laneID));
+
+            if (isNew)
+                fresh.add (c);
+        }
+
+        if (fresh.isEmpty())
+            continue;
+
+        sortByStart (fresh);
+
+        struct Recording
+        {
+            juce::Array<te::AudioClipBase*> passes;
+            Range range;
+        };
+
+        std::vector<Recording> recordings;
+        IDs unplaced;
+
+        for (auto c : fresh)
+        {
+            Recording r;
+            r.range = c->getEditTimeRange();
+            r.passes = expandPasses (*t, *c);
+
+            for (auto p : r.passes)
+                unplaced.add (p->itemID);
+
+            recordings.push_back (r);
+        }
+
+        // Chaque prise (chaque passage de la boucle) dans son couloir, dans l'ordre où on a chanté
+        for (auto& r : recordings)
+            placePasses (*t, r.passes, unplaced);
+
+        // La nouvelle prise est jouée, comme dans Cubase. En boucle : le dernier passage complet, sur toute la boucle.
+        for (auto& r : recordings)
+        {
+            if (r.passes.size() == 1)
+            {
+                applyComp (*t, getLane (*r.passes[0]), r.range, false);
+            }
+            else
+            {
+                const int winner = lastCompletePass (r.passes, lengthOf (r.range));
+                applyComp (*t, getLane (*r.passes[winner]), r.range, true);
+            }
+        }
+
+        setSoloLaneValue (*t, -1);
+        tidy (*t);
+
+        if (hasLanes (*t))
+            ++tracksWithLanes;
+    }
+
+    return tracksWithLanes;
+}
+
+//==============================================================================
+// Ouverture d'une session
+/** Les prises du moteur audio restées dans une session (boucles) : chaque passage dans son couloir,
+    la prise qui était jouée reste jouée. */
+static bool convertEngineTakes (te::AudioTrack& t)
+{
+    bool converted = false;
+
+    for (auto c : audioClips (t))
+    {
+        if (! c->state.getChildWithName (te::IDs::TAKES).isValid())
+            continue;
+
+        converted = true;
+        const auto current = sourceOf (*c);
+        const auto range = c->getEditTimeRange();
+        auto passes = expandPasses (t, *c);
+
+        if (passes.size() < 2)
+            continue;
+
+        int winner = passes.size() - 1;
+
+        for (int k = 0; k < passes.size(); ++k)
+            if (sourceOf (*passes[k]) == current)
+                winner = k;
+
+        IDs unplaced;
+
+        for (auto p : passes)
+            unplaced.add (p->itemID);
+
+        placePasses (t, passes, unplaced);
+        applyComp (t, getLane (*passes[winner]), range, true);
+    }
+
+    return converted;
+}
+
+/** Les prises de l'étape 3 (une liste de fichiers par clip) deviennent des couloirs. Le montage est gardé. */
+static bool convertStep3Takes (te::AudioTrack& t)
+{
+    struct Piece
+    {
+        juce::File file;
+        Range range;
+    };
+
+    struct Group
+    {
+        juce::Array<juce::File> files;
+        juce::Array<double> anchors;    // où commence chaque fichier dans le morceau (secondes)
+        std::vector<Piece> pieces;
+        Range extent;
+    };
+
+    std::vector<Group> groups;
+    juce::ReferenceCountedArray<te::Clip> oldClips;
+
+    for (auto c : audioClips (t))
+    {
+        auto list = c->state.getChildWithName (oldTakesID);
+
+        if (! list.isValid())
+            continue;
+
+        juce::Array<juce::File> files;
+        juce::Array<double> anchors;
+        const double clipAnchor = (c->getPosition().getStart() - c->getPosition().getOffset()).inSeconds();
+
+        for (auto take : list)
+        {
+            files.add (te::SourceFileReference::findFileFromString (c->edit, take.getProperty (oldSourceID).toString()));
+            anchors.add (take.hasProperty (oldAnchorID) ? (double) take.getProperty (oldAnchorID) : clipAnchor);
+        }
+
+        if (files.isEmpty())
+            continue;
+
+        Group* group = nullptr;
+
+        for (auto& g : groups)
+            if (g.files == files)
+                group = &g;
+
+        if (group == nullptr)
+        {
+            groups.push_back ({ files, anchors, {}, c->getEditTimeRange() });
+            group = &groups.back();
+        }
+
+        group->pieces.push_back ({ sourceOf (*c), c->getEditTimeRange() });
+        group->extent = group->extent.getUnionWith (c->getEditTimeRange());
+        oldClips.add (c);
+    }
+
+    if (groups.empty())
+        return false;
+
+    for (auto c : oldClips)
+        c->removeFromParent();
+
+    for (auto& g : groups)
+    {
+        juce::Array<te::AudioClipBase*> created;
+
+        for (int i = 0; i < g.files.size(); ++i)
+        {
+            created.add (nullptr);
+            te::AudioFile af (t.edit.engine, g.files[i]);
+
+            if (! af.isValid())
+                continue;
+
+            const auto fileStart = te::TimePosition::fromSeconds (g.anchors[i]);
+            const auto r = g.extent.getIntersectionWith (Range (fileStart, te::TimeDuration::fromSeconds (af.getLength())));
+
+            if (lengthOf (r) < 0.01)
+                continue;
+
+            auto nc = t.insertWaveClip (g.files[i].getFileNameWithoutExtension(), g.files[i],
+                                         { r, te::TimeDuration::fromSeconds (seconds (r.getStart()) - g.anchors[i]) }, false);
+
+            if (nc == nullptr)
+                continue;
+
+            setLane (*nc, lowestFreeLane (t, r, { nc->itemID }));
+            setTake (*nc, nextTakeNumber (t));
+            setActive (*nc, false);
+            created.set (i, nc.get());
+        }
+
+        // Le montage de l'étape 3 : chaque morceau gardait sa prise
+        for (auto& p : g.pieces)
+        {
+            const int k = g.files.indexOf (p.file);
+
+            if (k >= 0 && created[k] != nullptr)
+                applyComp (t, getLane (*created[k]), p.range, false);
+        }
+    }
+
+    return true;
+}
+
+void prepareEdit (te::Edit& edit)
+{
+    bool converted = false;
+
+    for (auto t : EditHelpers::getTracks (edit))
+    {
+        if (t->state.hasProperty (soloLaneID))
+            t->state.removeProperty (soloLaneID, nullptr);
+
+        const bool step3 = convertStep3Takes (*t);
+        const bool engineTakes = convertEngineTakes (*t);
+
+        if (step3 || engineTakes)
+        {
+            converted = true;
+            tidy (*t);
+        }
+        else
+        {
+            syncEngine (*t);
+        }
+    }
+
+    // La conversion n'est pas une action de l'utilisateur : rien à annuler
+    if (converted)
+        edit.getUndoManager().clearUndoHistory();
+}
+
+} // namespace Lanes

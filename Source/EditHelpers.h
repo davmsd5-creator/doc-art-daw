@@ -213,7 +213,7 @@ namespace EditHelpers
 
     /** Au démarrage : les entrées ne s'écoutent pas toutes seules quand on arme une piste
         (évite le larsen avec des enceintes et le son en double avec le « direct monitor » de la carte son).
-        Les nouvelles prises remplacent ce qu'il y avait dessous, comme le mode « Remplacer » de Cubase. */
+        Les nouvelles prises se posent par-dessus les anciennes, chacune dans son couloir (rien n'est effacé). */
     inline void prepareWaveInputs (te::Engine& engine)
     {
         for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
@@ -221,10 +221,11 @@ namespace EditHelpers
             if (wip->getMonitorMode() == te::InputDevice::MonitorMode::automatic)
                 wip->setMonitorMode (te::InputDevice::MonitorMode::off);
 
-            const auto replaceMode = te::WaveInputDevice::getMergeModes()[1];
+            // Les nouvelles prises se superposent aux anciennes (couloirs de prises) : rien n'est jamais effacé
+            const auto overlayMode = te::WaveInputDevice::getMergeModes()[0];
 
-            if (wip->getMergeMode() != replaceMode)
-                wip->setMergeMode (replaceMode);
+            if (wip->getMergeMode() != overlayMode)
+                wip->setMergeMode (overlayMode);
 
             if (wip->getBitDepth() != 24)
                 wip->setBitDepth (24);

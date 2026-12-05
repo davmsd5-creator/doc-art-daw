@@ -68,8 +68,9 @@ private:
 
     void toggleRecord();
     void doToggleLoop();
+    void deleteSelectedClips();
     void doLoopSelection();
-    Takes::Snapshot snapshotBeforeRecording;
+    Lanes::Snapshot snapshotBeforeRecording;
     void startRecordingNow();
     void showCountInMenu();
     void onRecordingStopped();

@@ -248,7 +248,7 @@ bool MainComponent::openProjectFile (const juce::File& file)
     }
 
     setEdit (std::move (newEdit), file);
-    Takes::adoptEngineTakes (*edit);
+    Lanes::prepareEdit (*edit);
     showMessage ("Session ouverte : " + getProjectName());
 
     juce::Timer::callAfterDelay (60, [sp = juce::Component::SafePointer<MainComponent> (this)]
@@ -532,8 +532,11 @@ void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack*
             track = extra.get();
         }
 
-        if (EditHelpers::insertAudioFile (*track, prepared, time) != nullptr)
+        if (auto clip = EditHelpers::insertAudioFile (*track, prepared, time))
         {
+            // Par-dessus un autre son : le nouveau va dans son propre couloir (rien n'est effacé)
+            Lanes::placeNewClip (*track, *clip);
+
             if (numImported == 0)
                 firstImported = f;
 
@@ -798,6 +801,21 @@ void MainComponent::toggleRecord()
     startRecordingNow();
 }
 
+void MainComponent::deleteSelectedClips()
+{
+    if (edit == nullptr)
+        return;
+
+    auto clips = EditHelpers::getSelectedClips (selectionManager);
+
+    if (clips.isEmpty())
+        return;
+
+    edit->getUndoManager().beginNewTransaction ("Supprimer");
+    selectionManager.deselectAll();
+    Lanes::deleteClips (*edit, clips);
+}
+
 void MainComponent::doToggleLoop()
 {
     if (edit == nullptr)
@@ -823,7 +841,8 @@ void MainComponent::doToggleLoop()
     }
 
     transport.looping = true;
-    showMessage ("Boucle allumée : en enregistrement, chaque passage donne une prise. Glisse sur la règle pour changer la zone."_fr);
+    showMessage ("Boucle allumée : la lecture boucle sur la zone (la tête de lecture ne saute pas). En enregistrement, "
+                 "chaque passage donne une prise dans son couloir. Glisse sur la règle pour changer la zone."_fr);
 }
 
 void MainComponent::doLoopSelection()
@@ -861,8 +880,8 @@ void MainComponent::startRecordingNow()
     for (auto t : EditHelpers::getArmedTracks (*edit))
         names.add (t->getName());
 
-    // On note ce qu'il y a sous les pistes armées : si on rechante au même endroit, l'ancienne prise est gardée
-    snapshotBeforeRecording = Takes::takeSnapshot (*edit);
+    // On note ce qu'il y a déjà sur les pistes : la nouvelle prise ira dans son propre couloir, rien n'est effacé
+    snapshotBeforeRecording = Lanes::takeSnapshot (*edit);
     transport.record (false, false);
 
     if (transport.isRecording() || transport.isPlaying())
@@ -877,20 +896,20 @@ void MainComponent::onRecordingStopped()
         if (sp == nullptr || sp->edit == nullptr)
             return;
 
-        // Les passages de la boucle deviennent des prises ; rechanter au même endroit ajoute une prise
-        const int withTakes = Takes::adoptRecordedTakes (*sp->edit, sp->snapshotBeforeRecording);
+        // Chaque nouvelle prise (et chaque passage d'une boucle) va dans son propre couloir ; la plus récente est jouée
+        const int withLanes = Lanes::adoptRecording (*sp->edit, sp->snapshotBeforeRecording);
         sp->snapshotBeforeRecording = {};
 
         // Les couloirs de prises s'ouvrent tout seuls sur les pistes qui en ont
-        if (withTakes > 0 && sp->arrangeView != nullptr)
+        if (withLanes > 0 && sp->arrangeView != nullptr)
             for (auto t : EditHelpers::getTracks (*sp->edit))
-                if (Takes::getMaxTakesOnTrack (*t) >= 2)
+                if (Lanes::hasLanes (*t) && EditHelpers::isArmed (*t))
                     sp->arrangeView->getViewState().setLanesOpen (*t, true);
 
         // La prise est gardée tout de suite : on sauvegarde la session
         te::EditFileOperations (*sp->edit).save (false, true, false);
-        sp->showMessage (withTakes > 0 ? "Prises enregistrées et sauvegardées. Dans les couloirs : clique sur une prise pour la garder, "
-                                         "ou glisse sur un passage pour n'en garder qu'un morceau."_fr
+        sp->showMessage (withLanes > 0 ? "Nouvelle prise dans son couloir, session sauvegardée. Dans les couloirs : clique sur un morceau "
+                                         "pour le garder, glisse pour garder un passage, S pour écouter une prise seule."_fr
                                        : "Prise enregistrée, session sauvegardée. Pas contente ? Cmd+Z l'efface."_fr);
         sp->updateTitle();
     });
@@ -1109,9 +1128,9 @@ bool MainComponent::perform (const InvocationInfo& info)
         case showSessionFolder: getProjectFolder().revealToUser(); break;
         case importBeat:        importBeatWithChooser(); break;
 
-        case undo:              transport.stop (false, false); edit->getUndoManager().undo(); break;
-        case redo:              transport.stop (false, false); edit->getUndoManager().redo(); break;
-        case deleteSelection:   EditHelpers::deleteSelectedClips (*edit, selectionManager); break;
+        case undo:              transport.stop (false, false); edit->getUndoManager().undo(); Lanes::syncEngine (*edit); break;
+        case redo:              transport.stop (false, false); edit->getUndoManager().redo(); Lanes::syncEngine (*edit); break;
+        case deleteSelection:   deleteSelectedClips(); break;
 
         case playStop:
             if (transport.isPlaying())

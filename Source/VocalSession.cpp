@@ -281,6 +281,40 @@ static void addSend (te::AudioTrack& t, int bus, float db)
     t.pluginList.insertPlugin (plugin, volumeIndex >= 0 ? volumeIndex + 1 : -1, nullptr);
 }
 
+te::AudioTrack* addTrackBelow (te::AudioTrack& reference, const juce::String& name, Role role)
+{
+    auto& edit = reference.edit;
+    auto track = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, &reference), nullptr, true);
+
+    if (track == nullptr)
+        return nullptr;
+
+    track->setName (name);
+    setRole (*track, role);
+    track->setColour (EditHelpers::getTrackColour (reference));
+
+    // Même sortie que la piste d'origine (le Bus Voix pour une voix)
+    if (auto dest = reference.getOutput().getDestinationTrack())
+        track->getOutput().setOutputToTrack (dest);
+
+    // Mêmes envois vers les retours d'effets
+    for (int bus = 0; bus < 2; ++bus)
+        if (auto send = getSend (reference, bus))
+            addSend (*track, bus, send->getGainDb());
+
+    // Même volume et même panoramique
+    if (auto from = reference.getVolumePlugin())
+    {
+        if (auto to = track->getVolumePlugin())
+        {
+            to->setVolumeDb (from->getVolumeDb());
+            to->setPan (from->getPan());
+        }
+    }
+
+    return track.get();
+}
+
 void createTemplate (te::Edit& edit, const Settings& s)
 {
     for (auto t : getAllTracks (edit))

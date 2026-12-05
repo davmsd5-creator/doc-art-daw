@@ -20,7 +20,7 @@ concurrency:
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
   RELEASE_TAG: voix-v1-etape-3
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 3 : les prises"
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 3 corrigée : boucle et couloirs de prises"
 
 jobs:
   mac:

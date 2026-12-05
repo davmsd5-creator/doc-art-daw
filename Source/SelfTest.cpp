@@ -1,10 +1,12 @@
 // =============================================================================
-//  Test automatique de DOC ART STUDIO (V1, étapes 1 et 2)
+//  Test automatique de DOC ART STUDIO (V1, étapes 1 à 3)
 //  Lancé avec :  "DOC ART STUDIO" --selftest <dossier>
 //  Il vérifie la session voix sans carte son et écrit report.txt + des captures.
 // =============================================================================
 
 #include "MainComponent.h"
+#include "Commands.h"
+#include <tracktion_graph/tracktion_graph.h>
 
 namespace
 {
@@ -140,6 +142,100 @@ namespace
             step ([self] { juce::MessageManager::callAsync ([self] { self->run(); }); });
         }
     };
+
+    /** Fait tourner la carte son simulée pendant `seconds` secondes (en silence). */
+    void pumpSilence (te::Engine& engine, double seconds)
+    {
+        auto& hosted = engine.getDeviceManager().getHostedAudioDeviceInterface();
+        juce::MidiBuffer mb;
+        const auto total = (juce::int64) std::llround (seconds * 44100.0);
+
+        for (juce::int64 done = 0; done < total;)
+        {
+            const int n = (int) std::min ((juce::int64) 512, total - done);
+            juce::AudioBuffer<float> b (2, n);
+            b.clear();
+            hosted.processBlock (b, mb);
+            mb.clear();
+            done += n;
+        }
+    }
+
+    /** Position de la tête de lecture du moteur audio (en secondes), lue directement dans le moteur. */
+    double playheadSeconds (te::Edit& edit)
+    {
+        if (auto* epc = edit.getTransport().getCurrentPlaybackContext())
+            if (auto* ph = epc->getNodePlayHead())
+                return (double) ph->getPosition() / epc->getSampleRate();
+
+        return -1.0;
+    }
+
+    //==============================================================================
+    // Les prises en couloirs
+    /** Le premier morceau de la prise numéro `take` sur la piste. */
+    te::Clip* findTake (te::AudioTrack& t, int take)
+    {
+        for (int lane = 0; lane < Lanes::getNumLanes (t); ++lane)
+            for (auto c : Lanes::getClipsOnLane (t, lane))
+                if (Lanes::getTakeNumber (*c) == take)
+                    return c;
+
+        return nullptr;
+    }
+
+    int laneOfTake (te::AudioTrack& t, int take)
+    {
+        auto c = findTake (t, take);
+        return c != nullptr ? Lanes::getLane (*c) : -1;
+    }
+
+    /** La prise qu'on entend à cet instant (-1 : rien, 0 : un son qui n'est pas une prise). */
+    int takeHeardAt (te::AudioTrack& t, double seconds)
+    {
+        for (auto c : t.getClips())
+            if (! c->isMuted() && seconds >= c->getPosition().getStart().inSeconds() && seconds < c->getPosition().getEnd().inSeconds())
+                return Lanes::getTakeNumber (*c);
+
+        return -1;
+    }
+
+    /** Les morceaux gardés d'une prise : « 0.00-1.00 1.80-2.61 ». */
+    juce::String keptPieces (te::AudioTrack& t, int take)
+    {
+        const int lane = laneOfTake (t, take);
+
+        if (lane < 0)
+            return "-";
+
+        juce::StringArray parts;
+
+        for (auto c : Lanes::getClipsOnLane (t, lane))
+            if (Lanes::isActive (*c))
+                parts.add (juce::String (c->getPosition().getStart().inSeconds(), 2) + "-" + juce::String (c->getPosition().getEnd().inSeconds(), 2));
+
+        return parts.isEmpty() ? juce::String ("-") : parts.joinIntoString (" ");
+    }
+
+    juce::StringArray laneNames (te::AudioTrack& t)
+    {
+        juce::StringArray names;
+
+        for (int lane = 0; lane < Lanes::getNumLanes (t); ++lane)
+            names.add (Lanes::getLaneName (t, lane));
+
+        return names;
+    }
+
+    /** Le moteur audio joue exactement les morceaux gardés (aucune prise écoutée seule). */
+    bool engineMatchesComp (te::AudioTrack& t)
+    {
+        for (auto c : t.getClips())
+            if (c->isMuted() == Lanes::isActive (*c))
+                return false;
+
+        return true;
+    }
 
     /** Rendu en tâche de fond, puis appel de la fonction donnée sur le fil principal. */
     void renderAsync (const te::Renderer::Parameters& p, std::function<void (bool ok, juce::String error)> done)
@@ -342,6 +438,8 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     report->check (beat != nullptr && beat->getClips().size() == 1, "Après réouverture : le beat est là"_fr);
 
     // 7. Enregistrement avec une carte son simulée (2 entrées) : armer, écouter, enregistrer 2 secondes
+    auto takeFiles = std::make_shared<std::map<int, juce::File>>();   // les fichiers des prises 1 à 5
+
     {
         auto& dm = engine.getDeviceManager();
         dm.setCpuLimitBeforeMuting (1000.0);
@@ -375,11 +473,11 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
         {
             monitorOffByDefault = monitorOffByDefault && wip->getMonitorMode() == te::InputDevice::MonitorMode::off
-                                   && wip->getMergeMode() == te::WaveInputDevice::getMergeModes()[1];
+                                   && wip->getMergeMode() == te::WaveInputDevice::getMergeModes()[0];
             modes.add (wip->getName() + " : écoute "_fr + juce::String ((int) wip->getMonitorMode()) + ", " + wip->getMergeMode());
         }
 
-        report->check (monitorOffByDefault, "Entrées : écoute éteinte par défaut, mode « remplacer » pour les prises"_fr
+        report->check (monitorOffByDefault, "Entrées : écoute éteinte par défaut, nouvelles prises par-dessus les anciennes (rien n'est effacé)"_fr
                                               + (monitorOffByDefault ? juce::String() : " (" + modes.joinIntoString (" | ") + ")"));
 
         auto leadTrack = VocalSession::findTrack (*edit, R::lead);
@@ -402,6 +500,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
 
             auto& tc = edit->getTransport();
             tc.setPosition (0_tp);
+            auto snap7 = Lanes::takeSnapshot (*edit);
             tc.record (false, false);
             report->check (tc.isRecording(), "Enregistrement lancé"_fr);
 
@@ -426,12 +525,16 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             }
 
             tc.stop (false, false);
+            Lanes::adoptRecording (*edit, snap7);
 
-            auto clips = leadTrack->getClips();
-            report->check (clips.size() == 1, "Prise : un seul clip sur le Lead (la nouvelle prise remplace l'ancienne), trouvé : "_fr
-                                                + juce::String (clips.size()));
+            auto take1 = findTake (*leadTrack, 1);
+            report->check (take1 != nullptr && Lanes::getNumLanes (*leadTrack) == 2 && leadTrack->getClips().size() == 2,
+                           "Prise 1 : dans son propre couloir, la voix de test d'avant est gardée (couloirs : "_fr
+                             + laneNames (*leadTrack).joinIntoString (", ") + ")");
+            report->check (take1 != nullptr && Lanes::isActive (*take1) && takeHeardAt (*leadTrack, 1.0) == 1,
+                           "Prise 1 : c'est la nouvelle prise qu'on entend"_fr);
 
-            if (auto wc = clips.size() == 1 ? dynamic_cast<te::WaveAudioClip*> (clips[0]) : nullptr)
+            if (auto wc = dynamic_cast<te::WaveAudioClip*> (take1))
             {
                 auto f = wc->getSourceFileReference().getFile();
                 report->check (f.getFileName() == "Lead - Prise 1.wav" && f.getParentDirectory() == getProjectFolder().getChildFile ("Audio"),
@@ -474,13 +577,13 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 }
             };
 
-            // 8. Rechanter au même endroit (avec un décompte d'un temps) : l'ancienne prise est gardée
+            // 8. Rechanter au même endroit (avec un décompte d'un temps) : un nouveau couloir, l'ancienne prise est gardée
             {
                 edit->setCountInMode (te::Edit::CountIn::oneBeat);
                 tc.setPosition (0_tp);
                 pump (2048, [] (juce::int64) { return 0.0; });   // le temps que la tête de lecture se place
 
-                auto snap = Takes::takeSnapshot (*edit);
+                auto snap = Lanes::takeSnapshot (*edit);
                 tc.record (false, false);
 
                 // Décompte (1 temps + le demi-temps d'élan du moteur) en silence, puis on chante 2 secondes à 220 Hz
@@ -489,15 +592,16 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 pump (preRoll + sung, [preRoll] (juce::int64 i) { return i < preRoll ? 0.0 : 220.0; });
                 tc.stop (false, false);
                 edit->setCountInMode (te::Edit::CountIn::none);
-                Takes::adoptRecordedTakes (*edit, snap);
+                Lanes::adoptRecording (*edit, snap);
 
-                auto clips = leadTrack->getClips();
-                report->check (clips.size() == 1 && Takes::getNumTakes (*clips[0]) == 2 && Takes::getActiveTake (*clips[0]) == 1,
-                               "Rechanter au même endroit : 2 prises gardées, la nouvelle est jouée"_fr);
-
+                auto t1 = findTake (*leadTrack, 1);
+                auto t2 = findTake (*leadTrack, 2);
+                report->check (t1 != nullptr && t2 != nullptr && Lanes::getNumLanes (*leadTrack) == 3 && laneOfTake (*leadTrack, 2) == 2
+                                 && takeHeardAt (*leadTrack, 1.0) == 2 && ! Lanes::isActive (*t1),
+                               "Rechanter au même endroit : la prise 2 arrive dans un nouveau couloir et elle est jouée, la prise 1 est gardée"_fr);
             }
 
-            // 9. Enregistrement en boucle (1 mesure) : 3 passages = 3 prises de plus
+            // 9. Enregistrement en boucle (1 mesure) : 3 passages = 3 prises, chacune dans son couloir
             {
                 auto& ts = edit->tempoSequence;
                 const auto loopEnd = ts.toTime (te::BeatPosition::fromBeats ((double) EditHelpers::getTimeSigNumerator (*edit)));
@@ -507,7 +611,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 tc.setPosition (0_tp);
                 pump (2048, [] (juce::int64) { return 0.0; });
 
-                auto snap = Takes::takeSnapshot (*edit);
+                auto snap = Lanes::takeSnapshot (*edit);
                 tc.record (false, false);
                 const auto loopSamples = (juce::int64) std::llround (loopEnd.inSeconds() * 44100.0);
                 pump (loopSamples * 3 - 600, [loopSamples] (juce::int64 i)
@@ -517,17 +621,23 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 });
                 tc.stop (false, false);
                 tc.looping = false;
-                Takes::adoptRecordedTakes (*edit, snap);
+                Lanes::adoptRecording (*edit, snap);
 
-                auto clips = leadTrack->getClips();
-                juce::StringArray names;
+                bool allFiles = true;
 
-                if (clips.size() == 1)
-                    for (int k = 0; k < Takes::getNumTakes (*clips[0]); ++k)
-                        names.add (Takes::getTakeFile (*clips[0], k).getFileName());
+                for (int k = 1; k <= 5; ++k)
+                {
+                    auto c = findTake (*leadTrack, k);
+                    auto f = c != nullptr ? c->getSourceFileReference().getFile() : juce::File();
+                    allFiles = allFiles && f.existsAsFile();
+                    (*takeFiles)[k] = f;
+                }
 
-                report->check (clips.size() == 1 && Takes::getNumTakes (*clips[0]) == 5 && Takes::getActiveTake (*clips[0]) == 4,
-                               "Boucle : 3 passages = 3 prises de plus, 5 prises en tout ("_fr + names.joinIntoString (", ") + ")");
+                report->check (Lanes::getNumLanes (*leadTrack) == 6 && allFiles
+                                 && laneOfTake (*leadTrack, 3) == 3 && laneOfTake (*leadTrack, 4) == 4 && laneOfTake (*leadTrack, 5) == 5,
+                               "Boucle : 3 passages = 3 prises, chacune dans son couloir ("_fr + laneNames (*leadTrack).joinIntoString (", ") + ")");
+                report->check (takeHeardAt (*leadTrack, 0.5) == 5 && takeHeardAt (*leadTrack, 2.4) == 5,
+                               "Boucle : le dernier passage complet est joué sur toute la boucle (prise 5)"_fr);
                 report->check (std::abs (tc.getLoopRange().getEnd().inSeconds() - loopEnd.inSeconds()) < 0.001,
                                "Zone de boucle : 1 mesure ("_fr + juce::String (loopEnd.inSeconds(), 3) + " s)");
             }
@@ -539,7 +649,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     if (arrangeView != nullptr)
         arrangeView->zoomToFitProject();
 
-    // 10. Captures, rendus audio (prises, morceaux de prises, mix, voix seule), réouverture
+    // 10. Captures, boucle, couloirs de prises (garder, écouter seule, masquer, déplacer, copier, supprimer), rendus audio
     auto sp = juce::Component::SafePointer<MainComponent> (this);
     auto steps = std::make_shared<Steps>();
 
@@ -573,13 +683,26 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         });
     };
 
-    auto leadClip = [sp] () -> te::Clip*
+    auto leadOf = [sp] () -> te::AudioTrack* { return sp != nullptr && sp->edit != nullptr ? VocalSession::findTrack (*sp->edit, R::lead) : nullptr; };
+    auto freqText = [] (double f) { return juce::String (juce::roundToInt (f)) + " Hz"; };
+    auto near = [] (double f, double expected) { return std::abs (f - expected) < 15.0; };
+
+    // Rendu du Lead seul, puis vérification de la fréquence entendue entre deux instants
+    auto renderAndCheck = [renderSession, sp, report, outDir, freqText, near] (const juce::String& fileName, const juce::String& what,
+                                                                             double t1, double t2, double expected, std::function<void()> next)
     {
-        auto lead = VocalSession::findTrack (*sp->edit, R::lead);
-        return lead != nullptr && ! lead->getClips().isEmpty() ? lead->getClips().getFirst() : nullptr;
+        auto f = outDir.getChildFile (fileName);
+
+        renderSession (f, false, [sp, report, f, what, t1, t2, expected, freqText, near, next] (bool ok, juce::String)
+        {
+            const double measured = frequencyBetween (sp->engine, f, t1, t2);
+            report->check (ok && near (measured, expected), what + " (attendu "_fr + freqText (expected) + ", mesuré "_fr + freqText (measured) + ")");
+            next();
+        });
     };
 
-    auto freqText = [] (double f) { return juce::String (juce::roundToInt (f)) + " Hz"; };
+    // La commande Annuler, comme au clavier
+    auto undoCommand = [sp] { sp->commandManager.invokeDirectly (CommandIDs::undo, false); };
 
     // a) attendre la sauvegarde automatique, puis capture avec les couloirs de prises ouverts
     steps->list.push_back ([sp, report, outDir] (std::function<void()> next)
@@ -596,7 +719,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             if (auto lead = VocalSession::findTrack (*sp->edit, R::lead))
             {
                 sp->arrangeView->getViewState().setLanesOpen (*lead, true);
-                report->check (sp->arrangeView->getViewState().getNumLanesShown (*lead) == 5, "Couloirs de prises ouverts sous le Lead (5 couloirs)"_fr);
+                report->check (sp->arrangeView->getViewState().getNumLanesShown (*lead) == 6, "Couloirs de prises ouverts sous le Lead (6 couloirs)"_fr);
             }
 
             sp->arrangeView->zoomToFitProject();
@@ -611,99 +734,363 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         });
     });
 
-    // b) la prise jouée est la dernière (660 Hz)
-    steps->list.push_back ([sp, report, renderSession, outDir, freqText] (std::function<void()> next)
+    // a2) La boucle façon Cubase, dans le moteur audio (zone de 2 s à 4 s)
     {
-        auto leadFile = outDir.getChildFile ("lead prise jouee.wav");
-        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        auto secs = [] (double s) { return te::TimePosition::fromSeconds (s); };
+        auto near = [] (double a, double b) { return std::abs (a - b) < 0.06; };
+        auto txt = [] (double s) { return juce::String (s, 2) + " s"; };
+        auto settle = [] (std::function<void()> next) { juce::Timer::callAfterDelay (180, next); };
+
+        // Avant la zone, boucle éteinte : la lecture avance normalement
+        steps->list.push_back ([sp, secs, settle] (std::function<void()> next)
         {
-            const double f = frequencyBetween (sp->engine, leadFile, 0.3, 2.3);
-            report->check (ok && std::abs (f - 660.0) < 15.0, "Prise jouée : la dernière (attendu 660 Hz, mesuré "_fr + freqText (f) + ")");
-            next();
+            auto& tc = sp->edit->getTransport();
+            tc.stop (false, false);
+            tc.looping = false;
+            tc.setLoopRange ({ secs (2.0), secs (4.0) });
+            tc.setPosition (secs (0.5));
+            pumpSilence (sp->engine, 0.05);
+            settle (next);
         });
+
+        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        {
+            auto& tc = sp->edit->getTransport();
+            tc.play (false);
+            pumpSilence (sp->engine, 0.5);
+            const double p = playheadSeconds (*sp->edit);
+            report->check (tc.isPlaying() && near (p, 1.0), "Boucle : lecture normale avant la zone (attendu 1,00 s, mesuré "_fr + txt (p) + ")");
+
+            // On allume la boucle pendant la lecture, la tête est avant la zone
+            tc.looping = true;
+            settle (next);
+        });
+
+        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        {
+            const double p = playheadSeconds (*sp->edit);
+            report->check (near (p, 1.0), "Boucle : l'allumer pendant la lecture ne déplace pas la tête de lecture (attendu 1,00 s, mesuré "_fr + txt (p) + ")");
+
+            // 4 s de plus : 1 -> 2 (entrée dans la zone) -> 4 (retour à 2) -> 3
+            pumpSilence (sp->engine, 4.0);
+            const double p2 = playheadSeconds (*sp->edit);
+            report->check (near (p2, 3.0), "Boucle : avant la zone, la lecture entre dans la boucle et revient au début de la zone (attendu 3,00 s, mesuré "_fr + txt (p2) + ")");
+
+            // On éteint la boucle pendant qu'elle tourne
+            sp->edit->getTransport().looping = false;
+            settle (next);
+        });
+
+        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        {
+            const double p = playheadSeconds (*sp->edit);
+            report->check (near (p, 3.0), "Boucle : l'éteindre ne déplace pas la tête de lecture (attendu 3,00 s, mesuré "_fr + txt (p) + ")");
+
+            pumpSilence (sp->engine, 2.0);
+            const double p2 = playheadSeconds (*sp->edit);
+            report->check (near (p2, 5.0), "Boucle éteinte : la lecture continue normalement après la zone (attendu 5,00 s, mesuré "_fr + txt (p2) + ")");
+
+            // On rallume la boucle alors que la tête est après la zone
+            sp->edit->getTransport().looping = true;
+            settle (next);
+        });
+
+        steps->list.push_back ([sp, report, near, txt, secs, settle] (std::function<void()> next)
+        {
+            const double p = playheadSeconds (*sp->edit);
+            pumpSilence (sp->engine, 1.0);
+            const double p2 = playheadSeconds (*sp->edit);
+            report->check (near (p, 5.0) && near (p2, 6.0), "Boucle : après la zone, la lecture continue sans boucler (attendu 5,00 puis 6,00 s, mesuré "_fr
+                                                               + txt (p) + " puis " + txt (p2) + ")");
+
+            // Clic dans la règle avant la zone pendant la lecture (boucle allumée)
+            sp->edit->getTransport().setPosition (secs (1.5));
+            settle (next);
+        });
+
+        steps->list.push_back ([sp, report, near, txt, secs, settle] (std::function<void()> next)
+        {
+            pumpSilence (sp->engine, 3.0);   // 1,5 -> 2 -> 4 (retour à 2) -> 2,5
+            const double p = playheadSeconds (*sp->edit);
+            report->check (near (p, 2.5), "Boucle : un clic avant la zone pendant la lecture est respecté, puis la boucle tourne (attendu 2,50 s, mesuré "_fr + txt (p) + ")");
+
+            // Lancer la lecture alors que le curseur est après la zone
+            auto& tc = sp->edit->getTransport();
+            tc.stop (false, false);
+            tc.setPosition (secs (5.0));
+            pumpSilence (sp->engine, 0.05);
+            settle (next);
+        });
+
+        steps->list.push_back ([sp, report, near, txt, secs, settle] (std::function<void()> next)
+        {
+            auto& tc = sp->edit->getTransport();
+            tc.play (false);
+            pumpSilence (sp->engine, 0.5);
+            const double p = playheadSeconds (*sp->edit);
+            report->check (tc.isPlaying() && near (p, 5.5), "Boucle : lancer la lecture après la zone ne ramène pas dans la boucle (attendu 5,50 s, mesuré "_fr + txt (p) + ")");
+
+            // Lancer la lecture dans la zone : ça boucle
+            tc.stop (false, false);
+            tc.setPosition (secs (3.0));
+            pumpSilence (sp->engine, 0.05);
+            settle (next);
+        });
+
+        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        {
+            auto& tc = sp->edit->getTransport();
+            tc.play (false);
+            pumpSilence (sp->engine, 1.5);   // 3 -> 4 (retour à 2) -> 2,5
+            const double p = playheadSeconds (*sp->edit);
+            report->check (near (p, 2.5), "Boucle : lancée dans la zone, la lecture revient au début de la zone à la fin (attendu 2,50 s, mesuré "_fr + txt (p) + ")");
+
+            tc.stop (false, false);
+            tc.looping = false;
+            tc.setPosition (0_tp);
+            pumpSilence (sp->engine, 0.05);
+            settle (next);
+        });
+    }
+
+    // b) la prise jouée est la dernière (660 Hz)
+    steps->list.push_back ([renderAndCheck] (std::function<void()> next)
+    {
+        renderAndCheck ("lead prise jouee.wav", "Prise jouée : la plus récente (prise 5)"_fr, 0.3, 2.3, 660.0, next);
     });
 
-    // c) choisir la prise 1 (330 Hz)
-    steps->list.push_back ([sp, report, renderSession, outDir, leadClip, freqText] (std::function<void()> next)
+    // c) garder toute la prise 1 (330 Hz)
+    steps->list.push_back ([leadOf, renderAndCheck] (std::function<void()> next)
     {
-        auto leadFile = outDir.getChildFile ("lead prise 1.wav");
-        if (auto c = leadClip())
+        if (auto lead = leadOf())
         {
-            Takes::setActiveTake (*c, 0);
-
-
+            lead->edit.getUndoManager().beginNewTransaction ("Garder la prise");
+            Lanes::activateWholeLane (*lead, laneOfTake (*lead, 1));
         }
 
-        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
-        {
-            const double f = frequencyBetween (sp->engine, leadFile, 0.3, 1.8);
-            report->check (ok && std::abs (f - 330.0) < 15.0, "Choisir la prise 1 (attendu 330 Hz, mesuré "_fr + freqText (f) + ")");
-            next();
-        });
+        renderAndCheck ("lead prise 1.wav", "Garder toute la prise 1"_fr, 0.3, 1.8, 330.0, next);
     });
 
     // c2) la prise 2 a été chantée avec de l'avance dans son fichier : elle doit rester bien calée (220 Hz dès le début)
-    steps->list.push_back ([sp, report, renderSession, outDir, leadClip, freqText] (std::function<void()> next)
+    steps->list.push_back ([leadOf, renderAndCheck] (std::function<void()> next)
     {
-        auto leadFile = outDir.getChildFile ("lead prise 2.wav");
-
-        if (auto c = leadClip())
-            Takes::setActiveTake (*c, 1);
-
-        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        if (auto lead = leadOf())
         {
-            const double f = frequencyBetween (sp->engine, leadFile, 0.3, 1.8);
-            report->check (ok && std::abs (f - 220.0) < 15.0, "Choisir la prise 2, bien calée (attendu 220 Hz, mesuré "_fr + freqText (f) + ")");
+            lead->edit.getUndoManager().beginNewTransaction ("Garder la prise");
+            Lanes::activateWholeLane (*lead, laneOfTake (*lead, 2));
+        }
+
+        renderAndCheck ("lead prise 2.wav", "Garder la prise 2, bien calée"_fr, 0.3, 1.8, 220.0, next);
+    });
+
+    // c3) écouter une prise seule (S) : on entend la prise 5, puis on revient au montage sans l'avoir changé
+    steps->list.push_back ([leadOf, renderAndCheck, report] (std::function<void()> next)
+    {
+        auto lead = leadOf();
+
+        if (lead != nullptr)
+            Lanes::setSoloLane (*lead, laneOfTake (*lead, 5));
+
+        renderAndCheck ("lead prise 5 seule.wav", "Écouter la prise 5 seule (S)"_fr, 0.3, 1.8, 660.0, [leadOf, report, next]
+        {
+            if (auto l = leadOf())
+            {
+                Lanes::setSoloLane (*l, -1);
+                auto t2 = findTake (*l, 2);
+                report->check (takeHeardAt (*l, 1.0) == 2 && t2 != nullptr && Lanes::isActive (*t2) && engineMatchesComp (*l),
+                               "Revenir au montage : la prise 2 est toujours celle qui est gardée"_fr);
+            }
+
             next();
         });
     });
 
-    // d) garder les meilleurs morceaux : prise 3 partout, puis prise 4 de 1,0 s à 1,8 s
-    steps->list.push_back ([sp, report, renderSession, outDir, freqText] (std::function<void()> next)
+    // d) garder les meilleurs passages : prise 3 partout, puis prise 4 de 1,0 s à 1,8 s
+    steps->list.push_back ([leadOf, report, renderSession, outDir, freqText, near, sp] (std::function<void()> next)
     {
-        auto leadFile = outDir.getChildFile ("lead morceaux.wav");
-        auto lead = VocalSession::findTrack (*sp->edit, R::lead);
-
-        if (lead != nullptr)
+        if (auto lead = leadOf())
         {
-            sp->edit->getUndoManager().beginNewTransaction ("Choisir la prise");
-            Takes::useTakeEverywhere (*lead, 2);
-            Takes::useTakeForRange (*lead, 3, { te::TimePosition::fromSeconds (1.0), te::TimePosition::fromSeconds (1.8) });
-            report->check (lead->getClips().size() == 3, "Morceau de prise : le clip est coupé en 3 morceaux"_fr);
+            lead->edit.getUndoManager().beginNewTransaction ("Garder la prise");
+            Lanes::activateWholeLane (*lead, laneOfTake (*lead, 3));
+            lead->edit.getUndoManager().beginNewTransaction ("Garder un passage");
+            Lanes::activateRange (*lead, laneOfTake (*lead, 4), { te::TimePosition::fromSeconds (1.0), te::TimePosition::fromSeconds (1.8) });
+
+            report->check (keptPieces (*lead, 3) == "0.00-1.00 1.80-2.61" && keptPieces (*lead, 4) == "1.00-1.80"
+                             && Lanes::getNumLanes (*lead) == 6 && engineMatchesComp (*lead),
+                           "Passages gardés : prise 3 ("_fr + keptPieces (*lead, 3) + "), prise 4 (" + keptPieces (*lead, 4)
+                             + "), les 6 prises restent dans leurs couloirs");
         }
 
-        renderSession (leadFile, false, [sp, report, leadFile, freqText, next] (bool ok, juce::String)
+        auto leadFile = outDir.getChildFile ("lead passages.wav");
+
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, near, next] (bool ok, juce::String)
         {
             const double a = frequencyBetween (sp->engine, leadFile, 0.2, 0.9);
             const double b = frequencyBetween (sp->engine, leadFile, 1.1, 1.7);
             const double c = frequencyBetween (sp->engine, leadFile, 1.9, 2.5);
-            report->check (ok && std::abs (a - 440.0) < 15.0 && std::abs (b - 550.0) < 15.0 && std::abs (c - 440.0) < 15.0,
-                           "Morceaux : prise 3, puis prise 4, puis prise 3 (mesuré "_fr + freqText (a) + ", " + freqText (b) + ", " + freqText (c) + ")");
+            report->check (ok && near (a, 440.0) && near (b, 550.0) && near (c, 440.0),
+                           "On entend : prise 3, puis prise 4, puis prise 3 (mesuré "_fr + freqText (a) + ", " + freqText (b) + ", " + freqText (c) + ")");
             next();
         });
     });
 
-    // e) enregistrer, rouvrir : les prises et les choix sont gardés
-    steps->list.push_back ([sp, report] (std::function<void()> next)
+    // d2) clic sur un morceau, masquer / afficher, monter / descendre un couloir, annuler
+    steps->list.push_back ([leadOf, report, undoCommand] (std::function<void()> next)
+    {
+        if (auto lead = leadOf())
+        {
+            // Clic sur le morceau du milieu de la prise 3 : elle est de nouveau gardée en entier (et recollée)
+            lead->edit.getUndoManager().beginNewTransaction ("Garder un morceau");
+            Lanes::activateSegmentAt (*lead, laneOfTake (*lead, 3), te::TimePosition::fromSeconds (1.4));
+            report->check (keptPieces (*lead, 3) == "0.00-2.61" && Lanes::getClipsOnLane (*lead, laneOfTake (*lead, 3)).size() == 1,
+                           "Clic sur un morceau : la prise 3 est gardée en entier, ses morceaux sont recollés"_fr);
+
+            undoCommand();
+            report->check (keptPieces (*lead, 3) == "0.00-1.00 1.80-2.61" && keptPieces (*lead, 4) == "1.00-1.80" && engineMatchesComp (*lead),
+                           "Annuler : les passages choisis reviennent"_fr);
+
+            // Masquer la prise 1, puis tout réafficher
+            lead->edit.getUndoManager().beginNewTransaction ("Masquer");
+            Lanes::setLaneHidden (*lead, laneOfTake (*lead, 1), true);
+            const int shownWhenHidden = Lanes::getShownLanes (*lead).size();
+            Lanes::showAllLanes (*lead);
+            report->check (shownWhenHidden == 5 && Lanes::getShownLanes (*lead).size() == 6 && takeHeardAt (*lead, 1.4) == 4,
+                           "Masquer un couloir puis l'afficher : la prise reste là et le son ne change pas"_fr);
+
+            // Monter la prise 5 d'un cran, puis la redescendre
+            lead->edit.getUndoManager().beginNewTransaction ("Monter le couloir");
+            const bool moved = Lanes::moveLane (*lead, laneOfTake (*lead, 5), -1);
+            const bool movedOk = moved && laneOfTake (*lead, 5) == 4 && laneOfTake (*lead, 4) == 5 && Lanes::getLaneName (*lead, 4) == "Prise 5";
+            Lanes::moveLane (*lead, laneOfTake (*lead, 5), 1);
+            report->check (movedOk && laneOfTake (*lead, 5) == 5 && takeHeardAt (*lead, 1.4) == 4,
+                           "Monter puis descendre un couloir (l'ordre des prises change, le son non)"_fr);
+        }
+
+        next();
+    });
+
+    // e) enregistrer, rouvrir : les couloirs, les prises et les passages choisis sont gardés (et on les entend)
+    steps->list.push_back ([sp, leadOf, report, renderSession, outDir, freqText, near] (std::function<void()> next)
     {
         te::EditFileOperations (*sp->edit).save (false, true, false);
         sp->openProjectFile (sp->projectFile);
 
-        juce::Array<int> actives;
-        bool allHaveTakes = true;
+        if (auto lead = leadOf())
+            report->check (Lanes::getNumLanes (*lead) == 6 && keptPieces (*lead, 3) == "0.00-1.00 1.80-2.61" && keptPieces (*lead, 4) == "1.00-1.80"
+                             && engineMatchesComp (*lead),
+                           "Après réouverture : 6 couloirs ("_fr + laneNames (*lead).joinIntoString (", ") + "), passages gardés");
 
-        if (auto lead = VocalSession::findTrack (*sp->edit, R::lead))
+        auto leadFile = outDir.getChildFile ("lead apres reouverture.wav");
+
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, near, next] (bool ok, juce::String)
         {
-            for (auto c : lead->getClips())
-            {
-                actives.add (Takes::getActiveTake (*c) + 1);
-                allHaveTakes = allHaveTakes && Takes::getNumTakes (*c) == 5;
-            }
+            const double a = frequencyBetween (sp->engine, leadFile, 0.2, 0.9);
+            const double b = frequencyBetween (sp->engine, leadFile, 1.1, 1.7);
+            report->check (ok && near (a, 440.0) && near (b, 550.0), "Après réouverture, on entend le même montage (mesuré "_fr
+                                                                       + freqText (a) + ", " + freqText (b) + ")");
+            next();
+        });
+    });
+
+    // e2) copier un passage de la prise 4 vers une nouvelle piste, puis annuler
+    steps->list.push_back ([sp, leadOf, report, undoCommand, takeFiles] (std::function<void()> next)
+    {
+        auto lead = leadOf();
+
+        if (lead == nullptr)
+        {
+            next();
+            return;
         }
 
-        report->check (allHaveTakes && actives == juce::Array<int> { 3, 4, 3 },
-                       "Après réouverture : 3 morceaux, 5 prises chacun, prises 3 / 4 / 3 gardées"_fr);
+        sp->edit->getUndoManager().beginNewTransaction ("Copier vers une nouvelle piste");
+        auto nt = Lanes::sendToNewTrack (*lead, laneOfTake (*lead, 4),
+                                         te::TimeRange (te::TimePosition::fromSeconds (1.0), te::TimePosition::fromSeconds (1.8)), false);
+
+        bool ok = nt != nullptr;
+        juce::String details;
+
+        if (nt != nullptr)
+        {
+            auto tracks = EditHelpers::getTracks (*sp->edit);
+            auto clips = nt->getClips();
+            const bool below = tracks.indexOf (nt) == tracks.indexOf (lead) + 1;
+            const bool toBus = nt->getOutput().getDestinationTrack() == VocalSession::findTrack (*sp->edit, R::bus);
+            const bool oneClip = clips.size() == 1 && std::abs (clips[0]->getPosition().getStart().inSeconds() - 1.0) < 0.01
+                                   && std::abs (clips[0]->getPosition().getEnd().inSeconds() - 1.8) < 0.01
+                                   && clips[0]->getSourceFileReference().getFile() == (*takeFiles)[4] && ! clips[0]->isMuted();
+            const bool sends = VocalSession::getSend (*nt, 0) != nullptr && VocalSession::getSend (*nt, 1) != nullptr;
+            ok = below && toBus && oneClip && sends && VocalSession::getRole (*nt) == R::voice;
+            details = nt->getName() + (below ? ", juste sous le Lead" : ", MAL PLACEE") + (toBus ? ", sortie Bus Voix" : ", MAUVAISE SORTIE")
+                        + (oneClip ? ", passage 1,0-1,8 s" : ", PASSAGE FAUX") + (sends ? ", envois Reverb et Delay" : ", SANS ENVOIS");
+        }
+
+        report->check (ok && keptPieces (*lead, 4) == "1.00-1.80" && Lanes::getNumLanes (*lead) == 6,
+                       "Copier un passage vers une nouvelle piste : "_fr + details + " ; l'original reste dans son couloir");
+
+        const auto newID = nt != nullptr ? nt->itemID : te::EditItemID();
+        undoCommand();
+        report->check (te::findAudioTrackForID (*sp->edit, newID) == nullptr && Lanes::getNumLanes (*lead) == 6,
+                       "Annuler : la nouvelle piste disparaît"_fr);
         next();
+    });
+
+    // e3) déplacer toute la prise 1 vers une nouvelle piste, puis annuler
+    steps->list.push_back ([sp, leadOf, report, undoCommand, takeFiles] (std::function<void()> next)
+    {
+        auto lead = leadOf();
+
+        if (lead == nullptr)
+        {
+            next();
+            return;
+        }
+
+        sp->edit->getUndoManager().beginNewTransaction ("Déplacer vers une nouvelle piste"_fr);
+        auto nt = Lanes::sendToNewTrack (*lead, laneOfTake (*lead, 1), std::nullopt, true);
+
+        bool allTake1 = nt != nullptr && ! nt->getClips().isEmpty();
+
+        if (nt != nullptr)
+            for (auto c : nt->getClips())
+                allTake1 = allTake1 && c->getSourceFileReference().getFile() == (*takeFiles)[1] && ! c->isMuted();
+
+        report->check (allTake1 && findTake (*lead, 1) == nullptr && Lanes::getNumLanes (*lead) == 5
+                         && takeHeardAt (*lead, 0.5) == 3 && takeHeardAt (*lead, 1.4) == 4 && engineMatchesComp (*lead),
+                       "Déplacer toute la prise 1 vers une nouvelle piste : elle quitte les couloirs du Lead, le montage ne change pas"_fr);
+
+        undoCommand();
+        report->check (findTake (*lead, 1) != nullptr && Lanes::getNumLanes (*lead) == 6 && engineMatchesComp (*lead),
+                       "Annuler : la prise 1 revient dans son couloir"_fr);
+        next();
+    });
+
+    // e4) supprimer la prise 4 (gardée de 1,0 à 1,8 s) : la prise la plus récente qui reste prend le relais, puis annuler
+    steps->list.push_back ([sp, leadOf, report, renderSession, outDir, freqText, near, undoCommand] (std::function<void()> next)
+    {
+        if (auto lead = leadOf())
+        {
+            sp->edit->getUndoManager().beginNewTransaction ("Supprimer la prise");
+            Lanes::deleteLane (*lead, laneOfTake (*lead, 4));
+            report->check (findTake (*lead, 4) == nullptr && Lanes::getNumLanes (*lead) == 5 && takeHeardAt (*lead, 1.4) == 5,
+                           "Supprimer la prise 4 : son couloir disparaît, la prise 5 (la plus récente) prend sa place"_fr);
+        }
+
+        auto leadFile = outDir.getChildFile ("lead sans prise 4.wav");
+
+        renderSession (leadFile, false, [sp, leadOf, report, leadFile, freqText, near, undoCommand, next] (bool ok, juce::String)
+        {
+            const double b = frequencyBetween (sp->engine, leadFile, 1.1, 1.7);
+            report->check (ok && near (b, 660.0), "Sans la prise 4, on entend la prise 5 à cet endroit (mesuré "_fr + freqText (b) + ")");
+
+            undoCommand();
+
+            if (auto lead = leadOf())
+                report->check (findTake (*lead, 4) != nullptr && keptPieces (*lead, 4) == "1.00-1.80" && Lanes::getNumLanes (*lead) == 6
+                                 && engineMatchesComp (*lead),
+                               "Annuler : la prise 4 revient, avec son passage gardé"_fr);
+            next();
+        });
     });
 
     // f) mix complet
@@ -731,7 +1118,8 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 send->setGainDb (-12.0f);
 
             for (auto c : lead->getClips())
-                leadEnd = juce::jmax (leadEnd, c->getPosition().getEnd().inSeconds());
+                if (! c->isMuted())
+                    leadEnd = juce::jmax (leadEnd, c->getPosition().getEnd().inSeconds());
         }
 
         auto voiceFile = outDir.getChildFile ("voix seule test.wav");
@@ -745,11 +1133,159 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                                       + juce::String (voicePeak, 3) + (ok ? ")" : ", " + error + ")"));
             report->check (tailPeak > 0.0005f && tailPeak < voicePeak,
                            "Voix seule : traîne de la Reverb après la fin de la voix (crête "_fr + juce::String (tailPeak, 4) + ")");
+
+            if (auto l = VocalSession::findTrack (*sp->edit, R::lead))
+                if (auto send = VocalSession::getSend (*l, 0))
+                    send->setGainDb (-100.0f);
+
             next();
         });
     });
 
-    // h) rapport
+    // h) supprimer les morceaux non gardés : il ne reste que les prises 3 et 4, et le son ne change pas
+    steps->list.push_back ([sp, leadOf, report, renderSession, outDir, freqText, near] (std::function<void()> next)
+    {
+        if (auto lead = leadOf())
+        {
+            sp->edit->getUndoManager().beginNewTransaction ("Supprimer les prises non gardées"_fr);
+            const int removed = Lanes::deleteUnusedTakes (*lead);
+            report->check (removed > 0 && Lanes::getNumLanes (*lead) == 2 && findTake (*lead, 1) == nullptr && findTake (*lead, 5) == nullptr,
+                           "Supprimer les morceaux non gardés : il reste 2 couloirs ("_fr + laneNames (*lead).joinIntoString (", ") + ")");
+        }
+
+        auto leadFile = outDir.getChildFile ("lead nettoye.wav");
+
+        renderSession (leadFile, false, [sp, report, leadFile, freqText, near, next] (bool ok, juce::String)
+        {
+            const double a = frequencyBetween (sp->engine, leadFile, 0.2, 0.9);
+            const double b = frequencyBetween (sp->engine, leadFile, 1.1, 1.7);
+            const double c = frequencyBetween (sp->engine, leadFile, 1.9, 2.5);
+            report->check (ok && near (a, 440.0) && near (b, 550.0) && near (c, 440.0),
+                           "Après le ménage, on entend le même montage (mesuré "_fr + freqText (a) + ", " + freqText (b) + ", " + freqText (c) + ")");
+            next();
+        });
+    });
+
+    // i) importer un son par-dessus les prises : il va dans un nouveau couloir et il est joué, puis annuler
+    steps->list.push_back ([sp, leadOf, report, outDir, undoCommand] (std::function<void()> next)
+    {
+        if (auto lead = leadOf())
+        {
+            sp->importFiles ({ outDir.getChildFile ("voix test.wav").getFullPathName() }, lead, 0_tp, false);
+            report->check (Lanes::getNumLanes (*lead) == 3 && takeHeardAt (*lead, 1.0) == 0 && engineMatchesComp (*lead),
+                           "Importer un son par-dessus les prises : nouveau couloir, et c'est lui qu'on entend"_fr);
+
+            undoCommand();
+            report->check (Lanes::getNumLanes (*lead) == 2 && takeHeardAt (*lead, 1.4) == 4 && engineMatchesComp (*lead),
+                           "Annuler l'import : le montage revient"_fr);
+        }
+
+        next();
+    });
+
+    // i2) couplet et refrain sur la même piste : plusieurs prises par couloir, et on agit sur une seule prise à la fois
+    steps->list.push_back ([sp, report, takeFiles] (std::function<void()> next)
+    {
+        auto choirs = VocalSession::findTrack (*sp->edit, R::choirs);
+
+        if (choirs == nullptr)
+        {
+            next();
+            return;
+        }
+
+        // Comme 4 enregistrements : couplet (0 s), refrain (4 s), couplet rechanté, refrain rechanté
+        auto record = [sp, choirs] (const juce::File& f, double at)
+        {
+            auto snap = Lanes::takeSnapshot (*sp->edit);
+            EditHelpers::insertAudioFile (*choirs, f, te::TimePosition::fromSeconds (at));
+            Lanes::adoptRecording (*sp->edit, snap);
+        };
+
+        record ((*takeFiles)[1], 0.0);
+        record ((*takeFiles)[3], 4.0);
+        record ((*takeFiles)[2], 0.0);
+        record ((*takeFiles)[4], 4.0);
+
+        report->check (Lanes::getNumLanes (*choirs) == 2 && laneNames (*choirs).joinIntoString (" / ") == "Prises 1, 2 / Prises 3, 4"
+                         && takeHeardAt (*choirs, 1.0) == 3 && takeHeardAt (*choirs, 5.0) == 4,
+                       "Couplet et refrain : 2 couloirs ("_fr + laneNames (*choirs).joinIntoString (" / ") + "), les prises rechantées sont jouées");
+
+        sp->edit->getUndoManager().beginNewTransaction ("Garder la prise");
+        Lanes::activateWholeTake (*choirs, 0, 2);
+        report->check (takeHeardAt (*choirs, 1.0) == 3 && takeHeardAt (*choirs, 5.0) == 2,
+                       "Garder toute la prise 2 (refrain) : le couplet ne change pas"_fr);
+
+        sp->edit->getUndoManager().beginNewTransaction ("Supprimer la prise");
+        Lanes::deleteTake (*choirs, 1, 3);
+        report->check (findTake (*choirs, 3) == nullptr && findTake (*choirs, 4) != nullptr && Lanes::getNumLanes (*choirs) == 2
+                         && takeHeardAt (*choirs, 1.0) == 1 && takeHeardAt (*choirs, 5.0) == 2 && engineMatchesComp (*choirs),
+                       "Supprimer seulement la prise 3 : la prise 4 reste dans le couloir, la prise 1 reprend le couplet"_fr);
+        next();
+    });
+
+    // j) sessions des versions précédentes : leurs prises deviennent des couloirs, ce qu'on entendait est gardé
+    steps->list.push_back ([sp, report, takeFiles] (std::function<void()> next)
+    {
+        auto dbl = VocalSession::findTrack (*sp->edit, R::doubleVoice);
+        auto backs = VocalSession::findTrack (*sp->edit, R::backs);
+        const auto f1 = (*takeFiles)[1], f2 = (*takeFiles)[2], f3 = (*takeFiles)[3], f4 = (*takeFiles)[4];
+
+        if (dbl != nullptr && backs != nullptr)
+        {
+            // Étape 3 : un clip avec sa liste de prises (DOCART_TAKES), la prise 2 jouée
+            if (auto c = EditHelpers::insertAudioFile (*dbl, f2, 0_tp))
+            {
+                juce::ValueTree list ("DOCART_TAKES");
+
+                for (auto& f : { f1, f2 })
+                {
+                    juce::ValueTree take ("DOCART_TAKE");
+                    te::SourceFileReference (*sp->edit, take, "source").setToFile (f, te::SourceFileReference::PathStyle::chooseBest, false);
+                    take.setProperty ("anchor", 0.0, nullptr);
+                    list.appendChild (take, nullptr);
+                }
+
+                c->state.appendChild (list, nullptr);
+            }
+
+            // Moteur audio : un enregistrement en boucle d'une vieille session (liste de prises du moteur), la prise 4 jouée
+            if (auto c = EditHelpers::insertAudioFile (*backs, f4, 0_tp))
+            {
+                c->addTake (f3);
+                c->addTake (f4);
+            }
+
+            Lanes::prepareEdit (*sp->edit);
+
+            auto heardFile = [] (te::AudioTrack& t, double time)
+            {
+                for (auto c : t.getClips())
+                    if (! c->isMuted() && time >= c->getPosition().getStart().inSeconds() && time < c->getPosition().getEnd().inSeconds())
+                        return c->getSourceFileReference().getFile();
+
+                return juce::File();
+            };
+
+            auto noOldLists = [] (te::AudioTrack& t)
+            {
+                for (auto c : t.getClips())
+                    if (c->state.getChildWithName ("DOCART_TAKES").isValid() || c->state.getChildWithName (te::IDs::TAKES).isValid())
+                        return false;
+
+                return true;
+            };
+
+            report->check (Lanes::getNumLanes (*dbl) == 2 && heardFile (*dbl, 1.0) == f2 && noOldLists (*dbl) && engineMatchesComp (*dbl),
+                           "Ancienne session (étape 3) : ses 2 prises deviennent 2 couloirs, la prise qu'on entendait est gardée"_fr);
+            report->check (Lanes::getNumLanes (*backs) == 2 && heardFile (*backs, 1.0) == f4 && noOldLists (*backs) && engineMatchesComp (*backs),
+                           "Ancienne boucle du moteur : chaque passage dans son couloir, le passage qu'on entendait est gardé"_fr);
+        }
+
+        next();
+    });
+
+    // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {
         if (sp != nullptr && sp->edit != nullptr)

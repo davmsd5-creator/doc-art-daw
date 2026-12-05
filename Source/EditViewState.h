@@ -4,7 +4,7 @@
 
 #include "VocalSession.h"
 #include "InputMeter.h"
-#include "Takes.h"
+#include "Lanes.h"
 
 //==============================================================================
 /** L'état de l'affichage de la fenêtre projet : zoom, défilement, hauteur des pistes, piste sélectionnée. */
@@ -81,13 +81,13 @@ public:
         return VocalSession::isReturnOrBus (VocalSession::getRole (t)) ? compactHeight : trackHeight;
     }
 
+    /** Nombre de couloirs de prises affichés sous la piste (les couloirs masqués ne sont pas comptés). */
     int getNumLanesShown (te::AudioTrack& t) const
     {
-        if (! isLanesOpen (t))
+        if (! isLanesOpen (t) || ! Lanes::hasLanes (t))
             return 0;
 
-        const int n = Takes::getMaxTakesOnTrack (t);
-        return n >= 2 ? n : 0;
+        return Lanes::getShownLanes (t).size();
     }
 
     int getHeightFor (te::AudioTrack& t) const

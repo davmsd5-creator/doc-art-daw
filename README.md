@@ -11,14 +11,15 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 
 ## Le plan
 
-**V1 - Enregistrer**, en 6 étapes validées une par une :
+**V1 - Enregistrer**, en 7 étapes validées une par une :
 
 1. **La base** *(validée)* : session voix toute prête (Beat, Lead, Double, Backs, Chœurs, Ad-libs, Reverb, Delay, Bus Voix), tempo, tonalité, carte son, import du beat.
 2. **Enregistrer** *(validée)* : armer une piste, s'entendre au casque, décompte, métronome.
-3. **Les prises** *(en test)* : une prise par passage en boucle, et on garde les meilleurs morceaux.
-4. **Éditer** : couper, déplacer, fondus, volume des clips, sections (couplet, refrain).
-5. **La console** : plugins VST3/AU, envois Reverb et Delay, Bus Voix.
-6. **Exporter** : le mix et les pistes voix en WAV.
+3. **Les prises** *(corrigée, en test)* : boucle façon Cubase corrigée dans le moteur audio ; couloirs de prises façon Cubase (chaque prise dans son couloir, choix des passages à la main, écouter une prise seule, masquer, supprimer, copier ou déplacer vers une nouvelle piste).
+4. **Les pistes** : « Ajouter une piste » sans limite (audio mono ou stéréo, groupe, effet, dossier) avec nom, couleur, nombre, entrée et sortie ; supprimer, dupliquer, renommer, réorganiser ; envoyer une piste vers un groupe.
+5. **Éditer** : couper, déplacer, fondus, volume des clips, sections (couplet, refrain).
+6. **La console** : voies d'entrée et de sortie, groupes, effets, envois, routage complet, plugins VST3/AU.
+7. **Exporter** : le mix et les pistes voix en WAV.
 
 Ensuite : **V2 - Polir** (chaîne voix en un plugin, correction de justesse en direct), **V3 - Accorder** (éditeur de notes
 façon VariAudio), **V4 - Aligner et nettoyer**, **V5 - Outils intelligents**.

@@ -47,6 +47,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
@@ -62,9 +63,17 @@ private:
 
     /** Le bouton « ▸ 3 prises » qui ouvre les couloirs de prises sous la piste. */
     juce::TextButton lanesButton;
-    int lastNumTakes = 0;
+    int lastNumLanes = 0, lastShownLanes = 0;
+    juce::String lastLaneState;
     int getMainHeight() const;
     void mouseUp (const juce::MouseEvent&) override;
+
+    // Couloirs de prises : une ligne par couloir affiché, avec « S » (écouter seule) et l'œil (masquer)
+    int getLaneRowAt (int y) const;
+    juce::Rectangle<int> getLaneRowBounds (int row) const;
+    juce::Rectangle<int> getLaneSoloBounds (int row) const;
+    juce::Rectangle<int> getLaneHideBounds (int row) const;
+    juce::String getLaneStateText();
 
     LetterButton armButton { "R", Theme::record, juce::Colours::white },
                  muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
@@ -175,8 +184,6 @@ private:
     // Couloirs de prises
     void paintLanes (juce::Graphics&, const EditViewState::Row&);
     void paintLoop (juce::Graphics&);
-    te::SmartThumbnail* getTakeThumbnail (const juce::File&);
-    std::map<juce::String, std::unique_ptr<te::SmartThumbnail>> takeThumbnails;
 
     struct LaneDrag
     {
@@ -187,6 +194,18 @@ private:
     };
 
     LaneDrag laneDrag;
+
+    /** Le dernier passage choisi en glissant dans un couloir (pour le clic droit : le copier vers une nouvelle piste...). */
+    struct LaneSelection
+    {
+        te::EditItemID trackID;
+        int lane = -1;
+        te::TimeRange range;
+    };
+
+    LaneSelection laneSelection;
+
+    /** Le couloir (vrai numéro) sous la souris, s'il y en a un. */
     bool laneHitTest (const std::vector<EditViewState::Row>&, juce::Point<float>, te::AudioTrack*& track, int& lane) const;
 
     te::AudioTrack* dropTrack = nullptr;

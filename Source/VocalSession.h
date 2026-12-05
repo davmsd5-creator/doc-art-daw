@@ -64,6 +64,10 @@ namespace VocalSession
     /** Les envois de la piste vers les retours (0 = Reverb, 1 = Delay). */
     te::AuxSendPlugin* getSend (te::AudioTrack&, int bus);
 
+    /** Ajoute une piste juste sous `reference`, branchée comme elle : même couleur, même sortie (Bus Voix...),
+        mêmes envois vers la Reverb et le Delay, même volume et même panoramique. */
+    te::AudioTrack* addTrackBelow (te::AudioTrack& reference, const juce::String& name, Role role);
+
     //==============================================================================
     // Tonalité
     juce::StringArray getNoteNames();       // Do, Do#, Ré, Mib...

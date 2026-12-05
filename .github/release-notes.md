@@ -1,16 +1,24 @@
-## DOC ART STUDIO - studio voix - V1, étape 3 : les prises
+## DOC ART STUDIO - studio voix - V1, étape 3 corrigée : la boucle et les couloirs de prises
 
-Nouveau dans cette étape :
-- **Boucle** : glisse sur la règle (au-dessus des pistes) pour choisir la zone, ou touche **L** / bouton boucle. Touche **P** : la boucle prend la place du clip sélectionné.
-- **Une prise par passage** : en boucle, chaque tour enregistré donne une prise. C'est la dernière qui est jouée.
-- **Rechanter au même endroit** ajoute une prise au lieu d'effacer l'ancienne.
-- **Couloirs de prises** (comme les lanes de Cubase) : bouton **« ▸ 5 prises »** sur la piste. Ils s'ouvrent tout seuls après l'enregistrement.
-  - **Clic** sur une prise : elle est jouée pour ce morceau.
-  - **Glisser** sur un passage d'une prise : seul ce passage est pris dans cette prise (le clip est coupé en morceaux, avec un petit fondu aux raccords).
-  - **Clic sur « Prise 2 »** à gauche : la prise 2 partout sur la piste.
-  - Clic droit sur un clip : choisir la prise, cacher les couloirs, ou oublier les autres prises.
-- **Envois Reverb et Delay à zéro** dans les nouvelles sessions : tu entends ta voix telle quelle (réglage dans la console, à l'étape 5). Dans tes anciennes sessions, clique sur **M** des pistes Reverb et Delay pour les couper.
-- Tout s'annule avec **Cmd+Z** (Ctrl+Z sur Windows) et la session se sauvegarde après chaque prise.
+### La boucle, corrigée dans le moteur audio (comme dans Cubase)
+- Allumer ou éteindre la boucle pendant la lecture ne déplace plus la tête de lecture.
+- Avant la zone : la lecture avance normalement, entre dans la boucle, puis revient au début de la zone à la fin.
+- Après la zone : la lecture continue, sans boucler.
+- Lancer la lecture ou cliquer dans la règle, même hors de la zone : la lecture part de là.
+- Glisse sur la règle pour choisir la zone. Touche **L** ou bouton boucle pour l'allumer. Touche **P** : la boucle prend la place du clip sélectionné.
+
+### Les couloirs de prises (comme les Take Lanes de Cubase)
+- Chaque nouvelle prise arrive dans **son propre couloir**, empilé sous la piste. Rien n'est jamais effacé : les anciennes prises restent dans leurs couloirs.
+- En boucle, chaque passage donne une prise, chacune dans son couloir.
+- La dernière prise est jouée au départ. Ensuite, c'est toi qui choisis :
+  - **Clic** sur un morceau d'une prise : il est gardé à cet endroit.
+  - **Glisser** sur un passage : seul ce passage est gardé dans cette prise (petit fondu aux raccords).
+  - **Clic sur le nom** du couloir (à gauche) : toute la prise est gardée.
+- **S** : écouter une prise seule (ton montage ne change pas). **L'œil** : masquer un couloir.
+- **Clic droit sur une prise** : garder ce passage ou toute la prise, copier ou déplacer le passage ou la prise vers une **nouvelle piste** (seulement quand tu le demandes), monter ou descendre le couloir, masquer, supprimer la prise.
+- **Clic droit sur la piste** : afficher les prises masquées, supprimer les morceaux non gardés.
+- Les morceaux non gardés sont seulement rendus muets : tu peux changer tes choix à tout moment. Tout s'annule avec **Cmd+Z** (Ctrl+Z sur Windows).
+- Tes sessions de l'étape 3 s'ouvrent avec leurs prises rangées en couloirs, et ce que tu entendais est gardé.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
