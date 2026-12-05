@@ -19,6 +19,10 @@
 #     - quand le moteur reconstruit ses appareils pendant la lecture (une carte
 #       son, un appareil MIDI ou un casque apparaît, la carte son redémarre...),
 #       la lecture continue au même endroit au lieu de s'arrêter en silence.
+#
+#  3) Un clic dans la règle n'est jamais perdu :
+#     - tant que le moteur n'a pas encore pris la nouvelle position, l'affichage
+#       ne la remplace plus par l'ancienne (sinon Lecture repartait de l'ancienne).
 # =============================================================================
 
 # docart_corriger(<fichier> <marqueur> <correction> [<correction> ...])
@@ -299,3 +303,25 @@ set(TC_REPRISE_APRES [==[
 docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
                 "DOCART-REPRISE"
                 TC_REPRISE)
+
+# -----------------------------------------------------------------------------
+#  3) Un clic dans la règle n'est jamais perdu (TransportControl)
+# -----------------------------------------------------------------------------
+set(TC_CURSEUR_SUR_AVANT [==[
+    // Update the transport state from the playhead if we have one
+    if (isPlayContextActive()
+         && (! transportState->userDragging)
+]==])
+
+set(TC_CURSEUR_SUR_APRES [==[
+    // Update the transport state from the playhead if we have one
+    // DOCART-CURSEUR-SUR: not while a cursor move is still waiting for the audio thread (the play
+    // head still shows the old place: copying it would lose the move and Play would start there)
+    if (isPlayContextActive()
+         && ! playbackContext->getPendingPositionChange().has_value()
+         && (! transportState->userDragging)
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
+                "DOCART-CURSEUR-SUR"
+                TC_CURSEUR_SUR)

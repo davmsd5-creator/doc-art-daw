@@ -244,11 +244,31 @@ namespace
                               private juce::ChangeListener,
                               private juce::Timer
     {
+        /** Compte les démarrages et arrêts de la carte son. */
+        struct DeviceWatcher  : public juce::AudioIODeviceCallback
+        {
+            void audioDeviceIOCallbackWithContext (const float* const*, int, float* const* out, int numOut, int n,
+                                                   const juce::AudioIODeviceCallbackContext&) override
+            {
+                for (int i = 0; i < numOut; ++i)
+                    if (out[i] != nullptr)
+                        juce::FloatVectorOperations::clear (out[i], n);
+            }
+
+            void audioDeviceAboutToStart (juce::AudioIODevice*) override   { ++starts; }
+            void audioDeviceStopped() override                              { ++stops; }
+
+            std::atomic<int> starts { 0 }, stops { 0 };
+        };
+
         TransportTracer (te::Edit& e, std::function<juce::uint64()> numCallbacks)
             : edit (e), getNumCallbacks (std::move (numCallbacks))
         {
             edit.getTransport().addListener (this);
             edit.engine.getDeviceManager().addChangeListener (this);
+            edit.engine.getDeviceManager().deviceManager.addAudioCallback (&deviceWatcher);
+            lastStarts = deviceWatcher.starts.load();
+            lastStops = deviceWatcher.stops.load();
             start = juce::Time::getMillisecondCounterHiRes();
             lastCalls = getNumCallbacks();
             lastCallTime = elapsed();
@@ -269,6 +289,7 @@ namespace
             {
                 edit.getTransport().removeListener (this);
                 edit.engine.getDeviceManager().removeChangeListener (this);
+                edit.engine.getDeviceManager().deviceManager.removeAudioCallback (&deviceWatcher);
             }
 
             attached = false;
@@ -292,6 +313,19 @@ namespace
         {
             auto& tc = edit.getTransport();
             const auto now = elapsed();
+
+            // La carte son a-t-elle été arrêtée ou redémarrée ?
+            if (const int st = deviceWatcher.stops.load(); st != lastStops)
+            {
+                note ("carte son arretee (" + juce::String (st - lastStops) + " fois)");
+                lastStops = st;
+            }
+
+            if (const int st = deviceWatcher.starts.load(); st != lastStarts)
+            {
+                note ("carte son (re)demarree (" + juce::String (st - lastStarts) + " fois)");
+                lastStarts = st;
+            }
 
             // La carte son appelle-t-elle toujours le moteur ?
             const auto calls = getNumCallbacks();
@@ -371,6 +405,8 @@ namespace
         }
 
         te::Edit& edit;
+        DeviceWatcher deviceWatcher;
+        int lastStarts = 0, lastStops = 0;
         bool attached = true;
         std::function<juce::uint64()> getNumCallbacks;
         double start = 0.0, lastCallTime = 0.0;
@@ -897,7 +933,9 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                 auto* epc = t.getCurrentPlaybackContext();
                 (*loopTrace)->note (what + " | transport " + juce::String (t.getPosition().inSeconds(), 3)
                                     + (t.isPlaying() ? " LECTURE" : " stop") + " / tete " + juce::String (playheadSeconds (*sp->edit), 3)
-                                    + (epc != nullptr && epc->isPlaybackGraphAllocated() ? "" : " [graphe absent]"));
+                                    + (epc != nullptr && epc->isPlaybackGraphAllocated() ? "" : " [graphe absent]")
+                                    + (epc != nullptr && epc->getPendingPositionChange().has_value() ? " [position en attente]" : "")
+                                    + " | charge " + juce::String (juce::roundToInt (sp->engine.getDeviceManager().getCpuUsage() * 100.0)) + " %");
             }
         };
 
@@ -915,6 +953,31 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             pumpSilence (sp->engine, 0.5);
             report->check (tc.isPlaying() && ! tc.looping.get() && std::abs (playheadSeconds (*sp->edit) - 1.0) < 0.06,
                            "Boucle sans zone : Lecture marche quand même (la boucle est éteinte)"_fr);
+            tc.stop (false, false);
+            settle (next);
+        });
+
+        // Clic dans la règle pendant que le moteur audio ne tourne pas (carte son en pause, appareils en
+        // reconstruction...) : le clic n'est pas perdu, Lecture part bien de là
+        steps->list.push_back ([sp, secs] (std::function<void()> next)
+        {
+            auto& tc = sp->edit->getTransport();
+            tc.stop (false, false);
+            tc.looping = false;
+            tc.setPosition (secs (1.5));
+            juce::Timer::callAfterDelay (450, next);   // sans faire tourner le moteur
+        });
+
+        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        {
+            auto& tc = sp->edit->getTransport();
+            const double before = tc.getPosition().inSeconds();
+            tc.play (false);
+            pumpSilence (sp->engine, 0.5);
+            const double p = playheadSeconds (*sp->edit);
+            report->check (near (before, 1.5) && near (p, 2.0),
+                           "Clic dans la règle quand le moteur ne tourne pas : il n'est pas perdu, Lecture part de là (attendu 1,50 puis 2,00 s, mesuré "_fr
+                             + txt (before) + " puis " + txt (p) + ")");
             tc.stop (false, false);
             settle (next);
         });
