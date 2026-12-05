@@ -501,6 +501,44 @@ public:
         return edits;
     }
 
+    /** Les messages du moteur audio (lecture ou enregistrement refusés...) vont dans la barre d'état de l'appli. */
+    void showWarningMessage (const juce::String& message) override    { showEngineMessage (message); }
+    void showInfoMessage (const juce::String& message) override       { showEngineMessage (message); }
+
+    std::function<void (const juce::String&)> onMessage;
+
     te::Edit* currentEdit = nullptr;
     te::SelectionManager* currentSelection = nullptr;
+
+private:
+    void showEngineMessage (const juce::String& message)
+    {
+        if (! juce::MessageManager::getInstance()->isThisTheMessageThread())
+        {
+            juce::MessageManager::callAsync ([this, message] { showEngineMessage (message); });
+            return;
+        }
+
+        if (onMessage)
+            onMessage (translate (message));
+        else
+            te::UIBehaviour::showInfoMessage (message);
+    }
+
+    static juce::String translate (const juce::String& m)
+    {
+        if (m.containsIgnoreCase ("Can't play in loop mode"))
+            return juce::String::fromUTF8 ("Lecture impossible : la zone de boucle est trop petite. Glisse sur la règle pour la choisir, ou éteins la boucle (L).");
+
+        if (m.containsIgnoreCase ("To record in loop mode"))
+            return juce::String::fromUTF8 ("Pour enregistrer en boucle, la zone de boucle doit durer au moins 2 secondes. Agrandis-la sur la règle, ou éteins la boucle (L).");
+
+        if (m.containsIgnoreCase ("Recording is only possible"))
+            return juce::String::fromUTF8 ("Pour enregistrer, arme une piste voix (bouton R) avec une entrée de la carte son.");
+
+        if (m.containsIgnoreCase ("either loop mode or punch"))
+            return juce::String::fromUTF8 ("On ne peut pas enregistrer en boucle et en punch en même temps.");
+
+        return m;
+    }
 };

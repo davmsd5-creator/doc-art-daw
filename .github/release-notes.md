@@ -20,9 +20,16 @@
 - Les morceaux non gardés sont seulement rendus muets : tu peux changer tes choix à tout moment. Tout s'annule avec **Cmd+Z** (Ctrl+Z sur Windows).
 - Tes sessions de l'étape 3 s'ouvrent avec leurs prises rangées en couloirs, et ce que tu entendais est gardé.
 
+### Corrections
+- **Lecture et Enregistrer ne restent plus bloqués** par une boucle allumée sans zone (ou trop petite) : la boucle s'éteint toute seule et un message l'explique. Glisser sur la règle crée toujours une vraie zone.
+- **Carte son surveillée** : si elle ne fait pas tourner l'appli, un message le dit tout de suite, avec **Studio > Relancer la carte son**.
+- **Mac : autorisation du micro** demandée dès l'ouverture. Sans elle, macOS bloque complètement une carte son qui a des entrées (comme la Volt) : ni lecture, ni enregistrement. Elle reste maintenant valable pour les prochaines versions.
+- Les messages du moteur audio s'affichent en français dans la barre du bas.
+
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
 2. Si macOS la bloque : **Réglages Système > Confidentialité et sécurité**, tout en bas, **Ouvrir quand même**.
+3. Au premier lancement, quand le Mac demande l'accès au micro : **Autoriser**. Si tu avais refusé : ouvre **Terminal**, colle `tccutil reset Microphone com.docart.studio`, appuie sur Entrée, puis relance l'appli.
 
 ### Windows
 1. Télécharge `DOC-ART-STUDIO-Windows.zip`, clic droit > **Extraire tout**, puis double-clique sur **DOC ART STUDIO.exe**.

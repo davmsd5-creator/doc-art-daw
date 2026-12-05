@@ -8,6 +8,8 @@
 MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm, DocArtUIBehaviour& ui)
     : engine (e), commandManager (cm), uiBehaviour (ui)
 {
+    uiBehaviour.onMessage = [this] (const juce::String& m) { showMessage (m); };
+
     addAndMakeVisible (transportBar);
     addAndMakeVisible (statusBar);
     addAndMakeVisible (startScreen);
@@ -53,6 +55,7 @@ MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm
 
 MainComponent::~MainComponent()
 {
+    uiBehaviour.onMessage = nullptr;
     stopTimer();
     engine.getDeviceManager().removeChangeListener (this);
     closeEdit();
@@ -715,6 +718,8 @@ void MainComponent::updateTitle()
 
 void MainComponent::timerCallback()
 {
+    checkAudioDeviceRunning();
+
     const bool recordingNow = edit != nullptr && edit->getTransport().isRecording();
 
     if (wasRecording && ! recordingNow)
@@ -801,6 +806,192 @@ void MainComponent::toggleRecord()
     startRecordingNow();
 }
 
+void MainComponent::makeLoopPlayable (bool forRecording)
+{
+    if (edit == nullptr)
+        return;
+
+    auto& transport = edit->getTransport();
+
+    if (! transport.looping.get())
+        return;
+
+    const auto length = transport.getLoopRange().getLength();
+
+    // Le moteur refuse de lire avec une zone vide, et d'enregistrer en boucle sur moins de 2 secondes
+    if (length < te::TimeDuration::fromSeconds (0.1))
+    {
+        transport.looping = false;
+        showMessage ("La boucle n'avait pas de zone : je l'ai éteinte. Glisse sur la règle pour choisir une zone."_fr);
+    }
+    else if (forRecording && length < te::TimeDuration::fromSeconds (2.0))
+    {
+        transport.looping = false;
+        showMessage ("Zone de boucle trop courte pour enregistrer en boucle (moins de 2 secondes) : j'enregistre sans la boucle."_fr);
+    }
+}
+
+void MainComponent::checkTransportStarted (bool recording)
+{
+    juce::Timer::callAfterDelay (900, [sp = juce::Component::SafePointer<MainComponent> (this), recording]
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        auto& transport = sp->edit->getTransport();
+
+        if (recording ? transport.isRecording() : transport.isPlaying())
+            return;
+
+        // Pas démarré : si c'est la carte son, on le dit (sinon le moteur a déjà donné la raison)
+        auto* device = sp->engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+
+        if (device == nullptr)
+            sp->showMessage ((recording ? "L'enregistrement n'a pas démarré : "_fr : "La lecture n'a pas démarré : "_fr)
+                               + "aucune carte son n'est choisie. Ouvre la configuration du studio (roue dentée)."_fr);
+        else if (! device->isPlaying() || ! sp->isAudioDeviceRunning())
+            sp->showAudioDeviceProblem();
+    });
+}
+
+//==============================================================================
+// La carte son
+//==============================================================================
+bool MainComponent::isAudioDeviceRunning() const
+{
+    return audioDeviceRunning;
+}
+
+void MainComponent::checkAudioDeviceRunning()
+{
+    auto& dm = engine.getDeviceManager().deviceManager;
+    auto* device = dm.getCurrentAudioDevice();
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto calls = inputMonitor.getNumCallbacks();
+
+    // La carte simulée des tests n'est appelée que pendant les tests : on ne la surveille pas
+    if (device == nullptr || selfTestMode || dm.getCurrentAudioDeviceType() == "Hosted Device")
+    {
+        lastAudioCallbacks = calls;
+        lastAudioCallbackTime = now;
+        audioDeviceRunning = device != nullptr;
+        return;
+    }
+
+    if (calls != lastAudioCallbacks)
+    {
+        lastAudioCallbacks = calls;
+        lastAudioCallbackTime = now;
+
+        if (! audioDeviceRunning)
+        {
+            audioDeviceRunning = true;
+            showMessage ("La carte son tourne : « "_fr + device->getName() + " »."_fr);
+        }
+
+        return;
+    }
+
+    // Plus aucun appel depuis 2 secondes : la carte son ne tourne pas (le détail s'affiche quand on appuie sur Lecture ou Enregistrer)
+    if (audioDeviceRunning && now - lastAudioCallbackTime > 2000)
+    {
+        audioDeviceRunning = false;
+        showMessage ("La carte son « "_fr + device->getName() + " » ne tourne pas : ni lecture, ni enregistrement possibles. "
+                     "Menu Studio > Relancer la carte son."_fr);
+    }
+}
+
+void MainComponent::showAudioDeviceProblem()
+{
+    auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+    const auto name = device != nullptr ? device->getName() : juce::String ("?");
+    bool micBlocked = false;
+
+   #if JUCE_MAC
+    micBlocked = juce::RuntimePermissions::isRequired (juce::RuntimePermissions::recordAudio)
+                  && ! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio);
+   #endif
+
+    showMessage ("La carte son « "_fr + name + " » ne tourne pas : ni lecture, ni enregistrement possibles."_fr);
+
+    juce::String text;
+    text << "La carte son « "_fr << name << " » ne fait pas tourner DOC ART STUDIO : la lecture et l'enregistrement ne peuvent pas avancer.\n\n"_fr;
+
+    if (micBlocked)
+        text << "Sur ce Mac, DOC ART STUDIO n'a pas l'autorisation d'utiliser le micro. Comme ta carte son a des entrées, "
+                "le Mac la bloque complètement.\n\nOuvre les réglages du micro, autorise DOC ART STUDIO, puis clique sur "
+                "« Relancer la carte son »."_fr;
+    else
+        text << "Vérifie que la carte son est bien branchée et allumée, puis clique sur « Relancer la carte son ». "
+                "Tu peux aussi en choisir une autre dans la configuration du studio."_fr;
+
+    auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+                                            .withTitle ("La carte son ne tourne pas")
+                                            .withMessage (text)
+                                            .withButton ("Relancer la carte son", 1);
+
+    if (micBlocked)
+        options = options.withButton ("Ouvrir les réglages du micro"_fr, 2);
+
+    options = options.withButton ("Plus tard", 0);
+
+    juce::AlertWindow::showAsync (options, [sp = juce::Component::SafePointer<MainComponent> (this), micBlocked] (int result)
+    {
+        if (sp == nullptr)
+            return;
+
+        if (result == 1)
+            sp->restartAudioDevice (true);
+        else if (micBlocked && result == 2)
+            juce::URL ("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").launchInDefaultBrowser();
+    });
+}
+
+void MainComponent::restartAudioDevice (bool tellUser)
+{
+    if (edit != nullptr)
+        edit->getTransport().stop (false, false);
+
+    auto& dm = engine.getDeviceManager().deviceManager;
+    dm.closeAudioDevice();
+    dm.restartLastAudioDevice();
+
+    lastAudioCallbackTime = juce::Time::getMillisecondCounter();
+    audioDeviceRunning = true;   // la surveillance redira si elle ne tourne toujours pas
+
+    if (tellUser)
+    {
+        auto* device = dm.getCurrentAudioDevice();
+        showMessage (device != nullptr ? "Carte son relancée : « "_fr + device->getName() + " »."_fr
+                                       : "Aucune carte son n'a pu démarrer : choisis-en une dans la configuration du studio (roue dentée)."_fr);
+    }
+}
+
+void MainComponent::checkMicrophonePermission()
+{
+   #if JUCE_MAC
+    using P = juce::RuntimePermissions;
+
+    if (! P::isRequired (P::recordAudio) || P::isGranted (P::recordAudio))
+        return;
+
+    // Le Mac demande l'accès au micro dès l'ouverture (sans lui, une carte son avec entrées ne démarre pas)
+    P::request (P::recordAudio, [sp = juce::Component::SafePointer<MainComponent> (this)] (bool granted)
+    {
+        juce::MessageManager::callAsync ([sp, granted]
+        {
+            if (sp == nullptr)
+                return;
+
+            if (granted)
+                sp->restartAudioDevice (false);   // la carte son a été ouverte avant l'autorisation : on la relance
+            else
+                sp->showAudioDeviceProblem();
+        });
+    });
+   #endif
+}
+
 void MainComponent::deleteSelectedClips()
 {
     if (edit == nullptr)
@@ -880,9 +1071,19 @@ void MainComponent::startRecordingNow()
     for (auto t : EditHelpers::getArmedTracks (*edit))
         names.add (t->getName());
 
+    // Une zone de boucle trop courte bloquerait l'enregistrement : on enregistre sans la boucle
+    makeLoopPlayable (true);
+
+    if (! isAudioDeviceRunning())
+    {
+        showAudioDeviceProblem();
+        return;
+    }
+
     // On note ce qu'il y a déjà sur les pistes : la nouvelle prise ira dans son propre couloir, rien n'est effacé
     snapshotBeforeRecording = Lanes::takeSnapshot (*edit);
     transport.record (false, false);
+    checkTransportStarted (true);
 
     if (transport.isRecording() || transport.isPlaying())
         showMessage (juce::String::fromUTF8 ("\xe2\x97\x8f ") + "Enregistrement sur "_fr + names.joinIntoString (", ")
@@ -1007,7 +1208,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     playStop, stop, goToStart, record, toggleMetronome, countInMenu, toggleLoop, loopSelection,
                                     setTempo, setKey,
                                     zoomIn, zoomOut, zoomToFit,
-                                    studioSetup, about };
+                                    studioSetup, restartAudio, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
 
@@ -1089,6 +1290,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress ('f', shift); info.setActive (working); break;
 
         case studioSetup:       info.setInfo ("Configuration du studio...", "Carte son, entrées et sorties"_fr, "Studio", 0); break;
+        case restartAudio:      info.setInfo ("Relancer la carte son", "Arrête puis redémarre la carte son"_fr, "Studio", 0); break;
         case about:             info.setInfo ("À propos de DOC ART STUDIO"_fr, "À propos"_fr, "Aide", 0); break;
         default: break;
     }
@@ -1111,6 +1313,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case openSession:       askToOpenProject(); return true;
         case goHome:            showStartScreen(); return true;
         case studioSetup:       showStudioSetup(); return true;
+        case restartAudio:      restartAudioDevice (true); return true;
         case about:             showAbout(); return true;
         default: break;
     }
@@ -1134,9 +1337,18 @@ bool MainComponent::perform (const InvocationInfo& info)
 
         case playStop:
             if (transport.isPlaying())
+            {
                 transport.stop (false, false);
+            }
             else
+            {
+                makeLoopPlayable (false);
                 transport.play (false);
+                checkTransportStarted (false);
+
+                if (! isAudioDeviceRunning())
+                    showAudioDeviceProblem();
+            }
             break;
 
         case stop:
@@ -1253,6 +1465,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
         case 5:
             m.addCommandItem (cm, studioSetup);
+            m.addCommandItem (cm, restartAudio);
             break;
 
         case 6:

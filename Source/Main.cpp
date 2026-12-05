@@ -41,17 +41,21 @@ public:
         centreWithSize (juce::jmin (1480, area.getWidth() - 40), juce::jmin (920, area.getHeight() - 40));
         setVisible (true);
 
-        if (commandLine.contains ("--selftest"))
+        if (commandLine.contains ("--selftest") || commandLine.contains ("--devicetest"))
             startSelfTest (commandLine);
         else
+        {
             main->openStartupProject (commandLine);
+            main->checkMicrophonePermission();
+        }
     }
 
     /** --selftest [dossier] : test automatique, utilisé par la fabrication sur GitHub. */
     void startSelfTest (const juce::String& commandLine)
     {
         auto args = juce::StringArray::fromTokens (commandLine, true);
-        auto index = args.indexOf ("--selftest");
+        const bool deviceTest = args.contains ("--devicetest");
+        auto index = args.indexOf (deviceTest ? "--devicetest" : "--selftest");
         auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DocArtStudioSelfTest");
 
         if (index >= 0 && index + 1 < args.size())
@@ -62,14 +66,19 @@ public:
                 folder = juce::File (path);
         }
 
-        juce::Timer::callAfterDelay (800, [this, folder]
+        juce::Timer::callAfterDelay (800, [this, folder, deviceTest]
         {
-            main->runSelfTest (folder, [] (bool ok, juce::String report)
+            auto done = [] (bool ok, juce::String report)
             {
                 std::cout << report << std::endl;
                 juce::JUCEApplication::getInstance()->setApplicationReturnValue (ok ? 0 : 1);
                 juce::JUCEApplication::getInstance()->quit();
-            });
+            };
+
+            if (deviceTest)
+                main->runDeviceTest (folder, done);
+            else
+                main->runSelfTest (folder, done);
         });
     }
 

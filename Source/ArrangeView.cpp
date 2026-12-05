@@ -314,9 +314,14 @@ void TimeRuler::mouseDrag (const juce::MouseEvent& e)
     if (t2 < t1)
         std::swap (t1, t2);
 
-    if (t2 - t1 > te::TimeDuration::fromSeconds (0.05))
-        viewState.edit.getTransport().setLoopRange ({ t1, t2 });
+    // Calée sur la grille, une petite zone peut devenir vide : on garde au moins un pas de grille
+    if (t2 - t1 < te::TimeDuration::fromSeconds (0.05))
+    {
+        auto& ts = viewState.edit.tempoSequence;
+        t2 = ts.toTime (te::BeatPosition::fromBeats (ts.toBeats (t1).inBeats() + viewState.getGridBeats()));
+    }
 
+    viewState.edit.getTransport().setLoopRange ({ t1, t2 });
     repaint();
 }
 
@@ -327,6 +332,10 @@ void TimeRuler::mouseUp (const juce::MouseEvent&)
 
     draggingLoop = false;
     auto& transport = viewState.edit.getTransport();
+
+    if (transport.getLoopRange().getLength() < te::TimeDuration::fromSeconds (0.05))
+        return;
+
     transport.looping = true;
 
     if (viewState.showMessage)

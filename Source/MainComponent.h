@@ -29,6 +29,9 @@ public:
     /** Test automatique (lancé avec --selftest) : vérifie la session voix et écrit un rapport. */
     void runSelfTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
 
+    /** Test avec la vraie carte son (lancé avec --devicetest) : Lecture, boucle, Enregistrer, par les vraies commandes. */
+    void runDeviceTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
+
     std::function<void (const juce::String&)> onTitleChanged;
 
     //==============================================================================
@@ -69,6 +72,26 @@ private:
     void toggleRecord();
     void doToggleLoop();
     void deleteSelectedClips();
+
+    /** La boucle est allumée mais sa zone est trop courte : on l'éteint (sinon Lecture ou Enregistrer ne démarrent pas). */
+    void makeLoopPlayable (bool forRecording);
+
+    /** Si Lecture ou Enregistrer n'a pas démarré à cause de la carte son, on le dit dans la barre d'état. */
+    void checkTransportStarted (bool recording);
+
+public:
+    /** Sur Mac : demande l'accès au micro dès l'ouverture (sans lui, une carte son avec entrées ne démarre pas). */
+    void checkMicrophonePermission();
+
+private:
+    // Surveillance de la carte son : elle doit nous appeler sans arrêt, sinon rien n'avance
+    void checkAudioDeviceRunning();
+    bool isAudioDeviceRunning() const;
+    void showAudioDeviceProblem();
+    void restartAudioDevice (bool tellUser);
+    juce::uint64 lastAudioCallbacks = 0;
+    juce::uint32 lastAudioCallbackTime = 0;
+    bool audioDeviceRunning = true;
     void doLoopSelection();
     Lanes::Snapshot snapshotBeforeRecording;
     void startRecordingNow();

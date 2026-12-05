@@ -54,10 +54,15 @@ public:
         activeInputs = {};
     }
 
+    /** Combien de fois la carte son nous a appelés : si ce nombre n'avance plus, la carte son ne tourne pas. */
+    juce::uint64 getNumCallbacks() const noexcept    { return numCallbacks.load (std::memory_order_relaxed); }
+
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
                                            float* const* outputs, int numOutputs, int numSamples,
                                            const juce::AudioIODeviceCallbackContext&) override
     {
+        numCallbacks.fetch_add (1, std::memory_order_relaxed);
+
         // On ne joue rien : sortie à zéro (le moteur audio s'occupe du son)
         for (int ch = 0; ch < numOutputs; ++ch)
             if (outputs[ch] != nullptr)
@@ -88,6 +93,7 @@ private:
 
     juce::AudioDeviceManager& deviceManager;
     juce::BigInteger activeInputs;
+    std::atomic<juce::uint64> numCallbacks { 0 };
     std::array<std::atomic<float>, maxChannels> peaks {};
     std::array<float, maxChannels> lastPeaks {};
 

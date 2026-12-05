@@ -36,6 +36,7 @@ namespace CommandIDs
         zoomToFit,
 
         studioSetup,
+        restartAudio,
         about
     };
 }

@@ -52,8 +52,10 @@ jobs:
 
       - name: Signature (ad hoc, gratuite)
         run: |
-          codesign --force --deep --sign - "$APP"
+          # Identité stable (l'identifiant de l'appli) : l'autorisation du micro reste valable d'une version à l'autre
+          codesign --force --deep --sign - -r='=designated => identifier "com.docart.studio"' "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d -r- "$APP"
           lipo -archs "$APP/Contents/MacOS/DOC ART STUDIO"
 
       - name: Test automatique
@@ -63,10 +65,18 @@ jobs:
           cat "$RUNNER_TEMP/selftest/report.txt"
           grep -q "SELFTEST OK" "$RUNNER_TEMP/selftest/report.txt"
 
+      - name: Test avec la carte son du Mac (Lecture, boucle, Enregistrer)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          "$APP/Contents/MacOS/DOC ART STUDIO" --devicetest "$RUNNER_TEMP/devicetest" || true
+          cat "$RUNNER_TEMP/devicetest/report-device.txt" || true
+
       - name: Emballer
         run: |
           mkdir -p dist
           ditto -c -k --keepParent "$APP" "dist/DOC-ART-STUDIO-Mac.zip"
+          cp "$RUNNER_TEMP/devicetest/report-device.txt" "dist/Test-Mac-carte-son.txt" || true
           cp "$RUNNER_TEMP/selftest/capture.png" "dist/Apercu-session-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-accueil.png" "dist/Apercu-accueil-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
@@ -79,6 +89,38 @@ jobs:
           gh release view "$RELEASE_TAG" > /dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
           gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md || true
           gh release upload "$RELEASE_TAG" dist/* --clobber
+
+  # Le même programme, testé sur un Mac Apple Silicon (M1, M2...) comme celui de DOC ART
+  mac-apple-silicon:
+    name: Test sur Mac Apple Silicon
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - name: Récupérer l'appli Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "DOC-ART-STUDIO-Mac.zip" --dir .
+          ditto -x -k DOC-ART-STUDIO-Mac.zip .
+          uname -m
+          lipo -archs "DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO"
+
+      - name: Tests (simulé, puis avec la carte son)
+        timeout-minutes: 12
+        run: |
+          mkdir -p dist
+          "./DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO" --selftest "$RUNNER_TEMP/selftest" || true
+          cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac-Apple-Silicon.txt" || true
+          "./DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO" --devicetest "$RUNNER_TEMP/devicetest" || true
+          cp "$RUNNER_TEMP/devicetest/report-device.txt" "dist/Test-Mac-Apple-Silicon-carte-son.txt" || true
+          cat dist/* || true
+
+      - name: Publier les rapports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
 
   windows:
     name: Windows

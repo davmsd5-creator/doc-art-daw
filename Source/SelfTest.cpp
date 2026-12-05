@@ -741,6 +741,23 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         auto txt = [] (double s) { return juce::String (s, 2) + " s"; };
         auto settle = [] (std::function<void()> next) { juce::Timer::callAfterDelay (180, next); };
 
+        // Boucle allumée sans zone : la commande Lecture éteint la boucle et joue quand même
+        steps->list.push_back ([sp, report, secs, settle] (std::function<void()> next)
+        {
+            auto& tc = sp->edit->getTransport();
+            tc.stop (false, false);
+            tc.setLoopRange ({ secs (2.0), secs (2.0) });
+            tc.looping = true;
+            tc.setPosition (secs (0.5));
+            pumpSilence (sp->engine, 0.05);
+            sp->commandManager.invokeDirectly (CommandIDs::playStop, false);
+            pumpSilence (sp->engine, 0.5);
+            report->check (tc.isPlaying() && ! tc.looping.get() && std::abs (playheadSeconds (*sp->edit) - 1.0) < 0.06,
+                           "Boucle sans zone : Lecture marche quand même (la boucle est éteinte)"_fr);
+            tc.stop (false, false);
+            settle (next);
+        });
+
         // Avant la zone, boucle éteinte : la lecture avance normalement
         steps->list.push_back ([sp, secs, settle] (std::function<void()> next)
         {
@@ -1293,6 +1310,276 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
 
         auto text = report->lines.joinIntoString ("\n") + "\n\n" + (report->ok ? "SELFTEST OK" : "SELFTEST ECHEC") + "\n";
         outDir.getChildFile ("report.txt").replaceWithText (text);
+        onDone (report->ok, text);
+    });
+
+    steps->run();
+}
+
+//==============================================================================
+// Test avec la vraie carte son (pas la carte simulée) : on passe par les vraies commandes,
+// comme quand on clique sur Lecture ou Enregistrer. Lancé avec --devicetest <dossier>.
+//==============================================================================
+void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void (bool, juce::String)> onDone)
+{
+    using R = VocalSession::Role;
+
+    selfTestMode = true;
+    auto report = std::make_shared<Report>();
+    report->info ("DOC ART STUDIO " JUCE_APPLICATION_VERSION_STRING " - test avec la vraie carte son - " + juce::SystemStats::getOperatingSystemName());
+
+    outDir.deleteRecursively();
+    outDir.createDirectory();
+
+    auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+
+    if (device == nullptr)
+    {
+        report->info ("Aucune carte son sur cette machine : test sauté."_fr);
+        auto text = report->lines.joinIntoString ("\n") + "\n\nDEVICETEST OK\n";
+        outDir.getChildFile ("report-device.txt").replaceWithText (text);
+        onDone (true, text);
+        return;
+    }
+
+    report->info ("Carte son : "_fr + device->getName() + ", " + juce::String (device->getCurrentSampleRate()) + " Hz, tampon "
+                    + juce::String (device->getCurrentBufferSizeSamples()) + ", entrées actives : "_fr
+                    + juce::String (device->getActiveInputChannels().countNumberOfSetBits()) + ", sorties actives : "
+                    + juce::String (device->getActiveOutputChannels().countNumberOfSetBits()));
+    // 48 kHz comme la carte son de DOC ART, si la carte le permet
+    if (device->getAvailableSampleRates().contains (48000.0) && device->getCurrentSampleRate() != 48000.0)
+    {
+        auto setup = engine.getDeviceManager().deviceManager.getAudioDeviceSetup();
+        setup.sampleRate = 48000.0;
+        engine.getDeviceManager().deviceManager.setAudioDeviceSetup (setup, true);
+        device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+        report->info ("Fréquence passée à "_fr + juce::String (device != nullptr ? device->getCurrentSampleRate() : 0.0) + " Hz");
+    }
+
+    report->check (device != nullptr && device->isPlaying(), "La carte son tourne"_fr);
+
+    VocalSession::Settings settings;
+    settings.name = "Session carte son";
+    settings.bpm = 120.0;
+    report->check (createSession (settings, outDir), "Nouvelle session"_fr);
+
+    if (edit == nullptr)
+    {
+        onDone (false, report->lines.joinIntoString ("\n"));
+        return;
+    }
+
+    auto beatFile = outDir.getChildFile ("beat 120 bpm.wav");
+    writeTestAudio (beatFile, false, 8.0);
+    importFiles ({ beatFile.getFullPathName() }, nullptr, 0_tp, false);
+
+    auto sp = juce::Component::SafePointer<MainComponent> (this);
+    auto steps = std::make_shared<Steps>();
+    auto command = [sp] (int id) { sp->commandManager.invokeDirectly (id, false); };
+    auto wait = [] (int ms, std::function<void()> next) { juce::Timer::callAfterDelay (ms, next); };
+    auto positionText = [] (te::TransportControl& tc) { return juce::String (tc.getPosition().inSeconds(), 2) + " s"; };
+
+    // 1. Lecture (bouton Lecture / barre d'espace)
+    steps->list.push_back ([sp, command, wait] (std::function<void()> next)
+    {
+        sp->edit->getTransport().setPosition (0_tp);
+        wait (300, [sp, command, wait, next] { command (CommandIDs::playStop); wait (1500, next); });
+    });
+
+    steps->list.push_back ([sp, report, command, wait, positionText] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        report->check (tc.isPlaying() && tc.getPosition() > 0.2s, "Lecture : ça joue (position "_fr + positionText (tc) + ")");
+        command (CommandIDs::playStop);
+        wait (500, [sp, report, next]
+        {
+            report->check (! sp->edit->getTransport().isPlaying(), "Lecture : Stop arrête la lecture"_fr);
+            next();
+        });
+    });
+
+    // 1b. Boucle allumée mais sans zone (ou une zone trop petite) : Lecture doit quand même marcher
+    steps->list.push_back ([sp, command, wait] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        tc.setLoopRange ({ te::TimePosition::fromSeconds (1.0), te::TimePosition::fromSeconds (1.0) });
+        tc.looping = true;
+        tc.setPosition (0_tp);
+        wait (300, [command, wait, next] { command (CommandIDs::playStop); wait (1200, next); });
+    });
+
+    steps->list.push_back ([sp, report, command, wait, positionText] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        report->check (tc.isPlaying() && ! tc.looping.get() && tc.getPosition() > 0.2s,
+                       "Boucle sans zone : Lecture marche quand même, la boucle est éteinte (position "_fr + positionText (tc) + ")");
+        command (CommandIDs::playStop);
+        wait (500, next);
+    });
+
+    // 1c. Comme sur la capture de DOC ART : boucle de 0 à 2 s (1 mesure à 120), tête au début, piste Double armée
+    steps->list.push_back ([sp, command, wait] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        sp->edit->setCountInMode (te::Edit::CountIn::oneBeat);
+
+        if (auto dbl = VocalSession::findTrack (*sp->edit, R::doubleVoice))
+            if (! EditHelpers::getWaveInputs (*sp->edit).isEmpty())
+                EditHelpers::setArmed (*dbl, true);
+
+        tc.setLoopRange ({ 0_tp, te::TimePosition::fromSeconds (2.0) });
+        tc.looping = true;
+        tc.setPosition (0_tp);
+        wait (300, [command, wait, next] { command (CommandIDs::playStop); wait (1300, next); });
+    });
+
+    steps->list.push_back ([sp, report, command, wait, positionText] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        report->check (tc.isPlaying() && tc.getPosition() > 0.1s && tc.getPosition() < 2.05s,
+                       "Boucle de 0 à 2 s, tête au début : ça joue (position "_fr + positionText (tc) + ")");
+        command (CommandIDs::playStop);
+        wait (500, [sp, report, command, wait, next]
+        {
+            // Enregistrer dans cette boucle (piste Double armée, décompte d'un temps)
+            sp->edit->getTransport().setPosition (0_tp);
+            wait (300, [sp, report, command, wait, next]
+            {
+                command (CommandIDs::record);
+                wait (2500, [sp, report, command, wait, next]
+                {
+                    report->check (sp->edit->getTransport().isRecording(), "Boucle de 0 à 2 s : l'enregistrement est lancé"_fr);
+                    command (CommandIDs::record);
+                    wait (2500, [sp, next]
+                    {
+                        sp->edit->getTransport().looping = false;
+                        sp->edit->setCountInMode (te::Edit::CountIn::none);
+
+                        if (auto dbl = VocalSession::findTrack (*sp->edit, R::doubleVoice))
+                            EditHelpers::setArmed (*dbl, false);
+
+                        next();
+                    });
+                });
+            });
+        });
+    });
+
+    // 2. Lecture avec la boucle allumée (zone de 1 à 3 s), en partant d'avant la zone
+    steps->list.push_back ([sp, command, wait] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        tc.setLoopRange ({ te::TimePosition::fromSeconds (1.0), te::TimePosition::fromSeconds (3.0) });
+        tc.looping = true;
+        tc.setPosition (0_tp);
+        wait (300, [command, wait, next] { command (CommandIDs::playStop); wait (2500, next); });
+    });
+
+    steps->list.push_back ([sp, report, command, wait, positionText] (std::function<void()> next)
+    {
+        auto& tc = sp->edit->getTransport();
+        const double p = tc.getPosition().inSeconds();
+        report->check (tc.isPlaying() && p >= 0.9 && p < 3.05, "Boucle : ça joue et ça reste dans la zone (position "_fr + positionText (tc) + ")");
+        command (CommandIDs::playStop);
+        wait (500, [sp, next] { sp->edit->getTransport().looping = false; next(); });
+    });
+
+    // 3. Enregistrer (bouton Enregistrer) : la piste voix s'arme toute seule
+    steps->list.push_back ([sp, report, command, wait] (std::function<void()> next)
+    {
+        if (EditHelpers::getWaveInputs (*sp->edit).isEmpty())
+        {
+            report->info ("Pas d'entrée sur cette carte son : enregistrement pas testé."_fr);
+            next();
+            return;
+        }
+
+        sp->edit->setCountInMode (te::Edit::CountIn::none);
+        sp->edit->getTransport().setPosition (0_tp);
+        wait (300, [sp, report, command, wait, next]
+        {
+            command (CommandIDs::record);
+            wait (2000, [sp, report, command, wait, next]
+            {
+                auto& tc = sp->edit->getTransport();
+                report->check (tc.isRecording(), "Enregistrer : l'enregistrement est lancé"_fr);
+                command (CommandIDs::record);   // deuxième appui : stop
+                wait (2500, [sp, report, next]
+                {
+                    auto lead = VocalSession::findTrack (*sp->edit, R::lead);
+                    report->check (lead != nullptr && findTake (*lead, 1) != nullptr, "Enregistrer : la prise 1 est sur la piste Lead"_fr);
+                    next();
+                });
+            });
+        });
+    });
+
+    // 3b. Boucle trop courte pour enregistrer en boucle (1 s) : on enregistre quand même, sans la boucle
+    steps->list.push_back ([sp, report, command, wait] (std::function<void()> next)
+    {
+        if (EditHelpers::getWaveInputs (*sp->edit).isEmpty())
+        {
+            next();
+            return;
+        }
+
+        auto& tc = sp->edit->getTransport();
+        tc.setLoopRange ({ te::TimePosition::fromSeconds (4.0), te::TimePosition::fromSeconds (5.0) });
+        tc.looping = true;
+        tc.setPosition (te::TimePosition::fromSeconds (4.0));
+
+        wait (300, [sp, report, command, wait, next]
+        {
+            command (CommandIDs::record);
+            wait (1500, [sp, report, command, wait, next]
+            {
+                auto& t = sp->edit->getTransport();
+                report->check (t.isRecording() && ! t.looping.get(), "Boucle de 1 s : l'enregistrement démarre quand même (sans la boucle)"_fr);
+                command (CommandIDs::record);
+                wait (2000, next);
+            });
+        });
+    });
+
+    // 4. Enregistrer avec la boucle allumée (zone de 2 s) : 2 passages
+    steps->list.push_back ([sp, report, command, wait] (std::function<void()> next)
+    {
+        if (EditHelpers::getWaveInputs (*sp->edit).isEmpty())
+        {
+            next();
+            return;
+        }
+
+        auto& tc = sp->edit->getTransport();
+        tc.setLoopRange ({ 0_tp, te::TimePosition::fromSeconds (2.0) });
+        tc.looping = true;
+        tc.setPosition (0_tp);
+
+        wait (300, [sp, report, command, wait, next]
+        {
+            command (CommandIDs::record);
+            wait (4500, [sp, report, command, wait, next]
+            {
+                report->check (sp->edit->getTransport().isRecording(), "Enregistrer en boucle : l'enregistrement est lancé"_fr);
+                command (CommandIDs::record);
+                wait (2500, [sp, report, next]
+                {
+                    sp->edit->getTransport().looping = false;
+                    auto lead = VocalSession::findTrack (*sp->edit, R::lead);
+                    report->check (lead != nullptr && Lanes::getNumLanes (*lead) >= 2,
+                                   "Enregistrer en boucle : les passages sont dans leurs couloirs ("_fr
+                                     + (lead != nullptr ? laneNames (*lead).joinIntoString (", ") : juce::String()) + ")");
+                    next();
+                });
+            });
+        });
+    });
+
+    // 5. Rapport
+    steps->list.push_back ([report, outDir, onDone] (std::function<void()>)
+    {
+        auto text = report->lines.joinIntoString ("\n") + "\n\n" + (report->ok ? "DEVICETEST OK" : "DEVICETEST ECHEC") + "\n";
+        outDir.getChildFile ("report-device.txt").replaceWithText (text);
         onDone (report->ok, text);
     });
 
