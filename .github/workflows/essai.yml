@@ -1,0 +1,26 @@
+name: Essai Mac (sans publication)
+
+on:
+  push:
+    branches: [ 'essai-sans-reprise' ]
+
+jobs:
+  mac:
+    name: Essai Mac Intel
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      APP: build/DocArtStudio_artefacts/Release/DOC ART STUDIO.app
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - run: brew install ninja || brew upgrade ninja || true
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64
+      - run: cmake --build build --target DocArtStudio --parallel
+      - run: codesign --force --deep --sign - --requirements '=designated => identifier "com.docart.studio"' "$APP"
+      - name: Test automatique
+        timeout-minutes: 8
+        run: |
+          "$APP/Contents/MacOS/DOC ART STUDIO" --selftest "$RUNNER_TEMP/selftest" || true
+          cat "$RUNNER_TEMP/selftest/report.txt" || true

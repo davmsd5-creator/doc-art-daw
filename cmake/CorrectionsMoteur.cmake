@@ -296,6 +296,7 @@ set(TC_REPRISE_APRES [==[
     else if (! isPlaying())
 ]==])
 
-docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
-                "DOCART-REPRISE"
-                TC_REPRISE)
+# (essai : correction DOCART-REPRISE désactivée)
+# docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
+#                "DOCART-REPRISE"
+#                TC_REPRISE)
