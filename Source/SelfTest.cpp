@@ -241,12 +241,14 @@ namespace
     /** Journal du transport (test avec la vraie carte son) : note chaque changement d'état de la lecture,
         dans l'appli, dans le moteur audio et pour la carte son, pour comprendre une panne sur une autre machine. */
     struct TransportTracer  : public te::TransportControl::Listener,
+                              private juce::ChangeListener,
                               private juce::Timer
     {
         TransportTracer (te::Edit& e, std::function<juce::uint64()> numCallbacks)
             : edit (e), getNumCallbacks (std::move (numCallbacks))
         {
             edit.getTransport().addListener (this);
+            edit.engine.getDeviceManager().addChangeListener (this);
             start = juce::Time::getMillisecondCounterHiRes();
             lastCalls = getNumCallbacks();
             lastCallTime = elapsed();
@@ -264,10 +266,15 @@ namespace
             stopTimer();
 
             if (attached)
+            {
                 edit.getTransport().removeListener (this);
+                edit.engine.getDeviceManager().removeChangeListener (this);
+            }
 
             attached = false;
         }
+
+        void changeListenerCallback (juce::ChangeBroadcaster*) override   { note ("appareils du moteur changes"); }
 
         double elapsed() const   { return juce::Time::getMillisecondCounterHiRes() - start; }
 
@@ -331,6 +338,7 @@ namespace
                         lastPlayHead = ph;
                     }
 
+                    key << (epc->isPlaybackGraphAllocated() ? "" : " [graphe absent]");
                     key << " | moteur " << (ph->isPlaying() ? "LECTURE" : "stop") << (ph->isLooping() ? " boucle" : "")
                         << (ph->isRollingIntoLoop() ? " avant-boucle" : "")
                         << " zone " << juce::String ((double) r.getStart() / sr, 3) << "-" << juce::String ((double) r.getEnd() / sr, 3);
@@ -879,9 +887,24 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         auto txt = [] (double s) { return juce::String (s, 2) + " s"; };
         auto settle = [] (std::function<void()> next) { juce::Timer::callAfterDelay (180, next); };
 
-        // Boucle allumée sans zone : la commande Lecture éteint la boucle et joue quand même
-        steps->list.push_back ([sp, report, secs, settle] (std::function<void()> next)
+        // Journal du transport pendant ces tests (pour comprendre un échec sur une autre machine)
+        auto loopTrace = std::make_shared<std::shared_ptr<TransportTracer>>();
+        auto traceNote = [loopTrace, sp] (const juce::String& what)
         {
+            if (*loopTrace != nullptr && sp != nullptr && sp->edit != nullptr)
+            {
+                auto& t = sp->edit->getTransport();
+                auto* epc = t.getCurrentPlaybackContext();
+                (*loopTrace)->note (what + " | transport " + juce::String (t.getPosition().inSeconds(), 3)
+                                    + (t.isPlaying() ? " LECTURE" : " stop") + " / tete " + juce::String (playheadSeconds (*sp->edit), 3)
+                                    + (epc != nullptr && epc->isPlaybackGraphAllocated() ? "" : " [graphe absent]"));
+            }
+        };
+
+        // Boucle allumée sans zone : la commande Lecture éteint la boucle et joue quand même
+        steps->list.push_back ([sp, report, secs, settle, loopTrace] (std::function<void()> next)
+        {
+            *loopTrace = std::make_shared<TransportTracer> (*sp->edit, [] { return (juce::uint64) 0; });
             auto& tc = sp->edit->getTransport();
             tc.stop (false, false);
             tc.setLoopRange ({ secs (2.0), secs (2.0) });
@@ -897,22 +920,28 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         });
 
         // Avant la zone, boucle éteinte : la lecture avance normalement
-        steps->list.push_back ([sp, secs, settle] (std::function<void()> next)
+        steps->list.push_back ([sp, secs, settle, traceNote] (std::function<void()> next)
         {
             auto& tc = sp->edit->getTransport();
             tc.stop (false, false);
             tc.looping = false;
             tc.setLoopRange ({ secs (2.0), secs (4.0) });
+            traceNote ("TEST avant curseur");
             tc.setPosition (secs (0.5));
+            traceNote ("TEST curseur a 0,5 s");
             pumpSilence (sp->engine, 0.05);
+            traceNote ("TEST apres 0,05 s");
             settle (next);
         });
 
-        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        steps->list.push_back ([sp, report, near, txt, settle, traceNote] (std::function<void()> next)
         {
             auto& tc = sp->edit->getTransport();
+            traceNote ("TEST avant Lecture");
             tc.play (false);
+            traceNote ("TEST apres Lecture");
             pumpSilence (sp->engine, 0.5);
+            traceNote ("TEST apres 0,5 s");
             const double p = playheadSeconds (*sp->edit);
             report->check (tc.isPlaying() && near (p, 1.0), "Boucle : lecture normale avant la zone (attendu 1,00 s, mesuré "_fr + txt (p) + ")");
 
@@ -992,7 +1021,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             settle (next);
         });
 
-        steps->list.push_back ([sp, report, near, txt, settle] (std::function<void()> next)
+        steps->list.push_back ([sp, report, near, txt, settle, loopTrace] (std::function<void()> next)
         {
             auto& tc = sp->edit->getTransport();
             tc.play (false);
@@ -1004,6 +1033,23 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             tc.looping = false;
             tc.setPosition (0_tp);
             pumpSilence (sp->engine, 0.05);
+
+            // Journal du transport, seulement si un de ces tests a échoué
+            if (*loopTrace != nullptr)
+            {
+                (*loopTrace)->detach();
+
+                if (! report->ok)
+                {
+                    report->info ("--- Journal du transport (tests de la boucle) ---");
+
+                    for (auto& l : (*loopTrace)->lines)
+                        report->info (l);
+                }
+
+                loopTrace->reset();
+            }
+
             settle (next);
         });
     }
