@@ -53,7 +53,7 @@ jobs:
       - name: Signature (ad hoc, gratuite)
         run: |
           # Identité stable (l'identifiant de l'appli) : l'autorisation du micro reste valable d'une version à l'autre
-          codesign --force --deep --sign - -r='=designated => identifier "com.docart.studio"' "$APP"
+          codesign --force --deep --sign - --requirements '=designated => identifier "com.docart.studio"' "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d -r- "$APP"
           lipo -archs "$APP/Contents/MacOS/DOC ART STUDIO"
