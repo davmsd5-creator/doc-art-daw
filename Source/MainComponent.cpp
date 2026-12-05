@@ -691,6 +691,9 @@ void MainComponent::showAbout()
 void MainComponent::showMessage (const juce::String& m)
 {
     statusBar.showMessage (m);
+
+    if (onMessageShown != nullptr)
+        onMessageShown (m);
 }
 
 void MainComponent::updateTitle()

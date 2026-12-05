@@ -104,6 +104,7 @@ private:
     juce::String getProjectName() const     { return projectFile.getFileNameWithoutExtension(); }
     void updateTitle();
     void showMessage (const juce::String&);
+    std::function<void (const juce::String&)> onMessageShown;   // test avec la vraie carte son : journal des messages
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;

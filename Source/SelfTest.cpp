@@ -237,6 +237,133 @@ namespace
         return true;
     }
 
+
+    /** Journal du transport (test avec la vraie carte son) : note chaque changement d'état de la lecture,
+        dans l'appli, dans le moteur audio et pour la carte son, pour comprendre une panne sur une autre machine. */
+    struct TransportTracer  : public te::TransportControl::Listener,
+                              private juce::Timer
+    {
+        TransportTracer (te::Edit& e, std::function<juce::uint64()> numCallbacks)
+            : edit (e), getNumCallbacks (std::move (numCallbacks))
+        {
+            edit.getTransport().addListener (this);
+            start = juce::Time::getMillisecondCounterHiRes();
+            lastCalls = getNumCallbacks();
+            lastCallTime = elapsed();
+            startTimer (20);
+        }
+
+        ~TransportTracer() override
+        {
+            stopTimer();
+            edit.getTransport().removeListener (this);
+        }
+
+        double elapsed() const   { return juce::Time::getMillisecondCounterHiRes() - start; }
+
+        void note (const juce::String& what)
+        {
+            if (lines.size() < 1500)
+                lines.add (juce::String (juce::roundToInt (elapsed())).paddedLeft (' ', 6) + " ms  " + what);
+        }
+
+        void playbackContextChanged() override   { note ("contexte de lecture refait"); }
+        void startVideo() override               { note ("lecture demarre"); }
+        void stopVideo() override                { note ("lecture s'arrete"); }
+
+        void timerCallback() override
+        {
+            auto& tc = edit.getTransport();
+            const auto now = elapsed();
+
+            // La carte son appelle-t-elle toujours le moteur ?
+            const auto calls = getNumCallbacks();
+
+            if (calls != lastCalls)
+            {
+                if (stalled)
+                    note ("carte son : repart apres " + juce::String (juce::roundToInt (now - lastCallTime)) + " ms sans appel");
+
+                stalled = false;
+                lastCalls = calls;
+                lastCallTime = now;
+            }
+            else if (! stalled && now - lastCallTime > 120.0)
+            {
+                stalled = true;
+                note ("carte son : plus aucun appel depuis 120 ms");
+            }
+
+            // Etat (sans les positions, qui changent tout le temps)
+            juce::String key;
+            key << "transport " << (tc.isPlaying() ? "LECTURE" : "stop") << (tc.isRecording() ? " ENREG" : "")
+                << (tc.looping.get() ? " boucle " + juce::String (tc.getLoopRange().getStart().inSeconds(), 2)
+                                       + "-" + juce::String (tc.getLoopRange().getEnd().inSeconds(), 2) : juce::String());
+
+            double playheadPos = -1.0;
+
+            if (auto* epc = tc.getCurrentPlaybackContext())
+            {
+                if (epc != lastContext)
+                {
+                    key << " [nouveau contexte]";
+                    lastContext = epc;
+                }
+
+                if (auto* ph = epc->getNodePlayHead())
+                {
+                    const double sr = epc->getSampleRate();
+                    const auto r = ph->getLoopRange();
+
+                    if (ph != lastPlayHead)
+                    {
+                        key << " [nouvelle tete]";
+                        lastPlayHead = ph;
+                    }
+
+                    key << " | moteur " << (ph->isPlaying() ? "LECTURE" : "stop") << (ph->isLooping() ? " boucle" : "")
+                        << (ph->isRollingIntoLoop() ? " avant-boucle" : "")
+                        << " zone " << juce::String ((double) r.getStart() / sr, 3) << "-" << juce::String ((double) r.getEnd() / sr, 3);
+
+                    if (sr > 0)
+                        playheadPos = (double) ph->getPosition() / sr;
+                }
+                else
+                {
+                    key << " | moteur : pas de tete de lecture";
+                }
+            }
+            else
+            {
+                key << " | pas de contexte de lecture";
+            }
+
+            const auto pos = " | pos " + juce::String (tc.getPosition().inSeconds(), 3)
+                             + " / tete " + juce::String (playheadPos, 3);
+
+            if (key != lastKey)
+            {
+                lastKey = key;
+                note (key + pos);
+            }
+            else if (tc.isPlaying() && ++ticks % 10 == 0)
+            {
+                note ("  " + pos);
+            }
+        }
+
+        te::Edit& edit;
+        std::function<juce::uint64()> getNumCallbacks;
+        double start = 0.0, lastCallTime = 0.0;
+        juce::uint64 lastCalls = 0;
+        bool stalled = false;
+        int ticks = 0;
+        void* lastContext = nullptr;
+        void* lastPlayHead = nullptr;
+        juce::String lastKey;
+        juce::StringArray lines;
+    };
+
     /** Rendu en tâche de fond, puis appel de la fonction donnée sur le fil principal. */
     void renderAsync (const te::Renderer::Parameters& p, std::function<void (bool ok, juce::String error)> done)
     {
@@ -1375,7 +1502,13 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
 
     auto sp = juce::Component::SafePointer<MainComponent> (this);
     auto steps = std::make_shared<Steps>();
-    auto command = [sp] (int id) { sp->commandManager.invokeDirectly (id, false); };
+    auto tracer = std::make_shared<TransportTracer> (*edit, [sp] { return sp != nullptr ? sp->inputMonitor.getNumCallbacks() : (juce::uint64) 0; });
+    onMessageShown = [tracer] (const juce::String& m) { tracer->note ("MESSAGE : " + m); };
+    auto command = [sp, tracer] (int id)
+    {
+        tracer->note (id == CommandIDs::playStop ? "COMMANDE Lecture/Stop" : (id == CommandIDs::record ? "COMMANDE Enregistrer" : "COMMANDE"));
+        sp->commandManager.invokeDirectly (id, false);
+    };
     auto wait = [] (int ms, std::function<void()> next) { juce::Timer::callAfterDelay (ms, next); };
     auto positionText = [] (te::TransportControl& tc) { return juce::String (tc.getPosition().inSeconds(), 2) + " s"; };
 
@@ -1575,9 +1708,17 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
         });
     });
 
-    // 5. Rapport
-    steps->list.push_back ([report, outDir, onDone] (std::function<void()>)
+    // 5. Rapport (avec le journal du transport)
+    steps->list.push_back ([sp, report, outDir, onDone, tracer] (std::function<void()>)
     {
+        if (sp != nullptr)
+            sp->onMessageShown = nullptr;
+
+        report->info ("--- Journal du transport ---");
+
+        for (auto& l : tracer->lines)
+            report->info (l);
+
         auto text = report->lines.joinIntoString ("\n") + "\n\n" + (report->ok ? "DEVICETEST OK" : "DEVICETEST ECHEC") + "\n";
         outDir.getChildFile ("report-device.txt").replaceWithText (text);
         onDone (report->ok, text);
