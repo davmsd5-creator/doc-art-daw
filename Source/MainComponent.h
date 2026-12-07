@@ -3,6 +3,7 @@
 #include "ArrangeView.h"
 #include "TransportBar.h"
 #include "StartScreen.h"
+#include "ClipEditing.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -17,28 +18,15 @@ public:
     MainComponent (te::Engine&, juce::ApplicationCommandManager&, DocArtUIBehaviour&);
     ~MainComponent() override;
 
-    /** Au démarrage : ouvre le fichier demandé, sinon affiche l'écran d'accueil. */
     void openStartupProject (const juce::String& commandLine);
-
-    /** Ouvre un fichier .docart (en proposant d'enregistrer la session actuelle). */
     void openProjectWithPrompt (const juce::File&);
-
-    /** Quitter : propose d'enregistrer, puis appelle la fonction donnée. */
     void tryToQuit (std::function<void()> quitNow);
-
-    /** Test automatique (lancé avec --selftest) : vérifie la session voix et écrit un rapport. */
     void runSelfTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
-
-    /** Test avec la vraie carte son (lancé avec --devicetest) : Lecture, boucle, Enregistrer, par les vraies commandes. */
     void runDeviceTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
-
-    /** Test du diagnostic du menu Studio (lancé avec --diagnostictest) : avec une session ouverte, le test de la
-        carte son doit rouvrir cette session et afficher le rapport. */
     void runDiagnosticTest (const juce::File& outputFolder, std::function<void (bool ok, juce::String report)> onDone);
 
     std::function<void (const juce::String&)> onTitleChanged;
 
-    //==============================================================================
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -55,7 +43,6 @@ public:
     void menuItemSelected (int, int) override {}
 
 private:
-    //==============================================================================
     void setEdit (std::unique_ptr<te::Edit>, const juce::File& projectFile);
     void closeEdit();
     void showStartScreen();
@@ -77,7 +64,6 @@ private:
     void doToggleLoop();
     void deleteSelectedClips();
 
-    // Les pistes (étape 4)
     te::Track* getSelectedTrackItem() const;
     void showAddTrackDialog();
     void tracksAdded (const juce::Array<te::Track*>&);
@@ -86,18 +72,20 @@ private:
     void moveSelectedTrack (bool up);
     void deleteSelectedTrack();
 
-    /** La boucle est allumée mais sa zone est trop courte : on l'éteint (sinon Lecture ou Enregistrer ne démarrent pas). */
-    void makeLoopPlayable (bool forRecording);
+    void splitSelectedAtPlayhead();
+    void duplicateSelectedClips();
+    void nudgeSelectedClips (bool left);
+    void fadeSelectedClips (bool fadeIn);
+    void editSelectedClipGain();
+    void addSectionMarker();
 
-    /** Si Lecture ou Enregistrer n'a pas démarré à cause de la carte son, on le dit dans la barre d'état. */
+    void makeLoopPlayable (bool forRecording);
     void checkTransportStarted (bool recording);
 
 public:
-    /** Sur Mac : demande l'accès au micro dès l'ouverture (sans lui, une carte son avec entrées ne démarre pas). */
     void checkMicrophonePermission();
 
 private:
-    // Surveillance de la carte son : elle doit nous appeler sans arrêt, sinon rien n'avance
     void checkAudioDeviceRunning();
     bool isAudioDeviceRunning() const;
     void showAudioDeviceProblem();
@@ -106,7 +94,6 @@ private:
     juce::uint32 lastAudioCallbackTime = 0;
     bool audioDeviceRunning = true;
 
-    // Surveillance de la lecture : une fois lancée, elle doit avancer (sinon on la relance, puis on explique)
     void checkPlaybackRunning();
     void recoverPlayback();
     void showPlaybackProblem (bool wasRecording);
@@ -114,9 +101,7 @@ private:
     juce::uint32 playbackStuckSince = 0;
     int playbackRecoverySteps = 0;
 
-    // Test de la carte son lancé depuis le menu Studio (diagnostic sur la machine de l'utilisateur)
     void runDeviceTestFromMenu();
-    /** Lance le test de la carte son (sans la question de départ), rouvre la session, puis montre le rapport. */
     void startDeviceTestFromMenu (std::function<void (bool ok, juce::String report)> whenShown);
     void showDiagnosticReport (bool ok, const juce::String& report, const juce::File& savedFile);
     bool deviceTestFromMenu = false;
@@ -133,12 +118,11 @@ private:
     juce::String getProjectName() const     { return projectFile.getFileNameWithoutExtension(); }
     void updateTitle();
     void showMessage (const juce::String&);
-    std::function<void (const juce::String&)> onMessageShown;   // test avec la vraie carte son : journal des messages
+    std::function<void (const juce::String&)> onMessageShown;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
 
-    //==============================================================================
     te::Engine& engine;
     juce::ApplicationCommandManager& commandManager;
     DocArtUIBehaviour& uiBehaviour;

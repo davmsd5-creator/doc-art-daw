@@ -45,6 +45,15 @@ namespace CommandIDs
         deleteTrack,
         renameTrack,
         moveTrackUp,
-        moveTrackDown
+        moveTrackDown,
+
+        splitAtPlayhead,
+        duplicateSelected,
+        nudgeSelectedLeft,
+        nudgeSelectedRight,
+        fadeInSelected,
+        fadeOutSelected,
+        clipGainSelected,
+        sectionMarker
     };
 }
