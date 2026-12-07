@@ -52,6 +52,8 @@ juce_add_gui_app(DocArtStudio
     NEEDS_WEB_BROWSER FALSE
     PLUGINHOST_AU TRUE)
 
+juce_generate_juce_header(DocArtStudio)
+
 juce_add_binary_data(DocArtStudioData
     HEADER_NAME "DocArtBinaryData.h"
     NAMESPACE DocArtData
@@ -67,6 +69,7 @@ set(DOCART_SOURCES
     Source/VocalSession.cpp
     Source/Lanes.cpp
     Source/Tracks.cpp
+    Source/ClipEditing.cpp
     Source/SelfTest.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
