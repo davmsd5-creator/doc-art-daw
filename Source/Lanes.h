@@ -99,6 +99,28 @@ namespace Lanes
     void placeNewClip (te::AudioTrack&, te::Clip&);
 
     //==============================================================================
+    // Édition des clips (étape 5)
+    /** Le début de ce clip est une coupe faite à la main (ciseaux, Alt+X) : les deux morceaux ne se recollent plus tout seuls. */
+    void markUserCut (te::Clip&);
+    bool startsAtUserCut (const te::Clip&);
+
+    /** Après avoir déplacé, collé ou dupliqué un clip : il va dans un couloir libre à sa nouvelle place
+        et c'est lui qu'on entend là (rien n'est effacé, les autres prises restent dans leurs couloirs). */
+    void claimPlace (te::AudioTrack&, te::Clip&);
+
+    /** La prise du couloir `lane` est jouée sur cette zone, là où elle a du son (comme un clic dans les couloirs). */
+    void playLaneOn (te::AudioTrack&, int lane, te::TimeRange);
+
+    /** Le morceau joué d'un autre couloir qui commence (ou finit) pile à cet instant, s'il y en a un. */
+    te::Clip* findActiveNeighbour (te::AudioTrack&, const te::Clip& exclude, te::TimePosition, bool startingThere);
+
+    /** Le morceau qui continue ce clip dans son couloir (même prise, son continu), s'il y en a un. */
+    te::Clip* findContinuation (te::AudioTrack&, const te::Clip&, bool after);
+
+    /** Range la piste (recolle les morceaux, petits fondus aux raccords, couloirs) et met le moteur à jour. */
+    void tidyTrack (te::AudioTrack&);
+
+    //==============================================================================
     // Enregistrement
     struct Snapshot
     {

@@ -193,6 +193,12 @@ public:
         return juce::jmax (0_tp, ts.toTime (te::BeatPosition::fromBeats (snapped)));
     }
 
+    /** Calage sur la grille (touche J, bouton aimant) : quand il est éteint, on place les clips au millimètre. */
+    bool snapEnabled = true;
+
+    /** Cale un instant sur la grille si le calage est allumé. */
+    te::TimePosition snap (te::TimePosition t) const     { return snapEnabled ? snapToGrid (t) : juce::jmax (0_tp, t); }
+
     /** Arrondit à la ligne de grille la plus proche (temps, croche... selon le zoom). */
     te::TimePosition snapToGrid (te::TimePosition t) const
     {

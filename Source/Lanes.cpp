@@ -343,13 +343,28 @@ static void removeSlivers (te::AudioTrack& t)
     }
 }
 
-/** Deux morceaux voisins de la même prise, dans le même état : on les recolle. */
-static bool canJoin (te::AudioClipBase& a, te::AudioClipBase& b)
+/** Coupe faite à la main (étape 5) : on retient où elle tombe dans le fichier, pour que le morceau de droite
+    garde sa coupe même s'il est déplacé (le moteur peut couper ailleurs, ça ne compte pas). */
+static const juce::Identifier userCutID ("docartCut");
+
+void markUserCut (te::Clip& c)
+{
+    c.state.setProperty (userCutID, c.getPosition().getOffset().inSeconds(), undoFor (c.edit));
+}
+
+bool startsAtUserCut (const te::Clip& c)
+{
+    return c.state.hasProperty (userCutID)
+        && std::abs ((double) c.state.getProperty (userCutID) - c.getPosition().getOffset().inSeconds()) < 0.0005;
+}
+
+/** Deux morceaux voisins de la même prise, dans le même état, dont le son se suit sans coupure. */
+static bool isSeamless (te::AudioClipBase& a, te::AudioClipBase& b)
 {
     if (std::abs (endOf (a) - startOf (b)) > 0.0005)
         return false;
 
-    if (isActive (a) != isActive (b) || getTakeNumber (a) != getTakeNumber (b) || isHiddenClip (a) != isHiddenClip (b))
+    if (getTakeNumber (a) != getTakeNumber (b) || isHiddenClip (a) != isHiddenClip (b))
         return false;
 
     if (dynamic_cast<te::WaveAudioClip*> (&a) == nullptr || dynamic_cast<te::WaveAudioClip*> (&b) == nullptr)
@@ -361,6 +376,12 @@ static bool canJoin (te::AudioClipBase& a, te::AudioClipBase& b)
 
     const double expectedOffset = a.getPosition().getOffset().inSeconds() + a.getPosition().getLength().inSeconds();
     return std::abs (b.getPosition().getOffset().inSeconds() - expectedOffset) < 0.0005;
+}
+
+/** Deux morceaux voisins de la même prise, dans le même état : on les recolle (sauf une coupe faite à la main). */
+static bool canJoin (te::AudioClipBase& a, te::AudioClipBase& b)
+{
+    return isActive (a) == isActive (b) && isSeamless (a, b) && ! startsAtUserCut (b);
 }
 
 static void heal (te::AudioTrack& t)
@@ -411,6 +432,10 @@ static void smoothJoins (te::AudioTrack& t)
         for (auto* b : active)
         {
             if (a == b || std::abs (endOf (*a) - startOf (*b)) >= 0.0005)
+                continue;
+
+            // Une coupe faite à la main dans un son continu : pas de fondu (le son passe sans creux)
+            if (isSeamless (*a, *b))
                 continue;
 
             if (a->getFadeOut() < fade)
@@ -847,6 +872,60 @@ void placeNewClip (te::AudioTrack& t, te::Clip& clip)
     const auto r = clip.getEditTimeRange();
     setLane (clip, lowestFreeLane (t, r, { clip.itemID }));
     applyComp (t, getLane (clip), r, false);
+    tidy (t);
+}
+
+//==============================================================================
+// Édition des clips (étape 5)
+void claimPlace (te::AudioTrack& t, te::Clip& clip)
+{
+    placeNewClip (t, clip);
+}
+
+void playLaneOn (te::AudioTrack& t, int lane, Range range)
+{
+    if (lengthOf (range) > tiny)
+        applyComp (t, lane, range, false);
+
+    tidy (t);
+}
+
+te::Clip* findActiveNeighbour (te::AudioTrack& t, const te::Clip& exclude, te::TimePosition time, bool startingThere)
+{
+    for (auto c : audioClips (t))
+    {
+        if (c == &exclude || ! isActive (*c) || getLane (*c) == getLane (exclude))
+            continue;
+
+        if (std::abs ((startingThere ? startOf (*c) : endOf (*c)) - seconds (time)) < 0.0005)
+            return c;
+    }
+
+    return nullptr;
+}
+
+te::Clip* findContinuation (te::AudioTrack& t, const te::Clip& clip, bool after)
+{
+    auto* self = dynamic_cast<te::AudioClipBase*> (const_cast<te::Clip*> (&clip));
+
+    if (self == nullptr)
+        return nullptr;
+
+    for (auto c : laneClips (t, getLane (clip)))
+    {
+        if (c == self)
+            continue;
+
+        if (after ? (isSeamless (*self, *c) && ! startsAtUserCut (*c))
+                  : (isSeamless (*c, *self) && ! startsAtUserCut (*self)))
+            return c;
+    }
+
+    return nullptr;
+}
+
+void tidyTrack (te::AudioTrack& t)
+{
     tidy (t);
 }
 

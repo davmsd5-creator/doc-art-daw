@@ -1,6 +1,8 @@
 #pragma once
 
 #include "EditViewState.h"
+#include "ClipEdit.h"
+#include "Sections.h"
 
 //==============================================================================
 /** La règle du temps (mesures) : cliquer ou glisser déplace la tête de lecture. */
@@ -204,8 +206,23 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
+
+    //==============================================================================
+    // Édition des clips (étape 5)
+    /** Les zones d'un clip sous la souris, comme dans Cubase : poignées de fondu en haut aux coins,
+        poignée de volume en haut au milieu, bords pour rallonger ou raccourcir, le reste pour déplacer. */
+    enum class ClipZone { none, body, trimStart, trimEnd, fadeIn, fadeOut, gain };
+
+    /** Le clip joué sous ce point (et son rectangle), ou nullptr. */
+    te::Clip* clipAt (juce::Point<float>, juce::Rectangle<float>* bounds = nullptr) const;
+    ClipZone getClipZone (te::Clip&, juce::Rectangle<float> bounds, juce::Point<float>) const;
+
+    /** Le menu d'un clip (clic droit) : aussi utilisé par le test automatique. */
+    void showClipMenu (te::Clip&, double timeAtMouse);
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int x, int y) override;
@@ -286,6 +303,28 @@ private:
     te::AudioTrack* dropTrack = nullptr;
     bool dragActive = false;
     float dropX = -1.0f, lastPlayheadX = -100.0f;
+
+    // Édition des clips à la souris (étape 5)
+    struct ClipDrag
+    {
+        ClipZone zone = ClipZone::none;
+        bool lasso = false, copy = false, altClick = false, moved = false;
+        te::Clip::Ptr clip;                         // le clip cliqué
+        juce::ReferenceCountedArray<te::Clip> clips;  // les clips sélectionnés qui bougent avec lui
+        juce::Point<float> start, current;
+        double clickTime = 0.0, origStart = 0.0, origEnd = 0.0;
+        float origGain = 0.0f;
+        double delta = 0.0;         // aperçu du déplacement (secondes)
+        int trackDelta = 0;         // aperçu du déplacement (pistes)
+        double trimTime = 0.0;      // aperçu du nouveau bord
+    };
+
+    ClipDrag clipDrag;
+    te::EditItemID hoverClipID;
+    void paintFades (juce::Graphics&, te::Clip&, juce::Rectangle<float> body, bool showHandles);
+    void paintEditPreview (juce::Graphics&, const std::vector<EditViewState::Row>&);
+    void finishClipDrag (const juce::MouseEvent&);
+    const EditViewState::Row* rowForTrack (const std::vector<EditViewState::Row>&, const te::Track*) const;
 };
 
 //==============================================================================
@@ -302,6 +341,10 @@ public:
 
     EditViewState& getViewState()     { return viewState; }
     ArrangeCanvas& getCanvas()        { return canvas; }
+    SectionsLane& getSectionsLane()   { return sections; }
+
+    /** Calage sur la grille (touche J) : allumé ou éteint. */
+    void setSnapEnabled (bool);
     TrackHeadersPanel& getHeaders()   { return headers; }
 
     void paint (juce::Graphics&) override;
@@ -326,11 +369,14 @@ private:
     EditViewState viewState;
 
     TimeRuler ruler { viewState };
+    SectionsLane sections { viewState };
     TrackHeadersPanel headers { viewState };
     ArrangeCanvas canvas { viewState };
+    IconButton snapButton { "grille", Icons::magnet() };
     juce::ScrollBar hScroll { false }, vScroll { true };
     IconButton zoomInButton { "zoomIn", Icons::zoomIn() }, zoomOutButton { "zoomOut", Icons::zoomOut() };
     IconButton addTrackButton { "ajouterPiste", Icons::plus() };
 
     bool tracksChanged = false, contentChanged = false, updatingScrollBars = false;
+    static constexpr int sectionsHeight = 24;
 };

@@ -1459,6 +1459,131 @@ void MainComponent::deleteSelectedClips()
     Lanes::deleteClips (*edit, clips);
 }
 
+//==============================================================================
+// Éditer (étape 5)
+//==============================================================================
+void MainComponent::splitClipsAtPlayhead()
+{
+    edit->getUndoManager().beginNewTransaction ("Scinder");
+    auto rights = ClipEdit::splitAtPlayhead (*edit, selectionManager, arrangeView->getViewState().getSelectedTrack());
+
+    if (rights.isEmpty())
+        showMessage ("Aucun clip à scinder sous la tête de lecture (sélectionne un clip, ou place la tête de lecture sur un clip)."_fr);
+    else
+        showMessage (juce::String (rights.size()) + (rights.size() > 1 ? " clips scindés à "_fr : " clip scindé à "_fr)
+                     + EditHelpers::formatBarsBeats (*edit, edit->getTransport().getPosition()) + ".");
+}
+
+void MainComponent::duplicateSelectedClips()
+{
+    auto clips = ClipEdit::getSelected (selectionManager);
+
+    if (clips.isEmpty())
+        return;
+
+    edit->getUndoManager().beginNewTransaction ("Dupliquer");
+    auto copies = ClipEdit::duplicate (*edit, clips);
+    selectionManager.deselectAll();
+
+    for (auto c : copies)
+        selectionManager.addToSelection (c);
+
+    showMessage (copies.size() > 1 ? juce::String (copies.size()) + " clips dupliqués juste après eux."_fr : "Clip dupliqué juste après lui."_fr);
+}
+
+void MainComponent::copySelectedClips (bool cut)
+{
+    auto clips = ClipEdit::getSelected (selectionManager);
+
+    if (clips.isEmpty())
+        return;
+
+    ClipEdit::copyToClipboard (clips);
+
+    if (cut)
+    {
+        edit->getUndoManager().beginNewTransaction ("Couper");
+        selectionManager.deselectAll();
+        Lanes::deleteClips (*edit, clips);
+    }
+
+    showMessage (juce::String (clips.size()) + (clips.size() > 1 ? " clips " : " clip ") + (cut ? "coupé"_fr : "copié"_fr)
+                 + (clips.size() > 1 ? "s" : "") + ". Place la tête de lecture et sélectionne une piste, puis Coller."_fr);
+}
+
+void MainComponent::pasteClipsAtPlayhead()
+{
+    auto target = arrangeView->getViewState().getSelectedTrack();
+
+    if (target == nullptr || ! Tracks::canHoldClips (*target))
+    {
+        showMessage ("Sélectionne d'abord la piste où coller (une piste audio)."_fr);
+        return;
+    }
+
+    edit->getUndoManager().beginNewTransaction ("Coller");
+    auto pasted = ClipEdit::paste (*edit, *target, edit->getTransport().getPosition());
+    selectionManager.deselectAll();
+
+    for (auto c : pasted)
+        selectionManager.addToSelection (c);
+
+    if (! pasted.isEmpty())
+        showMessage ("Collé à "_fr + EditHelpers::formatBarsBeats (*edit, edit->getTransport().getPosition()) + " sur " + target->getName() + ".");
+}
+
+void MainComponent::selectEveryClip()
+{
+    selectionManager.deselectAll();
+
+    for (auto c : ClipEdit::getAllPlayedClips (*edit))
+        selectionManager.addToSelection (c);
+}
+
+void MainComponent::toggleGridSnap()
+{
+    auto& vs = arrangeView->getViewState();
+    arrangeView->setSnapEnabled (! vs.snapEnabled);
+    showMessage (vs.snapEnabled ? "Calage sur la grille allumé : les clips se placent sur les temps (J pour l'éteindre)."_fr
+                                : "Calage sur la grille éteint : les clips se placent au millimètre (J pour le rallumer)."_fr);
+}
+
+void MainComponent::normaliseSelectedClips()
+{
+    auto clips = ClipEdit::getSelected (selectionManager);
+
+    if (clips.isEmpty())
+        return;
+
+    edit->getUndoManager().beginNewTransaction ("Normaliser");
+    int done = 0;
+
+    for (auto c : clips)
+        if (ClipEdit::normalise (*c, -1.0f))
+            ++done;
+
+    showMessage (done == 0 ? "Pas de son à normaliser dans la sélection."_fr
+                           : (done > 1 ? juce::String (done) + " clips normalisés"_fr : juce::String ("Clip normalisé"_fr))
+                               + " : leur crête arrive à -1 dB (volume du clip : "_fr + ClipEdit::formatGain (ClipEdit::getGainDb (*clips.getFirst())) + ").");
+}
+
+void MainComponent::addSectionAtPlayhead()
+{
+    edit->getUndoManager().beginNewTransaction ("Ajouter une section");
+
+    if (auto c = Sections::addAtBar (*edit, edit->getTransport().getPosition()))
+    {
+        selectionManager.selectOnly (c);
+        showMessage ("Section « "_fr + c->getName() + " » ajoutée (mesures "_fr + juce::String (Sections::barOf (*edit, c->getPosition().getStart()))
+                     + " à "_fr + juce::String (Sections::barOf (*edit, c->getPosition().getEnd() - te::TimeDuration::fromSeconds (0.01)))
+                     + "). Double-clic dessus pour la renommer."_fr);
+    }
+    else
+    {
+        showMessage ("Il y a déjà une section à la tête de lecture."_fr);
+    }
+}
+
 void MainComponent::doToggleLoop()
 {
     if (edit == nullptr)
@@ -1663,6 +1788,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     playStop, stop, goToStart, record, toggleMetronome, countInMenu, toggleLoop, loopSelection,
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
+                                    splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
+                                    toggleSnap, normaliseClips, addSection,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -1705,6 +1832,29 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
                                 info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
                                 info.setActive (working && ! EditHelpers::getSelectedClips (selectionManager).isEmpty()); break;
+
+        case splitAtPlayhead:   info.setInfo ("Scinder au curseur", "Scinde les clips sélectionnés (ou ceux de la piste) à la tête de lecture"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('x', juce::ModifierKeys::altModifier); info.setActive (working); break;
+        case duplicateClips:    info.setInfo ("Dupliquer", "Duplique les clips sélectionnés juste après eux"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('d', cmd);
+                                info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case copyClips:         info.setInfo ("Copier", "Copie les clips sélectionnés"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('c', cmd);
+                                info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case cutClips:          info.setInfo ("Couper", "Copie puis retire les clips sélectionnés"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('x', cmd);
+                                info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case pasteClips:        info.setInfo ("Coller", "Colle à la tête de lecture, sur la piste sélectionnée"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('v', cmd); info.setActive (working && ClipEdit::canPaste (*edit)); break;
+        case selectAllClips:    info.setInfo ("Tout sélectionner"_fr, "Sélectionne tous les clips"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('a', cmd); info.setActive (working); break;
+        case toggleSnap:        info.setInfo ("Calage sur la grille", "Les clips et les sections se placent sur la grille"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('j', 0); info.setActive (working);
+                                info.setTicked (working && arrangeView != nullptr && arrangeView->getViewState().snapEnabled); break;
+        case normaliseClips:    info.setInfo ("Normaliser les clips", "Règle le volume des clips sélectionnés pour que leur crête arrive à -1 dB"_fr, "Édition"_fr, 0);
+                                info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case addSection:        info.setInfo ("Ajouter une section", "Ajoute une section (couplet, refrain...) à la tête de lecture"_fr, "Projet", 0);
+                                info.setActive (working); break;
 
         case playStop:          info.setInfo ("Lecture / Stop", "Lecture / Stop", "Transport", 0);
                                 info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
@@ -1809,6 +1959,15 @@ bool MainComponent::perform (const InvocationInfo& info)
         case undo:              transport.stop (false, false); edit->getUndoManager().undo(); Lanes::syncEngine (*edit); break;
         case redo:              transport.stop (false, false); edit->getUndoManager().redo(); Lanes::syncEngine (*edit); break;
         case deleteSelection:   deleteSelectedClips(); break;
+        case splitAtPlayhead:   splitClipsAtPlayhead(); break;
+        case duplicateClips:    duplicateSelectedClips(); break;
+        case copyClips:         copySelectedClips (false); break;
+        case cutClips:          copySelectedClips (true); break;
+        case pasteClips:        pasteClipsAtPlayhead(); break;
+        case selectAllClips:    selectEveryClip(); break;
+        case toggleSnap:        toggleGridSnap(); break;
+        case normaliseClips:    normaliseSelectedClips(); break;
+        case addSection:        addSectionAtPlayhead(); break;
 
         case playStop:
             if (transport.isPlaying())
@@ -1921,7 +2080,17 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, undo);
             m.addCommandItem (cm, redo);
             m.addSeparator();
+            m.addCommandItem (cm, cutClips);
+            m.addCommandItem (cm, copyClips);
+            m.addCommandItem (cm, pasteClips);
+            m.addCommandItem (cm, duplicateClips);
             m.addCommandItem (cm, deleteSelection);
+            m.addSeparator();
+            m.addCommandItem (cm, splitAtPlayhead);
+            m.addCommandItem (cm, normaliseClips);
+            m.addSeparator();
+            m.addCommandItem (cm, selectAllClips);
+            m.addCommandItem (cm, toggleSnap);
             break;
 
         case 2:
@@ -1943,6 +2112,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, moveTrackUp);
             m.addCommandItem (cm, moveTrackDown);
             m.addCommandItem (cm, deleteTrack);
+            m.addSeparator();
+            m.addCommandItem (cm, addSection);
             m.addSeparator();
             m.addCommandItem (cm, setTempo);
             m.addCommandItem (cm, setKey);

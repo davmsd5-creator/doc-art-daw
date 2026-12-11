@@ -45,6 +45,17 @@ namespace CommandIDs
         deleteTrack,
         renameTrack,
         moveTrackUp,
-        moveTrackDown
+        moveTrackDown,
+
+        // Éditer (étape 5)
+        splitAtPlayhead,
+        duplicateClips,
+        copyClips,
+        cutClips,
+        pasteClips,
+        selectAllClips,
+        toggleSnap,
+        normaliseClips,
+        addSection
     };
 }

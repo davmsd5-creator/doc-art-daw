@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V1 - étape 4 : les pistes"_fr;
+    return "V1 - étape 5 : éditer"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V1 - ÉTAPE 4 : LES PISTES"_fr;
+    return "V1 - ÉTAPE 5 : ÉDITER"_fr;
 }
 
 //==============================================================================

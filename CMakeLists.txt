@@ -67,7 +67,10 @@ set(DOCART_SOURCES
     Source/VocalSession.cpp
     Source/Lanes.cpp
     Source/Tracks.cpp
-    Source/SelfTest.cpp)
+    Source/ClipEdit.cpp
+    Source/Sections.cpp
+    Source/SelfTest.cpp
+    Source/SelfTestEdit.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

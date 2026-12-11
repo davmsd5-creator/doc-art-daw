@@ -38,6 +38,14 @@ public:
 
     std::function<void (const juce::String&)> onTitleChanged;
 
+    // Accès pour les tests automatiques
+    te::Edit* getEdit() const                                   { return edit.get(); }
+    ArrangeView* getArrangeView() const                         { return arrangeView.get(); }
+    te::SelectionManager& getSelectionManager()                 { return selectionManager; }
+    juce::ApplicationCommandManager& getCommandManager()        { return commandManager; }
+    te::Engine& getEngine()                                     { return engine; }
+    juce::File getSessionFile() const                           { return projectFile; }
+
     //==============================================================================
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -85,6 +93,16 @@ private:
     void renameSelectedTrack();
     void moveSelectedTrack (bool up);
     void deleteSelectedTrack();
+
+    // Éditer (étape 5)
+    void splitClipsAtPlayhead();
+    void duplicateSelectedClips();
+    void copySelectedClips (bool cut);
+    void pasteClipsAtPlayhead();
+    void selectEveryClip();
+    void toggleGridSnap();
+    void normaliseSelectedClips();
+    void addSectionAtPlayhead();
 
     /** La boucle est allumée mais sa zone est trop courte : on l'éteint (sinon Lecture ou Enregistrer ne démarrent pas). */
     void makeLoopPlayable (bool forRecording);

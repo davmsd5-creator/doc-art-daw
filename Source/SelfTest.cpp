@@ -7,6 +7,7 @@
 #include "MainComponent.h"
 #include "Commands.h"
 #include "AddTrackDialog.h"
+#include "SelfTestKit.h"
 #include <tracktion_graph/tracktion_graph.h>
 
 namespace
@@ -2062,6 +2063,11 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             next();
         });
     }
+
+    // Étape 5 : éditer (scinder, déplacer, copier, rallonger, fondus, volume des clips, sections...)
+    SelfTestKit::addEditingTests (*this, steps->list,
+                                  [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                  [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)

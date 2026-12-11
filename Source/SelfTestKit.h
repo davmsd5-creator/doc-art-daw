@@ -1,0 +1,198 @@
+#pragma once
+
+// =============================================================================
+//  Outils des tests automatiques des étapes 5 et suivantes (--selftest).
+//  Les étapes 1 à 4 ont les leurs dans SelfTest.cpp.
+// =============================================================================
+
+#include "MainComponent.h"
+#include "Commands.h"
+
+namespace SelfTestKit
+{
+    using Step  = std::function<void (std::function<void()>)>;
+    using Check = std::function<void (bool, const juce::String&)>;
+    using Info  = std::function<void (const juce::String&)>;
+
+    /** Étape 5 : éditer (scinder, déplacer, copier, rallonger, fondus, volume des clips, presse-papiers, sections). */
+    void addEditingTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
+    //==============================================================================
+    /** Un son pur (sinus) en WAV 24 bits, 44,1 kHz. */
+    inline bool writeTone (const juce::File& f, double frequency, double seconds, float amplitude, int numChannels = 1)
+    {
+        f.deleteFile();
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (f);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions()
+                                                  .withSampleRate (44100.0)
+                                                  .withNumChannels (numChannels)
+                                                  .withBitsPerSample (24));
+
+        if (writer == nullptr)
+            return false;
+
+        const int len = (int) (44100.0 * seconds);
+        juce::AudioBuffer<float> buffer (numChannels, len);
+
+        for (int i = 0; i < len; ++i)
+        {
+            const float v = amplitude * (float) std::sin (juce::MathConstants<double>::twoPi * frequency * i / 44100.0);
+
+            for (int ch = 0; ch < numChannels; ++ch)
+                buffer.setSample (ch, i, v);
+        }
+
+        return writer->writeFromAudioSampleBuffer (buffer, 0, len);
+    }
+
+    /** Niveau crête d'un fichier audio entre deux instants (secondes). -1 si le fichier ne s'ouvre pas. */
+    inline float peakBetween (te::Engine& engine, const juce::File& file, double t1, double t2)
+    {
+        auto& fm = engine.getAudioFileFormatManager().readFormatManager;
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+
+        if (reader == nullptr)
+            return -1.0f;
+
+        const auto s1 = (juce::int64) (t1 * reader->sampleRate);
+        const auto s2 = juce::jmin (reader->lengthInSamples, (juce::int64) (t2 * reader->sampleRate));
+
+        if (s2 <= s1)
+            return 0.0f;
+
+        juce::Range<float> levels[2];
+        const int n = (int) juce::jmin (2u, reader->numChannels);
+        reader->readMaxLevels (s1, s2 - s1, levels, n);
+
+        float peak = 0.0f;
+
+        for (int ch = 0; ch < n; ++ch)
+            peak = juce::jmax (peak, levels[ch].getEnd(), -levels[ch].getStart());
+
+        return peak;
+    }
+
+    /** Fréquence d'un son pur entre deux instants (passages par zéro). */
+    inline double frequencyBetween (te::Engine& engine, const juce::File& file, double t1, double t2)
+    {
+        auto& fm = engine.getAudioFileFormatManager().readFormatManager;
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+
+        if (reader == nullptr)
+            return 0.0;
+
+        const auto s1 = (juce::int64) (t1 * reader->sampleRate);
+        const auto s2 = juce::jmin (reader->lengthInSamples, (juce::int64) (t2 * reader->sampleRate));
+
+        if (s2 <= s1 + 100)
+            return 0.0;
+
+        juce::AudioBuffer<float> buffer ((int) reader->numChannels, (int) (s2 - s1));
+        reader->read (&buffer, 0, (int) (s2 - s1), s1, true, true);
+
+        int crossings = 0;
+        auto* d = buffer.getReadPointer (0);
+
+        for (int i = 1; i < buffer.getNumSamples(); ++i)
+            if (d[i - 1] < 0.0f && d[i] >= 0.0f)
+                ++crossings;
+
+        return crossings / ((double) (s2 - s1) / reader->sampleRate);
+    }
+
+    inline bool saveSnapshot (juce::Component& c, const juce::File& file)
+    {
+        auto shot = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
+        file.deleteFile();
+        juce::FileOutputStream fos (file);
+        juce::PNGImageFormat png;
+        return fos.openedOk() && png.writeImageToStream (shot, fos);
+    }
+
+    /** Rendu (export) en arrière-plan, comme le fait le logiciel. */
+    inline void renderAsync (const te::Renderer::Parameters& p, std::function<void (bool ok, juce::String error)> done)
+    {
+        auto holder = std::make_shared<std::shared_ptr<te::EditRenderer::Handle>>();
+
+        *holder = te::EditRenderer::render (p, [holder, done] (tl::expected<juce::File, std::string> result)
+        {
+            juce::MessageManager::callAsync ([holder, done, result]
+            {
+                holder->reset();
+                done (result.has_value(), result.has_value() ? juce::String() : juce::String (result.error()));
+            });
+        });
+    }
+
+    /** Rendu de quelques pistes seulement, de 0 à `seconds`. */
+    inline void renderTracks (te::Edit& edit, const juce::Array<te::Track*>& tracks, double seconds, const juce::File& dest,
+                              std::function<void (bool ok)> done)
+    {
+        const bool click = edit.clickTrackEnabled.get();
+        edit.clickTrackEnabled = false;
+
+        te::Renderer::Parameters p (edit);
+        p.destFile = dest;
+        p.audioFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
+        p.bitDepth = 24;
+        p.sampleRateForAudio = 44100.0;
+        p.blockSizeForAudio = 512;
+        p.time = te::TimeRange (0_tp, te::TimePosition::fromSeconds (seconds));
+        p.usePlugins = true;
+        p.useMasterPlugins = true;
+        p.canRenderInMono = false;
+        p.checkNodesForAudio = false;
+        p.tracksToDo = te::toBitSet (tracks);
+
+        te::Edit* e = &edit;
+
+        renderAsync (p, [e, click, done] (bool ok, juce::String)
+        {
+            e->clickTrackEnabled = click;
+            e->getTransport().ensureContextAllocated();
+            done (ok);
+        });
+    }
+
+    //==============================================================================
+    // La souris, comme si on cliquait vraiment
+    enum class MouseAction { down, drag, up, doubleClick };
+
+    inline void sendMouse (juce::Component& c, MouseAction action, juce::Point<float> pos, juce::Point<float> downPos,
+                           juce::ModifierKeys extraMods = {}, bool rightButton = false)
+    {
+        const auto button = rightButton ? juce::ModifierKeys::rightButtonModifier : juce::ModifierKeys::leftButtonModifier;
+        const auto mods = juce::ModifierKeys (extraMods.getRawFlags() | (action == MouseAction::up ? 0 : button));
+        const auto now = juce::Time::getCurrentTime();
+        const bool dragged = pos.getDistanceFrom (downPos) > 2.0f;
+
+        juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &c, &c, now, downPos, now, action == MouseAction::doubleClick ? 2 : 1, dragged);
+
+        switch (action)
+        {
+            case MouseAction::down:         c.mouseDown (e); break;
+            case MouseAction::drag:         c.mouseDrag (e); break;
+            case MouseAction::up:           c.mouseUp (e); break;
+            case MouseAction::doubleClick:  c.mouseDoubleClick (e); break;
+        }
+    }
+
+    /** Cliquer, glisser de `from` à `to`, lâcher. */
+    inline void dragMouse (juce::Component& c, juce::Point<float> from, juce::Point<float> to, juce::ModifierKeys mods = {})
+    {
+        sendMouse (c, MouseAction::down, from, from, mods);
+
+        for (int i = 1; i <= 5; ++i)
+            sendMouse (c, MouseAction::drag, from + (to - from) * ((float) i / 5.0f), from, mods);
+
+        sendMouse (c, MouseAction::up, to, from, mods);
+    }
+
+    inline void clickMouse (juce::Component& c, juce::Point<float> at, juce::ModifierKeys mods = {})
+    {
+        sendMouse (c, MouseAction::down, at, at, mods);
+        sendMouse (c, MouseAction::up, at, at, mods);
+    }
+}
