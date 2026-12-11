@@ -236,7 +236,24 @@ te::Plugin::Ptr InsertList::addEffect (std::function<te::Plugin::Ptr (te::Edit&)
     }
 
     Mixer::insertAt (*list, plugin, slot);
-    plugin->showWindowExplicitly();
+
+    // La fenêtre d'un plugin VST3 / AU s'ouvre une fois le plugin prêt dans le moteur audio
+    // (certaines interfaces, comme celles d'Apple, plantent si on les ouvre avant)
+    if (dynamic_cast<te::ExternalPlugin*> (plugin.get()) != nullptr)
+    {
+        te::Plugin::Ptr p (plugin);
+
+        juce::Timer::callAfterDelay (600, [p]
+        {
+            if (p->getOwnerList() != nullptr && p->isEnabled())
+                p->showWindowExplicitly();
+        });
+    }
+    else
+    {
+        plugin->showWindowExplicitly();
+    }
+
     repaint();
 
     if (showMessage)
@@ -270,7 +287,12 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
         {
             p->hideWindowForShutdown();
             Mixer::replaceInsert (*p, np);
-            np->showWindowExplicitly();
+
+            juce::Timer::callAfterDelay (dynamic_cast<te::ExternalPlugin*> (np.get()) != nullptr ? 600 : 0, [np]
+            {
+                if (np->getOwnerList() != nullptr)
+                    np->showWindowExplicitly();
+            });
         }
 
         if (sp != nullptr) sp->repaint();

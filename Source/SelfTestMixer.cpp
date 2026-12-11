@@ -415,13 +415,14 @@ void SelfTestKit::addMixerTests (MainComponent& mc, std::vector<Step>& steps, Ch
             return;
         }
 
+        // Sans ouvrir sa fenêtre (la machine de test de GitHub n'a pas d'écran pour les interfaces d'Apple)
         auto desc = *found[0];
-        auto p = strip()->getInserts().addEffect ([desc] (te::Edit& e) { return e.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc); }, 0);
+        sp->getEdit()->getUndoManager().beginNewTransaction ("Ajouter un effet");
+        auto p = sp->getEdit()->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
+        Mixer::insertAt (strip()->getTrack().pluginList, p, 0);
         auto ext = dynamic_cast<te::ExternalPlugin*> (p.get());
-        check (ext != nullptr && ext->getAudioPluginInstance() != nullptr, "Le plugin AU est chargé dans la case 1"_fr);
-
-        if (p != nullptr)
-            p->hideWindowForShutdown();
+        check (ext != nullptr && ext->getAudioPluginInstance() != nullptr && Mixer::getInserts (strip()->getTrack().pluginList).getFirst() == p.get(),
+               "Le plugin AU est chargé dans la case 1"_fr);
 
         render ([sp, check, strip, peak, level, next] (juce::File f)
         {
