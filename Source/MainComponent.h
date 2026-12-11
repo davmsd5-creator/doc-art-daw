@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ArrangeView.h"
+#include "MixerView.h"
 #include "TransportBar.h"
 #include "StartScreen.h"
 
@@ -41,6 +42,8 @@ public:
     // Accès pour les tests automatiques
     te::Edit* getEdit() const                                   { return edit.get(); }
     ArrangeView* getArrangeView() const                         { return arrangeView.get(); }
+    MixerView* getMixerView() const                             { return mixerView.get(); }
+    bool isMixerShown() const                                   { return mixerShown; }
     te::SelectionManager& getSelectionManager()                 { return selectionManager; }
     juce::ApplicationCommandManager& getCommandManager()        { return commandManager; }
     te::Engine& getEngine()                                     { return engine; }
@@ -167,6 +170,9 @@ private:
     std::unique_ptr<te::Edit> edit;
     juce::File projectFile;
     std::unique_ptr<ArrangeView> arrangeView;
+    std::unique_ptr<MixerView> mixerView;      // la console (F3)
+    bool mixerShown = false;
+    void setMixerShown (bool);
 
     TransportBar transportBar { commandManager };
     StatusBar statusBar { engine };

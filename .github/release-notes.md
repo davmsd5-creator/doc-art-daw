@@ -1,37 +1,33 @@
-## DOC ART STUDIO - studio voix - V1, étape 5 : éditer
+## DOC ART STUDIO - studio voix - V1, étape 6 : la console
 
-Sur Windows : Ctrl à la place de Cmd, Alt à la place d'Option.
+Sur Windows : Ctrl à la place de Cmd.
 
-### Scinder (couper en deux)
-- **Alt+X** (ou **Édition > Scinder au curseur**) : les clips sélectionnés sont scindés à la tête de lecture. Sans sélection : les clips de la piste sélectionnée.
-- **Alt + clic** (Option + clic sur Mac) sur un clip : scindé à cet endroit, comme les ciseaux de Cubase.
-- La coupe ne fait pas de creux dans le son, et elle reste même quand tu choisis tes prises.
+### Ouvrir la console
+- Touche **F3**, le bouton **console** en haut (à gauche de la roue dentée) ou **Affichage > Console**. F3 encore : retour à la fenêtre projet.
+- De gauche à droite : tes **entrées** de carte son, une **tranche par piste** (voix, beat, groupes, pistes d'effet), puis le **Master** à droite.
 
-### Déplacer, copier
-- **Glisse un clip** pour le déplacer, aussi vers une autre piste (glisse vers le haut ou le bas).
-- **Alt + glisser** : copie (l'original reste).
-- Plusieurs clips : **Maj + clic** (ou Cmd + clic) pour en ajouter, ou **dessine un cadre** dans le vide.
-- **Cmd+C / Cmd+X / Cmd+V** : copier, couper, coller (à la tête de lecture, sur la piste sélectionnée). Clic droit dans le vide d'une piste : **Coller ici**.
-- **Cmd+D** : dupliquer juste après. **Cmd+A** : tout sélectionner. **Suppr** : supprimer.
-- **J** (ou l'aimant à gauche de « SECTIONS ») : calage sur la grille allumé ou éteint.
+### Une tranche
+- **Fader** (volume) et **panoramique** (bouton rond). Double-clic : retour à 0 dB ou au centre. Clic sur la valeur sous le fader : taper le volume en dB.
+- **Vumètre** à droite du fader. Le petit carré en haut devient rouge si le son sature (clic dessus pour l'éteindre).
+- **M** (couper), **S** (seul), **R** (armer), **casque** (écoute de l'entrée).
+- **Entrée** de la carte son en haut. **Sortie** en bas : le Master ou un groupe (Bus Voix, Groupe Chœurs...).
+- Double-clic sur le nom : renommer.
 
-### Rallonger, raccourcir
-- **Glisse le bord gauche ou droit** d'un clip (en bas). Rallonger fait revenir le son du fichier : rien n'est jamais effacé.
-- Avec des prises en couloirs : rallonger ou raccourcir déplace la limite entre deux prises (l'autre prise prend le relais).
+### Les effets (inserts)
+- 8 cases par tranche, aussi sur le Master. **Clic sur une case vide** : choisir un effet intégré (égaliseur, compresseur, réverbe, delay...) ou un de tes plugins **VST3** / **AU**, rangés par fabricant. Sa fenêtre s'ouvre.
+- **Clic sur un effet** : rouvrir sa fenêtre. **Clic sur le petit rond** : le contourner (bypass). **Clic droit** : remplacer, monter, descendre, supprimer.
+- Les effets passent avant le fader (pré-fader). Sur une piste d'effet, ils traitent le son reçu par les envois.
 
-### Fondus
-- **Poignées blanches en haut aux coins** du clip : glisse-les pour un fondu d'entrée ou de sortie.
-- Clic droit sur le clip > **Fondu d'entrée / de sortie** : durée (10 ms à 1 s) et forme (linéaire, douce, rapide, en S).
+### Les envois
+- Une barre par piste d'effet (Reverb, Delay...). **Glisse sur la barre** pour régler le niveau, **clic sur le nom** pour couper ou rallumer, **double-clic** : 0 dB.
+- **Clic droit** : valeurs toutes prêtes, et **pré-fader** (l'envoi ne suit pas le fader) ou **post-fader** (comme d'habitude).
 
-### Volume du clip
-- **Petit triangle doré en haut au milieu** du clip : glisse vers le haut ou le bas (Maj : plus fin). Le volume s'affiche sur le clip.
-- Clic droit > **Volume du clip** : +6, +3, 0, -3, -6, -12 dB ou une autre valeur, et **Normaliser** (la crête arrive à -1 dB).
+### Tes plugins
+- **Rechercher mes plugins (VST3 / AU)** en haut de la console (ou dans le menu **Studio**), puis **Options...** en bas de la fenêtre.
+- La recherche se fait à part : un plugin qui plante ne fait pas planter le studio.
 
-### Sections (intro, couplet, refrain...)
-- Une nouvelle bande **SECTIONS** sous la règle : **glisse** dessus pour marquer une section, ou **Projet > Ajouter une section**.
-- **Clic** sur une section : la tête de lecture va à son début. **Double-clic** : renommer. **Glisser** : déplacer. **Bords** : rallonger.
-- **Clic droit** : nom (Intro, Couplet, Pré-refrain, Refrain, Pont, Break, Outro), couleur, boucler la section, sélectionner ses clips, supprimer.
-- **Touche P** sur une section sélectionnée : la boucle prend sa place.
+### Corrigé dans le moteur audio
+- **Annuler un réglage** (fader, panoramique, envoi, réglage d'un effet) change maintenant vraiment le son. Avant, on voyait le fader revenir mais le son gardait la nouvelle valeur.
 
 Tout s'annule avec **Cmd+Z** et se garde dans la session.
 

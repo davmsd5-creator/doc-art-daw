@@ -17,6 +17,47 @@ namespace SelfTestKit
     /** Étape 5 : éditer (scinder, déplacer, copier, rallonger, fondus, volume des clips, presse-papiers, sections). */
     void addEditingTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Étape 6 : la console (faders, panoramique, inserts, envois, sorties, Master, vumètres, plugins). */
+    void addMixerTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
+    /** Niveau crête d'un seul canal (0 = gauche, 1 = droite). */
+    inline float channelPeakBetween (te::Engine& engine, const juce::File& file, int channel, double t1, double t2)
+    {
+        auto& fm = engine.getAudioFileFormatManager().readFormatManager;
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+
+        if (reader == nullptr || channel >= (int) reader->numChannels)
+            return -1.0f;
+
+        const auto s1 = (juce::int64) (t1 * reader->sampleRate);
+        const auto s2 = juce::jmin (reader->lengthInSamples, (juce::int64) (t2 * reader->sampleRate));
+
+        if (s2 <= s1)
+            return 0.0f;
+
+        juce::Range<float> levels[2];
+        reader->readMaxLevels (s1, s2 - s1, levels, (int) juce::jmin (2u, reader->numChannels));
+        return juce::jmax (levels[channel].getEnd(), -levels[channel].getStart());
+    }
+
+    /** Fait tourner la carte son simulée du test pendant `seconds` secondes (la lecture avance). */
+    inline void pumpAudio (te::Engine& engine, double seconds)
+    {
+        auto& hosted = engine.getDeviceManager().getHostedAudioDeviceInterface();
+        juce::MidiBuffer mb;
+        const auto total = (juce::int64) std::llround (seconds * 44100.0);
+
+        for (juce::int64 done = 0; done < total;)
+        {
+            const int n = (int) std::min ((juce::int64) 512, total - done);
+            juce::AudioBuffer<float> b (2, n);
+            b.clear();
+            hosted.processBlock (b, mb);
+            mb.clear();
+            done += n;
+        }
+    }
+
     //==============================================================================
     /** Un son pur (sinus) en WAV 24 bits, 44,1 kHz. */
     inline bool writeTone (const juce::File& f, double frequency, double seconds, float amplitude, int numChannels = 1)
@@ -143,7 +184,8 @@ namespace SelfTestKit
         p.useMasterPlugins = true;
         p.canRenderInMono = false;
         p.checkNodesForAudio = false;
-        p.tracksToDo = te::toBitSet (tracks);
+        if (! tracks.isEmpty())
+            p.tracksToDo = te::toBitSet (tracks);
 
         te::Edit* e = &edit;
 

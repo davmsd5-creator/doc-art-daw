@@ -56,6 +56,10 @@ namespace CommandIDs
         selectAllClips,
         toggleSnap,
         normaliseClips,
-        addSection
+        addSection,
+
+        // La console (étape 6)
+        toggleMixer,
+        showPluginScanner
     };
 }

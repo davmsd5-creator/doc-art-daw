@@ -36,6 +36,11 @@
 #       toujours (le moteur coupait aussi ces pistes et leurs envois) ;
 #     - un groupe coupé reste coupé même si on met en solo (S) une piste qui va
 #       dedans (le moteur le rallumait).
+#
+#  6) Annuler / Rétablir un réglage (volume, panoramique, envoi, réglage d'un
+#     effet) change vraiment le son : le moteur remettait bien l'ancienne valeur
+#     dans la session, mais l'effet gardait la nouvelle (on voyait le fader
+#     revenir sans rien entendre de différent).
 # =============================================================================
 
 # docart_corriger(<fichier> <marqueur> <correction> [<correction> ...])
@@ -530,3 +535,25 @@ bool AudioTrack::isTrackAudible (bool areAnyTracksSolo) const
 docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.cpp"
                 "DOCART-MUET-GROUPE"
                 MG_MUET MG_SOLO)
+
+# -----------------------------------------------------------------------------
+#  6) Annuler / Rétablir un réglage (tracktion_engine)
+# -----------------------------------------------------------------------------
+set(AP_ANNULER_AVANT [==[
+    else if (attachedValue != nullptr && attachedValue->updateIfMatches (v, i))
+    {
+]==])
+
+set(AP_ANNULER_APRES [==[
+    else if (attachedValue != nullptr && attachedValue->updateIfMatches (v, i))
+    {
+        // DOCART-ANNULER-REGLAGE: undo / redo of a setting (volume, pan, send, effect parameter):
+        // the parameter takes the restored value, otherwise the sound keeps the undone value.
+        if (getEdit().getUndoManager().isPerformingUndoRedo())
+            attachedValue->updateParameterFromValue();
+
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp"
+                "DOCART-ANNULER-REGLAGE"
+                AP_ANNULER)

@@ -70,6 +70,7 @@ public:
         setup (keyBox, CommandIDs::setKey, "Changer la tonalité du morceau"_fr);
         setup (importButton, CommandIDs::importBeat, "Importer le beat (Cmd+I)");
         setup (setupButton, CommandIDs::studioSetup, "Carte son et entrées"_fr);
+        setup (mixerButton, CommandIDs::toggleMixer, "Console (F3) : volumes, effets VST3 / AU, envois, sorties"_fr);
         setup (saveButton, CommandIDs::saveSession, "Enregistrer la session (Cmd+S)");
         setup (homeButton, CommandIDs::goHome, "Accueil : nouvelle session, sessions récentes"_fr);
 
@@ -84,6 +85,9 @@ public:
         setEdit (nullptr);
         startTimerHz (20);
     }
+
+    /** Le bouton de la console est allumé quand la console est affichée. */
+    void setMixerShown (bool shown)     { mixerButton.setToggleState (shown, juce::dontSendNotification); }
 
     void setEdit (te::Edit* e)
     {
@@ -157,6 +161,8 @@ public:
         saveButton.setBounds (r.removeFromRight (44));
         r.removeFromRight (6);
         setupButton.setBounds (r.removeFromRight (44));
+        r.removeFromRight (6);
+        mixerButton.setBounds (r.removeFromRight (44));
         r.removeFromRight (10);
         importButton.setLabel (compact ? juce::String() : juce::String ("Importer le beat"));
         importButton.setBounds (r.removeFromRight (compact ? 44 : 168));
@@ -271,7 +277,8 @@ private:
                stopButton { "stop", Icons::stop() }, recordButton { "enregistrer", Icons::record() },
                metronomeButton { "metronome", Icons::metronome() }, loopButton { "boucle", Icons::loop() },
                importButton { "importer", Icons::importAudio() }, setupButton { "carteSon", Icons::gear() },
-               saveButton { "sauver", Icons::save() }, homeButton { "accueil", Icons::folder() };
+               saveButton { "sauver", Icons::save() }, homeButton { "accueil", Icons::folder() },
+               mixerButton { "console", Icons::mixer() };
     ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr }, countInBox { "DÉCOMPTE"_fr };
 
     juce::Rectangle<int> logoArea, counterArea;

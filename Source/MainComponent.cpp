@@ -88,12 +88,30 @@ void MainComponent::resized()
 
         if (arrangeView != nullptr)
             arrangeView->setVisible (false);
+
+        if (mixerView != nullptr)
+            mixerView->setVisible (false);
     }
     else
     {
-        arrangeView->setVisible (true);
+        arrangeView->setVisible (! mixerShown);
         arrangeView->setBounds (r);
+
+        if (mixerView != nullptr)
+        {
+            mixerView->setVisible (mixerShown);
+            mixerView->setBounds (r);
+        }
     }
+
+    transportBar.setMixerShown (mixerShown && ! startScreen.isVisible());
+}
+
+void MainComponent::setMixerShown (bool shouldShow)
+{
+    mixerShown = shouldShow && mixerView != nullptr;
+    resized();
+    commandManager.commandStatusChanged();
 }
 
 //==============================================================================
@@ -112,6 +130,7 @@ void MainComponent::closeEdit()
 
     selectionManager.deselectAll();
     transportBar.setEdit (nullptr);
+    mixerView.reset();
     arrangeView.reset();
 
     uiBehaviour.currentEdit = nullptr;
@@ -158,6 +177,8 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
     };
 
     addAndMakeVisible (*arrangeView);
+    mixerView = std::make_unique<MixerView> (arrangeView->getViewState());
+    addChildComponent (*mixerView);
     startScreen.setVisible (false);
 
     edit->getTransport().addChangeListener (this);
@@ -165,6 +186,7 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
 
     lastModified = false;
     wasRecording = false;
+    mixerShown = false;
     resized();
     updateTitle();
     transportBar.setSessionName (getProjectName(), false);
@@ -1789,7 +1811,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -1855,6 +1877,11 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
         case addSection:        info.setInfo ("Ajouter une section", "Ajoute une section (couplet, refrain...) à la tête de lecture"_fr, "Projet", 0);
                                 info.setActive (working); break;
+
+        case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
+                                info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
+                                info.setTicked (working && mixerShown); break;
+        case showPluginScanner: info.setInfo ("Rechercher mes plugins (VST3 / AU)...", "Trouver tes plugins VST3 et AU", "Studio", 0); break;
 
         case playStop:          info.setInfo ("Lecture / Stop", "Lecture / Stop", "Transport", 0);
                                 info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
@@ -1940,6 +1967,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case restartAudio:      restartAudioDevice (true); return true;
         case deviceTest:        runDeviceTestFromMenu(); return true;
         case about:             showAbout(); return true;
+        case showPluginScanner: MixerView::showPluginScanner (engine, this); return true;
         default: break;
     }
 
@@ -1968,6 +1996,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case toggleSnap:        toggleGridSnap(); break;
         case normaliseClips:    normaliseSelectedClips(); break;
         case addSection:        addSectionAtPlayhead(); break;
+        case toggleMixer:       setMixerShown (! mixerShown); break;
 
         case playStop:
             if (transport.isPlaying())
@@ -2120,6 +2149,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             break;
 
         case 4:
+            m.addCommandItem (cm, toggleMixer);
+            m.addSeparator();
             m.addCommandItem (cm, zoomIn);
             m.addCommandItem (cm, zoomOut);
             m.addCommandItem (cm, zoomToFit);
@@ -2127,6 +2158,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
         case 5:
             m.addCommandItem (cm, studioSetup);
+            m.addCommandItem (cm, showPluginScanner);
             m.addCommandItem (cm, restartAudio);
             m.addCommandItem (cm, deviceTest);
             break;
