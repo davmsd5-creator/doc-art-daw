@@ -60,6 +60,9 @@ namespace CommandIDs
 
         // La console (étape 6)
         toggleMixer,
-        showPluginScanner
+        showPluginScanner,
+
+        // Exporter (étape 7)
+        exportAudio
     };
 }

@@ -2,6 +2,7 @@
 
 #include "ArrangeView.h"
 #include "MixerView.h"
+#include "Export.h"
 #include "TransportBar.h"
 #include "StartScreen.h"
 
@@ -43,6 +44,7 @@ public:
     te::Edit* getEdit() const                                   { return edit.get(); }
     ArrangeView* getArrangeView() const                         { return arrangeView.get(); }
     MixerView* getMixerView() const                             { return mixerView.get(); }
+    ExportPanel* getExportPanel() const                         { return exportPanel.getComponent(); }
     bool isMixerShown() const                                   { return mixerShown; }
     te::SelectionManager& getSelectionManager()                 { return selectionManager; }
     juce::ApplicationCommandManager& getCommandManager()        { return commandManager; }
@@ -173,6 +175,10 @@ private:
     std::unique_ptr<MixerView> mixerView;      // la console (F3)
     bool mixerShown = false;
     void setMixerShown (bool);
+
+    juce::Component::SafePointer<ExportPanel> exportPanel;   // la fenêtre « Exporter » (Cmd+E)
+    void showExportDialog();
+    void closeExportDialog();
 
     TransportBar transportBar { commandManager };
     StatusBar statusBar { engine };

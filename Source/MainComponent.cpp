@@ -107,6 +107,39 @@ void MainComponent::resized()
     transportBar.setMixerShown (mixerShown && ! startScreen.isVisible());
 }
 
+void MainComponent::showExportDialog()
+{
+    if (edit == nullptr || exportPanel != nullptr)
+        return;
+
+    edit->getTransport().stop (false, false);
+
+    auto* panel = new ExportPanel (*edit, projectFile);
+    exportPanel = panel;
+    panel->onFinished = [this] (const Export::Result& r)
+    {
+        showMessage (r.ok ? "Export terminé : "_fr + juce::String (r.files.size()) + (r.files.size() > 1 ? " fichiers WAV" : " fichier WAV")
+                     : r.error);
+    };
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "Exporter le mix et les pistes";
+    o.dialogBackgroundColour = Theme::surface1;
+    o.componentToCentreAround = this;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+}
+
+void MainComponent::closeExportDialog()
+{
+    if (exportPanel != nullptr)
+        if (auto* dw = exportPanel->findParentComponentOfClass<juce::DialogWindow>())
+            delete dw;
+}
+
 void MainComponent::setMixerShown (bool shouldShow)
 {
     mixerShown = shouldShow && mixerView != nullptr;
@@ -122,6 +155,7 @@ void MainComponent::closeEdit()
     if (edit == nullptr)
         return;
 
+    closeExportDialog();
     edit->getTransport().removeChangeListener (this);
     edit->getTransport().stop (false, true);
 
@@ -1811,7 +1845,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -1840,6 +1874,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case goHome:            info.setInfo ("Accueil", "Écran d'accueil : nouvelle session, sessions récentes"_fr, "Fichier", 0); break;
         case importBeat:        info.setInfo ("Importer le beat...", "WAV, MP3, AIFF, M4A, FLAC...", "Fichier", 0);
                                 info.addDefaultKeypress ('i', cmd); info.setActive (hasEdit); break;
+        case exportAudio:       info.setInfo ("Exporter le mix et les pistes...", "Le mix et les pistes séparées en WAV"_fr, "Fichier", 0);
+                                info.addDefaultKeypress ('e', cmd); info.setActive (working && ! edit->getTransport().isRecording()); break;
 
         case undo:              info.setInfo ("Annuler", "Annuler", "Édition"_fr, 0);
                                 info.addDefaultKeypress ('z', cmd);
@@ -1983,6 +2019,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case saveSessionAs:     saveCurrentProjectAs(); break;
         case showSessionFolder: getProjectFolder().revealToUser(); break;
         case importBeat:        importBeatWithChooser(); break;
+        case exportAudio:       showExportDialog(); break;
 
         case undo:              transport.stop (false, false); edit->getUndoManager().undo(); Lanes::syncEngine (*edit); break;
         case redo:              transport.stop (false, false); edit->getUndoManager().redo(); Lanes::syncEngine (*edit); break;
@@ -2098,6 +2135,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, showSessionFolder);
             m.addSeparator();
             m.addCommandItem (cm, importBeat);
+            m.addCommandItem (cm, exportAudio);
            #if ! JUCE_MAC
             m.addSeparator();
             m.addCommandItem (cm, juce::StandardApplicationCommandIDs::quit);

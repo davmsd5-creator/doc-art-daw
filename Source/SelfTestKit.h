@@ -20,6 +20,9 @@ namespace SelfTestKit
     /** Étape 6 : la console (faders, panoramique, inserts, envois, sorties, Master, vumètres, plugins). */
     void addMixerTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Étape 7 : exporter (mix, pistes séparées, zones, formats, fenêtre « Exporter »). */
+    void addExportTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Niveau crête d'un seul canal (0 = gauche, 1 = droite). */
     inline float channelPeakBetween (te::Engine& engine, const juce::File& file, int channel, double t1, double t2)
     {

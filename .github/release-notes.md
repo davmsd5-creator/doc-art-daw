@@ -1,35 +1,31 @@
-## DOC ART STUDIO - studio voix - V1, étape 6 : la console
+## DOC ART STUDIO - studio voix - V1, étape 7 : exporter
+
+Avec cette étape, la **V1 « Enregistrer »** est complète : importer le beat, enregistrer, choisir ses prises, gérer ses pistes, éditer, mixer dans la console et exporter.
 
 Sur Windows : Ctrl à la place de Cmd.
 
-### Ouvrir la console
-- Touche **F3**, le bouton **console** en haut (à gauche de la roue dentée) ou **Affichage > Console**. F3 encore : retour à la fenêtre projet.
-- De gauche à droite : tes **entrées** de carte son, une **tranche par piste** (voix, beat, groupes, pistes d'effet), puis le **Master** à droite.
+### Ouvrir la fenêtre « Exporter »
+- **Cmd+E**, le bouton **exporter** en haut (à gauche de la console) ou **Fichier > Exporter le mix et les pistes...**
 
-### Une tranche
-- **Fader** (volume) et **panoramique** (bouton rond). Double-clic : retour à 0 dB ou au centre. Clic sur la valeur sous le fader : taper le volume en dB.
-- **Vumètre** à droite du fader. Le petit carré en haut devient rouge si le son sature (clic dessus pour l'éteindre).
-- **M** (couper), **S** (seul), **R** (armer), **casque** (écoute de l'entrée).
-- **Entrée** de la carte son en haut. **Sortie** en bas : le Master ou un groupe (Bus Voix, Groupe Chœurs...).
-- Double-clic sur le nom : renommer.
+### Quoi
+- **Le mix** : toutes les pistes comme tu les entends (effets, groupes, Bus Voix, Master).
+- **Les pistes séparées** : coche les pistes (tes voix sont cochées au départ). Chaque piste donne son fichier, et toutes commencent au même instant : elles se recalent toutes seules dans n'importe quel logiciel.
+  - **avec leurs effets** : les effets de la piste, son volume et son panoramique (sans le groupe ni le Master) ;
+  - **sèches** : le son des clips seulement, en mono pour une voix mono.
+- Une piste coupée (M) ou qui va dans un groupe est quand même exportée.
 
-### Les effets (inserts)
-- 8 cases par tranche, aussi sur le Master. **Clic sur une case vide** : choisir un effet intégré (égaliseur, compresseur, réverbe, delay...) ou un de tes plugins **VST3** / **AU**, rangés par fabricant. Sa fenêtre s'ouvre.
-- **Clic sur un effet** : rouvrir sa fenêtre. **Clic sur le petit rond** : le contourner (bypass). **Clic droit** : remplacer, monter, descendre, supprimer.
-- Les effets passent avant le fader (pré-fader). Sur une piste d'effet, ils traitent le son reçu par les envois.
+### Zone
+- **Tout le morceau** (avec 2 s de plus pour la queue des réverbes), **la boucle**, ou **une section** (Intro, Refrain...).
 
-### Les envois
-- Une barre par piste d'effet (Reverb, Delay...). **Glisse sur la barre** pour régler le niveau, **clic sur le nom** pour couper ou rallumer, **double-clic** : 0 dB.
-- **Clic droit** : valeurs toutes prêtes, et **pré-fader** (l'envoi ne suit pas le fader) ou **post-fader** (comme d'habitude).
+### Format
+- **WAV 16 bits** (CD), **24 bits** (conseillé) ou **32 bits flottant**, en **44,1** ou **48 kHz**.
+- **Normaliser le mix** : sa crête arrive à -1 dB.
 
-### Tes plugins
-- **Rechercher mes plugins (VST3 / AU)** en haut de la console (ou dans le menu **Studio**), puis **Options...** en bas de la fenêtre.
-- La recherche se fait à part : un plugin qui plante ne fait pas planter le studio.
-
-### Corrigé dans le moteur audio
-- **Annuler un réglage** (fader, panoramique, envoi, réglage d'un effet) change maintenant vraiment le son. Avant, on voyait le fader revenir mais le son gardait la nouvelle valeur.
-
-Tout s'annule avec **Cmd+Z** et se garde dans la session.
+### Où
+- Dans le dossier **Exports** de ta session (bouton **Choisir...** pour un autre dossier). Les fichiers s'appellent « Nom - Mix.wav », « Nom - Lead.wav »...
+- Rien n'est jamais écrasé : un deuxième export donne « Nom - Lead 2.wav ».
+- À la fin : **Afficher le dossier**.
+- La session ouverte n'est jamais modifiée par l'export.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

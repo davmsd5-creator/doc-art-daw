@@ -70,9 +70,11 @@ set(DOCART_SOURCES
     Source/ClipEdit.cpp
     Source/Sections.cpp
     Source/MixerView.cpp
+    Source/Export.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
-    Source/SelfTestMixer.cpp)
+    Source/SelfTestMixer.cpp
+    Source/SelfTestExport.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

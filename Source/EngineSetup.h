@@ -31,6 +31,8 @@ public:
     //==============================================================================
     bool getBool (const juce::String& key, bool defaultValue) const   { return props->getBoolValue (key, defaultValue); }
     void setBool (const juce::String& key, bool v)                    { props->setValue (key, v); }
+    int getInt (const juce::String& key, int defaultValue) const      { return props->getIntValue (key, defaultValue); }
+    void setInt (const juce::String& key, int v)                      { props->setValue (key, v); }
 
     juce::StringArray getRecentProjects() const
     {
