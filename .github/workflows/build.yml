@@ -15,7 +15,8 @@ permissions:
 
 concurrency:
   group: fabrication-${{ github.ref }}
-  cancel-in-progress: true
+  # Une nouvelle étape attend la fin de la fabrication en cours (chaque étape garde sa page et ses tests)
+  cancel-in-progress: false
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
