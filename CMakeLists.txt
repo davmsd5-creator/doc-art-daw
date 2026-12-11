@@ -73,6 +73,7 @@ set(DOCART_SOURCES
     Source/Export.cpp
     Source/VoiceChain.cpp
     Source/PitchCorrect.cpp
+    Source/Presets.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp

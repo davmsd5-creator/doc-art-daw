@@ -1,4 +1,5 @@
 #include "VoiceChain.h"
+#include "Presets.h"
 
 const char* VoiceChainPlugin::xmlTypeName = "docartVoix";
 
@@ -374,27 +375,20 @@ namespace
             add (*plugin.saturation, "CHALEUR", 10.0f);
             add (*plugin.output, "SORTIE", 0.0f);
 
-            presets.setTextWhenNothingSelected ("Réglages tout prêts..."_fr);
-            int id = 1;
+            juce::StringArray names;
 
             for (auto& pr : VoiceChainPlugin::getPresets())
-                presets.addItem (pr.name, id++);
+                names.add (pr.name);
 
-            presets.onChange = [this]
+            presets = std::make_unique<PresetBar> (plugin, names, [this] (int i)
             {
-                const int i = presets.getSelectedId() - 1;
                 auto list = VoiceChainPlugin::getPresets();
 
                 if (juce::isPositiveAndBelow (i, (int) list.size()))
-                {
-                    plugin.edit.getUndoManager().beginNewTransaction ("Réglage tout prêt");
                     plugin.applyPreset (list[(size_t) i]);
-                }
-            };
+            });
 
-            presets.setColour (juce::ComboBox::backgroundColourId, Theme::surface3);
-            presets.setColour (juce::ComboBox::textColourId, Theme::text);
-            addAndMakeVisible (presets);
+            addAndMakeVisible (*presets);
 
             setSize (760, 330);
             startTimerHz (20);
@@ -461,7 +455,7 @@ namespace
         {
             auto r = getLocalBounds().reduced (12, 0);
             auto header = r.removeFromTop (44);
-            presets.setBounds (header.removeFromRight (230).reduced (0, 9));
+            presets->setBounds (header.removeFromRight (230).reduced (0, 9));
             meterArea = r.removeFromBottom (44).reduced (4, 6);
 
             const int widths[] = { 4, 2, 4, 2 };
@@ -483,7 +477,7 @@ namespace
 
         VoiceChainPlugin& plugin;
         juce::OwnedArray<ParamKnob> knobs;
-        juce::ComboBox presets;
+        std::unique_ptr<PresetBar> presets;
         juce::Rectangle<int> sectionBounds[4], meterArea;
         float deEss = 0.0f, comp = 0.0f;
     };

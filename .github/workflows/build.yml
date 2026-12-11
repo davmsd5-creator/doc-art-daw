@@ -19,8 +19,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v2-etapes-1-2
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V2 étapes 1 et 2 : la chaîne voix et la justesse en direct"
+  RELEASE_TAG: voix-v2
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V2 Polir : la chaîne voix, la justesse en direct, mes réglages"
 
 jobs:
   mac:

@@ -1,5 +1,6 @@
 #include "PitchCorrect.h"
 #include "VocalSession.h"
+#include "Presets.h"
 
 const char* PitchCorrectPlugin::xmlTypeName = "docartJustesse";
 
@@ -439,10 +440,12 @@ namespace
     struct PitchEditor  : public te::Plugin::EditorComponent,
                           private juce::Timer
     {
-        PitchEditor (PitchCorrectPlugin& p) : plugin (p), speedKnob (*p.speed, "VITESSE", 20.0f), amountKnob (*p.amount, "INTENSITÉ"_fr, 100.0f)
+        PitchEditor (PitchCorrectPlugin& p) : plugin (p), speedKnob (*p.speed, "VITESSE", 20.0f), amountKnob (*p.amount, "INTENSITÉ"_fr, 100.0f),
+                                              presets (p)
         {
             addAndMakeVisible (speedKnob);
             addAndMakeVisible (amountKnob);
+            addAndMakeVisible (presets);
 
             keyBox.addItem ("Suivre la session", 100);
             const auto notes = VocalSession::getNoteNames();
@@ -514,7 +517,7 @@ namespace
             g.drawText ("DOC ART Justesse", 16, 0, 240, 44, juce::Justification::centredLeft, false);
             g.setColour (Theme::textDim);
             g.setFont (Theme::font (11.5f));
-            g.drawText ("correction de justesse en direct", 176, 0, 300, 44, juce::Justification::centredLeft, false);
+            g.drawText ("correction en direct", 176, 0, 150, 44, juce::Justification::centredLeft, false);
 
             g.setColour (Theme::textFaint);
             g.setFont (Theme::captionFont());
@@ -571,7 +574,7 @@ namespace
         void resized() override
         {
             auto r = getLocalBounds().reduced (16, 0);
-            r.removeFromTop (44);
+            presets.setBounds (r.removeFromTop (44).removeFromRight (170).reduced (0, 9));
             auto knobs = r.removeFromLeft (220);
             speedKnob.setBounds (knobs.removeFromLeft (110).removeFromTop (130));
             amountKnob.setBounds (knobs.removeFromLeft (110).removeFromTop (130));
@@ -585,6 +588,7 @@ namespace
 
         PitchCorrectPlugin& plugin;
         PitchKnob speedKnob, amountKnob;
+        PresetBar presets;
         juce::ComboBox keyBox, scaleBox;
         juce::Rectangle<int> displayArea;
         float detected = -1.0f, correction = 0.0f;

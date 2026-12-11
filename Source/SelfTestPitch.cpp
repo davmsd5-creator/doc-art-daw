@@ -192,3 +192,87 @@ void SelfTestKit::addPitchCorrectTests (MainComponent& mc, std::vector<Step>& st
         });
     });
 }
+
+//==============================================================================
+// V2, étape 3 : mes réglages (enregistrer, retrouver dans une autre session, supprimer)
+//==============================================================================
+#include "Presets.h"
+
+void SelfTestKit::addPresetTests (MainComponent& mc, std::vector<Step>& steps, Check check, Info, juce::File outDir)
+{
+    auto sp = juce::Component::SafePointer<MainComponent> (&mc);
+
+    steps.push_back ([sp, check, outDir] (std::function<void()> next)
+    {
+        auto& edit = *sp->getEdit();
+        Presets::setRootFolderForTests (outDir.getChildFile ("reglages"));
+
+        // Une piste avec « DOC ART Voix », réglée à la main
+        Tracks::NewTracks o;
+        o.type = Tracks::NewType::audioMono;
+        o.name = "Réglages test"_fr;
+        o.inputName = "-";
+        auto created = Tracks::addTracks (edit, o, nullptr);
+        auto t = created.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (created[0]);
+
+        auto plugin = edit.getPluginCache().createNewPlugin (VoiceChainPlugin::xmlTypeName, {});
+        Mixer::insertAt (t->pluginList, plugin, 0);
+        auto v = dynamic_cast<VoiceChainPlugin*> (plugin.get());
+        v->threshold->setParameter (-31.0f, juce::sendNotificationSync);
+        v->ratio->setParameter (6.0f, juce::sendNotificationSync);
+
+        // Le menu « Réglages » de la fenêtre : Enregistrer mes réglages
+        {
+            PresetBar bar (*plugin);
+            bar.saveAs ("Ma voix test");
+        }
+
+        check (Presets::getNames (VoiceChainPlugin::xmlTypeName).contains ("Ma voix test")
+                 && Presets::getFolder (VoiceChainPlugin::xmlTypeName).getChildFile ("Ma voix test.xml").existsAsFile(),
+               "V2, étape 3 : « Enregistrer mes réglages » crée le réglage « Ma voix test »"_fr);
+
+        v->threshold->setParameter (-10.0f, juce::sendNotificationSync);
+        v->ratio->setParameter (2.0f, juce::sendNotificationSync);
+
+        {
+            PresetBar bar (*plugin);
+            bar.loadMine ("Ma voix test");
+        }
+
+        check (std::abs (v->threshold->getCurrentValue() + 31.0f) < 0.01f && std::abs (v->ratio->getCurrentValue() - 6.0f) < 0.01f,
+               "Choisir « Ma voix test » : les réglages reviennent (seuil -31 dB, ratio 6)"_fr);
+
+        sp->getCommandManager().invokeDirectly (CommandIDs::undo, false);
+        check (std::abs (v->threshold->getCurrentValue() + 10.0f) < 0.01f, "Annuler : les réglages d'avant reviennent"_fr);
+
+        // Un autre « DOC ART Voix » (comme dans une autre session) retrouve le réglage
+        auto other = edit.getPluginCache().createNewPlugin (VoiceChainPlugin::xmlTypeName, {});
+        Presets::load (*other, "Ma voix test");
+        auto ov = dynamic_cast<VoiceChainPlugin*> (other.get());
+        check (ov != nullptr && std::abs (ov->threshold->getCurrentValue() + 31.0f) < 0.01f,
+               "Un autre « DOC ART Voix » retrouve « Ma voix test » (dans toutes les sessions)"_fr);
+
+        // La justesse aussi
+        auto pitch = edit.getPluginCache().createNewPlugin (PitchCorrectPlugin::xmlTypeName, {});
+        auto pc = dynamic_cast<PitchCorrectPlugin*> (pitch.get());
+        pc->speed->setParameter (75.0f, juce::sendNotificationSync);
+        pc->amount->setParameter (60.0f, juce::sendNotificationSync);
+        Presets::save (*pitch, "Douce 60");
+        auto pitch2 = edit.getPluginCache().createNewPlugin (PitchCorrectPlugin::xmlTypeName, {});
+        Presets::load (*pitch2, "Douce 60");
+        auto pc2 = dynamic_cast<PitchCorrectPlugin*> (pitch2.get());
+        check (pc2 != nullptr && std::abs (pc2->speed->getCurrentValue() - 75.0f) < 0.01f && std::abs (pc2->amount->getCurrentValue() - 60.0f) < 0.01f,
+               "« DOC ART Justesse » : réglage « Douce 60 » enregistré puis retrouvé"_fr);
+
+        // Un réglage d'un effet ne s'applique pas à un autre effet
+        check (! Presets::load (*pitch2, "Ma voix test"), "Un réglage de « DOC ART Voix » ne va pas sur la justesse"_fr);
+
+        Presets::remove (VoiceChainPlugin::xmlTypeName, "Ma voix test");
+        check (! Presets::getNames (VoiceChainPlugin::xmlTypeName).contains ("Ma voix test"), "Supprimer un de mes réglages"_fr);
+
+        edit.getUndoManager().beginNewTransaction ("Supprimer la piste");
+        Tracks::deleteTracks (edit, { t });
+        Presets::setRootFolderForTests ({});
+        next();
+    });
+}

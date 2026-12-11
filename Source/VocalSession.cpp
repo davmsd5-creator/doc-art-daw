@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V2 - étape 2 : la justesse en direct"_fr;
+    return "V2 - Polir : chaîne voix, justesse, mes réglages"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V2 - ÉTAPE 2 : LA JUSTESSE EN DIRECT"_fr;
+    return "V2 - POLIR"_fr;
 }
 
 //==============================================================================

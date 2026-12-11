@@ -29,6 +29,9 @@ namespace SelfTestKit
     /** V2, étape 2 : la justesse en direct « DOC ART Justesse ». */
     void addPitchCorrectTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V2, étape 3 : mes réglages. */
+    void addPresetTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

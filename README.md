@@ -25,7 +25,7 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 
 1. **La chaîne voix** *(en test)* : l'effet « DOC ART Voix », dans les effets intégrés de la console : coupe-bas, égaliseur (boue, présence, air), de-esser (baisse les « s » seulement quand ils dépassent, quel que soit le volume), compresseur (seuil, ratio, attaque, relâchement, gain automatique), chaleur (saturation) et sortie, avec vumètres de réduction et des réglages tout prêts (Lead afro, Lead douce, Rap, Chœurs, Ad-libs, Neutre).
 2. **La justesse en direct** *(en test)* : l'effet « DOC ART Justesse », façon Auto-Tune : la voix est ramenée sur la note la plus proche de la gamme de la session (ou d'une gamme choisie : majeure, mineure, chromatique), avec la vitesse (0 ms = effet robot) et l'intensité ; la note chantée et la correction s'affichent en direct. Retard d'environ 20 ms.
-3. **Mes réglages** : enregistrer ses propres réglages de chaîne voix et de justesse, et les retrouver dans toutes les sessions.
+3. **Mes réglages** *(en test)* : dans la fenêtre de « DOC ART Voix » et de « DOC ART Justesse », le menu des réglages : « Enregistrer mes réglages... » sous un nom, les retrouver dans toutes les sessions, en supprimer.
 
 Ensuite : **V3 - Accorder** (éditeur de notes façon VariAudio : voir les notes d'une prise, les corriger une par une ou toutes
 ensemble), **V4 - Aligner et nettoyer** (caler les doublures et les chœurs sur le lead, réduire les respirations et le bruit),
