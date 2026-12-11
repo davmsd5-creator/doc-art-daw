@@ -1,31 +1,23 @@
-## DOC ART STUDIO - studio voix - V1, étape 7 : exporter
+## DOC ART STUDIO - studio voix - V2, étapes 1 et 2 : la chaîne voix et la justesse en direct
 
-Avec cette étape, la **V1 « Enregistrer »** est complète : importer le beat, enregistrer, choisir ses prises, gérer ses pistes, éditer, mixer dans la console et exporter.
+Deux nouveaux effets DOC ART, dans la console (F3) : clic sur une case d'effet vide > **Effets intégrés**.
 
-Sur Windows : Ctrl à la place de Cmd.
+### DOC ART Voix : la chaîne voix en un effet
+- Dans l'ordre : **coupe-bas**, **égaliseur** (boue à 300 Hz, présence à 3 kHz, air à 12 kHz), **de-esser** (fréquence et intensité), **compresseur** (seuil, ratio, attaque, relâchement, avec gain automatique), **chaleur** (saturation douce) et **sortie**.
+- Le de-esser baisse les « s » et les « ch » seulement quand ils s'approchent du niveau de la voix : il marche pareil sur une voix forte ou douce, et ne touche pas au reste.
+- **Réglages tout prêts** (en haut à droite) : Lead afro (brillante), Lead douce (kizomba, zouk), Rap / parlé, Chœurs (en retrait), Ad-libs (présents), Neutre.
+- En bas, deux barres montrent en direct ce que retirent le de-esser et le compresseur.
+- Double-clic sur un bouton : sa valeur de départ. Tout s'annule avec Cmd+Z.
 
-### Ouvrir la fenêtre « Exporter »
-- **Cmd+E**, le bouton **exporter** en haut (à gauche de la console) ou **Fichier > Exporter le mix et les pistes...**
+### DOC ART Justesse : la correction de justesse en direct (façon Auto-Tune)
+- La voix est ramenée sur la note la plus proche de la gamme : **celle de la session** (la tonalité en haut de l'écran, par défaut) ou une gamme choisie (**majeure**, **mineure** ou **chromatique**).
+- **Vitesse** : 0 ms = effet robot (la note saute d'un coup), 20 à 50 ms = naturel, jusqu'à 200 ms = très doux.
+- **Intensité** : 100 % = juste sur la note, 50 % = à mi-chemin.
+- La fenêtre montre la note chantée (avec l'écart en cents) et la correction en direct.
+- Le timbre de la voix est gardé (le son est recollé au rythme de la voix). Retard : environ 20 ms. Le studio compense ce retard à la lecture.
+- Mets-la avant « DOC ART Voix » dans les cases d'effets (case 1 puis case 2).
 
-### Quoi
-- **Le mix** : toutes les pistes comme tu les entends (effets, groupes, Bus Voix, Master).
-- **Les pistes séparées** : coche les pistes (tes voix sont cochées au départ). Chaque piste donne son fichier, et toutes commencent au même instant : elles se recalent toutes seules dans n'importe quel logiciel.
-  - **avec leurs effets** : les effets de la piste, son volume et son panoramique (sans le groupe ni le Master) ;
-  - **sèches** : le son des clips seulement, en mono pour une voix mono.
-- Une piste coupée (M) ou qui va dans un groupe est quand même exportée.
-
-### Zone
-- **Tout le morceau** (avec 2 s de plus pour la queue des réverbes), **la boucle**, ou **une section** (Intro, Refrain...).
-
-### Format
-- **WAV 16 bits** (CD), **24 bits** (conseillé) ou **32 bits flottant**, en **44,1** ou **48 kHz**.
-- **Normaliser le mix** : sa crête arrive à -1 dB.
-
-### Où
-- Dans le dossier **Exports** de ta session (bouton **Choisir...** pour un autre dossier). Les fichiers s'appellent « Nom - Mix.wav », « Nom - Lead.wav »...
-- Rien n'est jamais écrasé : un deuxième export donne « Nom - Lead 2.wav ».
-- À la fin : **Afficher le dossier**.
-- La session ouverte n'est jamais modifiée par l'export.
+Tout ce qu'il y avait dans la V1 est toujours là (enregistrer, prises, pistes, éditer, console, exporter).
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

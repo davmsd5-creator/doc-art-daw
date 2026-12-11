@@ -71,10 +71,14 @@ set(DOCART_SOURCES
     Source/Sections.cpp
     Source/MixerView.cpp
     Source/Export.cpp
+    Source/VoiceChain.cpp
+    Source/PitchCorrect.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp
-    Source/SelfTestExport.cpp)
+    Source/SelfTestExport.cpp
+    Source/SelfTestVoice.cpp
+    Source/SelfTestPitch.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

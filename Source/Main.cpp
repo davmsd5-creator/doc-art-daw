@@ -131,6 +131,10 @@ public:
         uiBehaviour = ui.get();
         engine = std::make_unique<te::Engine> (getApplicationName(), std::move (ui), std::make_unique<DocArtEngineBehaviour>());
 
+        // Les effets DOC ART (V2) : la chaîne voix, la justesse en direct
+        engine->getPluginManager().createBuiltInType<VoiceChainPlugin>();
+        engine->getPluginManager().createBuiltInType<PitchCorrectPlugin>();
+
         commandManager = std::make_unique<juce::ApplicationCommandManager>();
         AppCommands::manager = commandManager.get();
         mainWindow = std::make_unique<MainWindow> (*engine, *commandManager, *uiBehaviour, commandLine);

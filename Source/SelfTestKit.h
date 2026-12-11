@@ -23,6 +23,67 @@ namespace SelfTestKit
     /** Étape 7 : exporter (mix, pistes séparées, zones, formats, fenêtre « Exporter »). */
     void addExportTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V2, étape 1 : la chaîne voix « DOC ART Voix ». */
+    void addVoiceChainTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
+    /** V2, étape 2 : la justesse en direct « DOC ART Justesse ». */
+    void addPitchCorrectTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
+    /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
+    inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
+    {
+        f.deleteFile();
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (f);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (24));
+
+        if (writer == nullptr)
+            return false;
+
+        const int len = (int) (44100.0 * seconds);
+        juce::AudioBuffer<float> buffer (1, len);
+
+        for (int i = 0; i < len; ++i)
+            buffer.setSample (0, i, a1 * (float) std::sin (juce::MathConstants<double>::twoPi * f1 * i / 44100.0)
+                                  + a2 * (float) std::sin (juce::MathConstants<double>::twoPi * f2 * i / 44100.0));
+
+        return writer->writeFromAudioSampleBuffer (buffer, 0, len);
+    }
+
+    /** Amplitude d'une fréquence précise dans un fichier, entre deux instants (algorithme de Goertzel, canal gauche). */
+    inline double toneAmplitude (te::Engine& engine, const juce::File& file, double frequency, double t1, double t2)
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader (engine.getAudioFileFormatManager().readFormatManager.createReaderFor (file));
+
+        if (reader == nullptr)
+            return -1.0;
+
+        const auto s1 = (juce::int64) (t1 * reader->sampleRate);
+        const auto s2 = juce::jmin (reader->lengthInSamples, (juce::int64) (t2 * reader->sampleRate));
+        const int n = (int) juce::jmax ((juce::int64) 0, s2 - s1);
+
+        if (n < 64)
+            return 0.0;
+
+        juce::AudioBuffer<float> buffer ((int) reader->numChannels, n);
+        reader->read (&buffer, 0, n, s1, true, true);
+
+        const double w = juce::MathConstants<double>::twoPi * frequency / reader->sampleRate;
+        const double coeff = 2.0 * std::cos (w);
+        double q1 = 0.0, q2 = 0.0;
+        auto* d = buffer.getReadPointer (0);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const double q0 = coeff * q1 - q2 + d[i];
+            q2 = q1;
+            q1 = q0;
+        }
+
+        const double power = q1 * q1 + q2 * q2 - coeff * q1 * q2;
+        return 2.0 * std::sqrt (juce::jmax (0.0, power)) / n;
+    }
+
     /** Niveau crête d'un seul canal (0 = gauche, 1 = droite). */
     inline float channelPeakBetween (te::Engine& engine, const juce::File& file, int channel, double t1, double t2)
     {

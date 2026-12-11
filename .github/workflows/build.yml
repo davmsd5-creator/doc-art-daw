@@ -19,8 +19,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v1-etape-7
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V1 étape 7 : exporter (V1 complète)"
+  RELEASE_TAG: voix-v2-etapes-1-2
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V2 étapes 1 et 2 : la chaîne voix et la justesse en direct"
 
 jobs:
   mac:
@@ -84,6 +84,8 @@ jobs:
           cp "$RUNNER_TEMP/selftest/capture-edition.png" "dist/Apercu-edition-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-console.png" "dist/Apercu-console-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-export.png" "dist/Apercu-exporter-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-voix.png" "dist/Apercu-DOC-ART-Voix-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-justesse.png" "dist/Apercu-DOC-ART-Justesse-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
           ls -la dist
 

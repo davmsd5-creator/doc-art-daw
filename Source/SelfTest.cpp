@@ -2079,6 +2079,16 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                  [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                  [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // V2, étape 1 : la chaîne voix « DOC ART Voix »
+    SelfTestKit::addVoiceChainTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V2, étape 2 : la justesse en direct « DOC ART Justesse »
+    SelfTestKit::addPitchCorrectTests (*this, steps->list,
+                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                       [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {

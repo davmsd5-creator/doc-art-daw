@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V1 - étape 7 : exporter"_fr;
+    return "V2 - étape 2 : la justesse en direct"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V1 - ÉTAPE 7 : EXPORTER"_fr;
+    return "V2 - ÉTAPE 2 : LA JUSTESSE EN DIRECT"_fr;
 }
 
 //==============================================================================

@@ -286,6 +286,7 @@ private:
             if (auto def = param.getDefaultValue())
                 slider.setDoubleClickReturnValue (true, *def);
 
+            slider.onDragStart = [this] { param.getEdit().getUndoManager().beginNewTransaction (param.getParameterName()); };
             slider.onValueChange = [this] { param.setParameter ((float) slider.getValue(), juce::sendNotification); };
 
             value.setFont (Theme::font (13.0f));
