@@ -140,6 +140,88 @@ void MainComponent::closeExportDialog()
             delete dw;
 }
 
+//==============================================================================
+// Accorder (V3) : l'éditeur de notes
+//==============================================================================
+void MainComponent::showNoteEditor (te::Clip& c)
+{
+    if (edit == nullptr || &c.edit != edit.get())
+        return;
+
+    if (auto reason = Tuning::canTune (c); reason.isNotEmpty())
+    {
+        showMessage (reason);
+        return;
+    }
+
+    if (noteEditor != nullptr)
+    {
+        if (noteEditor->getClip() == &c)
+        {
+            if (auto* dw = noteEditor->findParentComponentOfClass<juce::DialogWindow>())
+                dw->toFront (true);
+
+            return;
+        }
+
+        closeNoteEditor (true);
+    }
+
+    auto* editor = new NoteEditor (*dynamic_cast<te::WaveAudioClip*> (&c));
+    noteEditor = editor;
+    editor->onMessage = [sp = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& text)
+    {
+        if (sp != nullptr)
+            sp->showMessage (text);
+    };
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (editor);
+    o.dialogTitle = "Accorder - " + c.getName();
+    o.dialogBackgroundColour = Theme::surface1;
+    o.componentToCentreAround = this;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.useBottomRightCornerResizer = false;
+
+    if (auto* dw = o.launchAsync())
+    {
+        dw->setResizeLimits (760, 460, 4000, 3000);
+        editor->grabKeyboardFocus();
+    }
+
+    showMessage ("Accorder : glisse les notes, « Caler sur la gamme », puis « Appliquer à la prise ». La prise d'origine est gardée."_fr);
+}
+
+void MainComponent::closeNoteEditor (bool applyChanges)
+{
+    if (noteEditor != nullptr)
+    {
+        noteEditor->setApplyOnClose (applyChanges);
+
+        if (auto* dw = noteEditor->findParentComponentOfClass<juce::DialogWindow>())
+            delete dw;
+    }
+}
+
+void MainComponent::tuneSelectedClip()
+{
+    if (edit == nullptr)
+        return;
+
+    for (auto c : ClipEdit::getSelected (selectionManager))
+    {
+        if (dynamic_cast<te::WaveAudioClip*> (c) != nullptr)
+        {
+            showNoteEditor (*c);
+            return;
+        }
+    }
+
+    showMessage ("Choisis d'abord le clip de voix à accorder (clic dessus), puis Alt+A. Ou double-clic sur le clip."_fr);
+}
+
 void MainComponent::setMixerShown (bool shouldShow)
 {
     mixerShown = shouldShow && mixerView != nullptr;
@@ -156,6 +238,7 @@ void MainComponent::closeEdit()
         return;
 
     closeExportDialog();
+    closeNoteEditor (false);
     edit->getTransport().removeChangeListener (this);
     edit->getTransport().stop (false, true);
 
@@ -1845,7 +1928,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -1913,6 +1996,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
         case addSection:        info.setInfo ("Ajouter une section", "Ajoute une section (couplet, refrain...) à la tête de lecture"_fr, "Projet", 0);
                                 info.setActive (working); break;
+        case tuneClip:          info.setInfo ("Accorder la prise...", "Éditeur de notes du clip choisi (façon VariAudio) : corriger la justesse note par note"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('a', juce::ModifierKeys::altModifier); info.setActive (working); break;
 
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
@@ -2033,6 +2118,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case toggleSnap:        toggleGridSnap(); break;
         case normaliseClips:    normaliseSelectedClips(); break;
         case addSection:        addSectionAtPlayhead(); break;
+        case tuneClip:          tuneSelectedClip(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
 
         case playStop:
@@ -2155,6 +2241,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (cm, splitAtPlayhead);
             m.addCommandItem (cm, normaliseClips);
+            m.addCommandItem (cm, tuneClip);
             m.addSeparator();
             m.addCommandItem (cm, selectAllClips);
             m.addCommandItem (cm, toggleSnap);

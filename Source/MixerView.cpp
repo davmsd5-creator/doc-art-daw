@@ -654,6 +654,7 @@ ChannelStrip::ChannelStrip (EditViewState& vs, te::AudioTrack& t)
     armButton.setVisible (holdsClips());
     monitorButton.setVisible (holdsClips());
 
+    refreshState();
     startTimerHz (25);
 }
 
@@ -678,6 +679,11 @@ void ChannelStrip::timerCallback()
     if (++tick % 5 != 0)
         return;
 
+    refreshState();
+}
+
+void ChannelStrip::refreshState()
+{
     syncFader();
     muteButton.setToggleState (track.isMuted (false), juce::dontSendNotification);
     soloButton.setToggleState (track.isSolo (false), juce::dontSendNotification);

@@ -5,6 +5,7 @@
 #include "Export.h"
 #include "TransportBar.h"
 #include "StartScreen.h"
+#include "Tuning.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -50,6 +51,12 @@ public:
     juce::ApplicationCommandManager& getCommandManager()        { return commandManager; }
     te::Engine& getEngine()                                     { return engine; }
     juce::File getSessionFile() const                           { return projectFile; }
+    NoteEditor* getNoteEditor() const                           { return noteEditor.getComponent(); }
+
+    /** Ouvre l'éditeur de notes « Accorder » pour ce clip (une seule fenêtre à la fois). */
+    void showNoteEditor (te::Clip&);
+    /** Ferme l'éditeur de notes ; `applyChanges` : applique d'abord les corrections pas encore appliquées. */
+    void closeNoteEditor (bool applyChanges);
 
     //==============================================================================
     void paint (juce::Graphics&) override;
@@ -179,6 +186,9 @@ private:
     juce::Component::SafePointer<ExportPanel> exportPanel;   // la fenêtre « Exporter » (Cmd+E)
     void showExportDialog();
     void closeExportDialog();
+
+    juce::Component::SafePointer<NoteEditor> noteEditor;     // la fenêtre « Accorder » (Alt+A, double-clic sur un clip)
+    void tuneSelectedClip();
 
     TransportBar transportBar { commandManager };
     StatusBar statusBar { engine };

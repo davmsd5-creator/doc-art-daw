@@ -27,8 +27,13 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 2. **La justesse en direct** *(en test)* : l'effet « DOC ART Justesse », façon Auto-Tune : la voix est ramenée sur la note la plus proche de la gamme de la session (ou d'une gamme choisie : majeure, mineure, chromatique), avec la vitesse (0 ms = effet robot) et l'intensité ; la note chantée et la correction s'affichent en direct. Retard d'environ 20 ms.
 3. **Mes réglages** *(en test)* : dans la fenêtre de « DOC ART Voix » et de « DOC ART Justesse », le menu des réglages : « Enregistrer mes réglages... » sous un nom, les retrouver dans toutes les sessions, en supprimer.
 
-Ensuite : **V3 - Accorder** (éditeur de notes façon VariAudio : voir les notes d'une prise, les corriger une par une ou toutes
-ensemble), **V4 - Aligner et nettoyer** (caler les doublures et les chœurs sur le lead, réduire les respirations et le bruit),
+**V3 - Accorder**, en 3 étapes :
+
+1. **Voir et corriger les notes** *(en test)* : la fenêtre « Accorder » (double-clic sur un clip de voix, Alt+A, ou clic droit > Accorder la prise) façon VariAudio : la prise est analysée et montrée en notes sur une grille de piano, avec la hauteur chantée et la hauteur corrigée ; glisser une note (au demi-ton, ou au cent avec Alt), flèches haut / bas, double-clic : sur la gamme, « Caler sur la gamme » (avec l'intensité), « Lisser le vibrato », « Écouter », « Appliquer à la prise » (une version accordée est fabriquée, le fichier d'origine n'est jamais touché, Cmd+Z pour revenir) et « Prise d'origine ». Les corrections restent dans la session : on les reprend quand on veut.
+2. **Retoucher les notes** : couper une note en deux, recoller deux notes, déplacer le début et la fin d'une note, le volume de chaque note, des transitions plus ou moins douces entre les notes, et le timbre de la voix gardé même quand on déplace beaucoup une note.
+3. **Harmonies et MIDI** : créer une voix à la tierce, à la quinte ou à l'octave (dans la gamme de la session) sur une nouvelle piste, à partir des notes ; exporter les notes en fichier MIDI (pour FL Studio ou Cubase).
+
+Ensuite : **V4 - Aligner et nettoyer** (caler les doublures et les chœurs sur le lead, réduire les respirations et le bruit),
 **V5 - Outils intelligents** (tempo et tonalité du beat trouvés tout seuls, mix des voix proposé).
 
 ## Fabriquer soi-même

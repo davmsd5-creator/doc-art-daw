@@ -63,6 +63,9 @@ namespace CommandIDs
         showPluginScanner,
 
         // Exporter (étape 7)
-        exportAudio
+        exportAudio,
+
+        // Accorder (V3)
+        tuneClip
     };
 }

@@ -135,6 +135,7 @@ private:
     void showInputMenu();
     void showOutputMenu();
     bool holdsClips() const;
+    void refreshState();     // les boutons et les noms (entrée, sortie) : tout de suite à la création, puis 5 fois par seconde
 
     juce::ReferenceCountedObjectPtr<te::AudioTrack> trackPtr;
     te::AudioTrack& track;

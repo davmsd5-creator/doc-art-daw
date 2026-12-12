@@ -1,6 +1,7 @@
 #include "ArrangeView.h"
 #include "Dialogs.h"
 #include "Commands.h"
+#include "Tuning.h"
 
 //==============================================================================
 // Outils de dessin de la grille (mesures et temps)
@@ -2475,6 +2476,39 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
     m.addItem ("Dupliquer (" + cmdKey ("D") + ")", [] { runCommand (CommandIDs::duplicateClips); });
     m.addSeparator();
 
+    // Accorder (V3) : l'éditeur de notes
+    if (dynamic_cast<te::WaveAudioClip*> (&clicked) != nullptr)
+    {
+        m.addItem ("Accorder la prise... (Alt+A, double-clic)", [sp, clip]
+        {
+            if (sp == nullptr || clip->getParent() == nullptr)
+                return;
+
+            sp->viewState.selectionManager.selectOnly (clip.get());
+            runCommand (CommandIDs::tuneClip);
+        });
+
+        if (Tuning::isTuned (clicked))
+        {
+            m.addItem ("Revenir à la prise d'origine (enlever l'accordage)"_fr, [sp, clip]
+            {
+                if (clip->getParent() == nullptr)
+                    return;
+
+                if (auto wc = dynamic_cast<te::WaveAudioClip*> (clip.get()))
+                {
+                    clip->edit.getUndoManager().beginNewTransaction ("Revenir à la prise d'origine"_fr);
+                    Tuning::revertToOriginal (*wc);
+
+                    if (sp != nullptr)
+                        sp->viewState.showMessage ("Le clip rejoue la prise d'origine (Cmd+Z pour remettre l'accordage)."_fr);
+                }
+            });
+        }
+
+        m.addSeparator();
+    }
+
     auto fadeMenu = [selected, clip] (bool in)
     {
         juce::PopupMenu f;
@@ -2764,6 +2798,14 @@ void ArrangeCanvas::paintClip (juce::Graphics& g, te::Clip& c, juce::Rectangle<f
         g.setFont (Theme::font (11.0f, true));
     }
 
+    // Clip accordé (éditeur de notes) : une petite marque dans l'en-tête
+    if (Tuning::isTuned (c) && labelArea.getWidth() > 110.0f)
+    {
+        g.setFont (Theme::font (10.5f, true));
+        g.drawText ("accordée"_fr, labelArea.removeFromRight (58.0f).toNearestInt(), juce::Justification::centredRight, false);
+        g.setFont (Theme::font (11.0f, true));
+    }
+
     g.drawText (label, labelArea.toNearestInt(), juce::Justification::centredLeft, true);
 
     if (auto wc = dynamic_cast<te::WaveAudioClip*> (&c))
@@ -2903,6 +2945,35 @@ void ArrangeCanvas::paintWaveform (juce::Graphics& g, te::WaveAudioClip& clip, j
     const float gain = juce::Decibels::decibelsToGain (clip.getGainDB());
     thumb->drawChannels (g, visible.withY (area.getY()).withHeight (area.getHeight()).toNearestInt(),
                          te::TimeRange (te::TimePosition::fromSeconds (s1), te::TimePosition::fromSeconds (s2)), gain);
+}
+
+/** Double-clic sur un clip de voix : l'éditeur de notes (comme l'éditeur d'échantillons de Cubase, où se trouve VariAudio). */
+void ArrangeCanvas::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        return;
+
+    auto rows = viewState.getRows();
+    te::AudioTrack* laneTrack = nullptr;
+    int lane = -1;
+
+    if (laneHitTest (rows, e.position, laneTrack, lane))
+        return;
+
+    auto* row = rowAt (rows, (float) e.y);
+
+    if (row == nullptr || row->compact || row->track == nullptr)
+        return;
+
+    if (auto c = clipAt (e.position))
+    {
+        if (dynamic_cast<te::WaveAudioClip*> (c) != nullptr)
+        {
+            clipDrag = {};
+            viewState.selectionManager.selectOnly (c);
+            runCommand (CommandIDs::tuneClip);
+        }
+    }
 }
 
 void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)

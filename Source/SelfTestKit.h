@@ -32,6 +32,9 @@ namespace SelfTestKit
     /** V2, étape 3 : mes réglages. */
     void addPresetTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V3, étape 1 : accorder (l'éditeur de notes). */
+    void addTuningTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {
@@ -262,6 +265,25 @@ namespace SelfTestKit
             e->getTransport().ensureContextAllocated();
             done (ok);
         });
+    }
+
+    //==============================================================================
+    /** Attend que `ready()` soit vrai (au plus `seconds`), puis `then (ok)`. */
+    inline void waitFor (std::function<bool()> ready, double seconds, std::function<void (bool)> then)
+    {
+        if (ready())
+        {
+            then (true);
+            return;
+        }
+
+        if (seconds <= 0.0)
+        {
+            then (false);
+            return;
+        }
+
+        juce::Timer::callAfterDelay (50, [ready, seconds, then] { waitFor (ready, seconds - 0.05, then); });
     }
 
     //==============================================================================

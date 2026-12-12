@@ -311,13 +311,15 @@ void SelfTestKit::addMixerTests (MainComponent& mc, std::vector<Step>& steps, Ch
         edit.getUndoManager().beginNewTransaction ("Sortie");
         Tracks::setOutput (*track(), bus);
 
-        juce::Timer::callAfterDelay (400, [sp, check, track, strip, next]
+        // La console peut se reconstruire juste après : on attend que la tranche affiche la nouvelle sortie
+        waitFor ([sp, strip] { return sp != nullptr && strip() != nullptr && strip()->getOutputText().contains ("Bus Voix"); }, 3.0,
+                 [sp, check, track, strip, next] (bool)
         {
             if (sp == nullptr)
                 return;
 
-            check (track()->getOutput().getDestinationTrack() != nullptr && strip()->getOutputText().contains ("Bus Voix"),
-                   "Sortie vers le Bus Voix : la tranche l'affiche (« "_fr + strip()->getOutputText() + " »)");
+            check (track()->getOutput().getDestinationTrack() != nullptr && strip() != nullptr && strip()->getOutputText().contains ("Bus Voix"),
+                   "Sortie vers le Bus Voix : la tranche l'affiche (« "_fr + (strip() != nullptr ? strip()->getOutputText() : juce::String()) + " »)");
             Tracks::setOutput (*track(), nullptr);
             next();
         });

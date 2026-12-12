@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V2 - Polir : chaîne voix, justesse, mes réglages"_fr;
+    return "V3 - Accorder : voir et corriger les notes"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V2 - POLIR"_fr;
+    return "V3 - ACCORDER"_fr;
 }
 
 //==============================================================================

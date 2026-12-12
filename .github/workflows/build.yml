@@ -20,8 +20,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v2
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V2 Polir : la chaîne voix, la justesse en direct, mes réglages"
+  RELEASE_TAG: voix-v3-etape-1
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V3 Accorder, étape 1 : voir et corriger les notes"
 
 jobs:
   mac:
@@ -87,6 +87,7 @@ jobs:
           cp "$RUNNER_TEMP/selftest/capture-export.png" "dist/Apercu-exporter-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-voix.png" "dist/Apercu-DOC-ART-Voix-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-justesse.png" "dist/Apercu-DOC-ART-Justesse-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-accorder.png" "dist/Apercu-Accorder-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
           ls -la dist
 
