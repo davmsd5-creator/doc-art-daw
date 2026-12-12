@@ -8,6 +8,8 @@
 #include "Tuning.h"
 #include "Align.h"
 #include "Clean.h"
+#include "BeatAnalysis.h"
+#include "AutoMix.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -54,6 +56,8 @@ public:
     te::Engine& getEngine()                                     { return engine; }
     juce::File getSessionFile() const                           { return projectFile; }
     NoteEditor* getNoteEditor() const                           { return noteEditor.getComponent(); }
+    const BeatAnalysis::Result& getLastBeatAnalysis() const     { return lastBeatAnalysis; }
+    const AutoMix::Plan& getLastMixPlan() const                 { return lastMixPlan; }
 
     /** Ouvre l'éditeur de notes « Accorder » pour ce clip (une seule fenêtre à la fois). */
     void showNoteEditor (te::Clip&);
@@ -92,6 +96,13 @@ private:
     void importBeatWithChooser();
     void importFiles (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition, bool replaceExisting);
     void offerTempoFromFileName (const juce::File& original);
+    /** Écoute le beat (tempo et tonalité) et propose de régler la session comme lui (V5). */
+    void offerBeatAnalysis (const juce::File& original, const juce::File& audio, bool fromMenu);
+    void analyseBeatFromMenu();
+    BeatAnalysis::Result lastBeatAnalysis;
+    /** Proposer un mix des voix (V5) : volumes, panoramiques, effets, envois, expliqués. */
+    void proposeVocalMix();
+    AutoMix::Plan lastMixPlan;
     void askForTempo();
     void showKeyMenu();
 
@@ -127,6 +138,12 @@ private:
 public:
     /** Sur Mac : demande l'accès au micro dès l'ouverture (sans lui, une carte son avec entrées ne démarre pas). */
     void checkMicrophonePermission();
+
+    /** Importer des fichiers comme par glisser-déposer (aussi pour le test automatique). */
+    void importFilesForTest (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition time, bool replaceExisting)
+    {
+        importFiles (files, target, time, replaceExisting);
+    }
 
 private:
     // Surveillance de la carte son : elle doit nous appeler sans arrêt, sinon rien n'avance

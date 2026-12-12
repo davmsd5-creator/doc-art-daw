@@ -701,7 +701,7 @@ void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack*
             c->removeFromParent();
 
     juce::StringArray failures;
-    juce::File firstImported;
+    juce::File firstImported, firstPrepared;
     te::AudioTrack* track = target;
     int numImported = 0;
 
@@ -745,7 +745,10 @@ void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack*
             Lanes::placeNewClip (*track, *clip);
 
             if (numImported == 0)
+            {
                 firstImported = f;
+                firstPrepared = prepared;
+            }
 
             ++numImported;
         }
@@ -767,8 +770,9 @@ void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack*
                     sp->arrangeView->zoomToFitProject();
             });
 
+        // Le beat : son tempo (nom du fichier, ou à l'écoute) et sa tonalité (à l'écoute)
         if (target == beat)
-            offerTempoFromFileName (firstImported);
+            offerBeatAnalysis (firstImported, firstPrepared, false);
     }
 
     if (! failures.isEmpty())
@@ -814,6 +818,180 @@ void MainComponent::offerTempoFromFileName (const juce::File& original)
                                     .withButton ("Non", 0)
                                     .withAssociatedComponent (this),
                                   [apply] (int result) { if (result == 1) apply(); });
+}
+
+//==============================================================================
+// Outils intelligents (V5) : le tempo et la tonalité du beat
+//==============================================================================
+void MainComponent::offerBeatAnalysis (const juce::File& original, const juce::File& audio, bool fromMenu)
+{
+    if (edit == nullptr)
+        return;
+
+    juce::MouseCursor::showWaitCursor();
+    lastBeatAnalysis = BeatAnalysis::analyse (audio);
+    juce::MouseCursor::hideWaitCursor();
+
+    const auto a = lastBeatAnalysis;
+    const double nameBpm = VocalSession::findBpmInFileName (original.getFileNameWithoutExtension());
+    const double heardBpm = a.ok && a.tempoConfidence >= 0.15f ? a.bpm : 0.0;
+    const double bpm = nameBpm > 0.0 ? nameBpm : heardBpm;
+    const double current = EditHelpers::getBpm (*edit);
+    const bool tempoChange = bpm > 0.0 && std::abs (bpm - current) >= 0.01;
+    const bool keyKnown = a.keyRoot >= 0;
+    const bool keyChange = keyKnown && (a.keyRoot != VocalSession::getKeyRoot (*edit) || a.minor != VocalSession::isMinor (*edit));
+
+    juce::String found;
+
+    if (bpm > 0.0)
+    {
+        found << juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.001 ? 0 : 2) << " BPM";
+
+        if (nameBpm > 0.0)
+            found << (heardBpm > 0.0 && std::abs (heardBpm - nameBpm) < 1.0 ? " (nom du fichier, confirmé à l'écoute)"_fr : " (dans le nom du fichier)");
+        else
+            found << " (trouvé à l'écoute)"_fr;
+    }
+
+    if (keyKnown)
+        found << (found.isEmpty() ? "" : ", ") << VocalSession::getKeyName (a.keyRoot, a.minor) << " (trouvée à l'écoute)"_fr;
+
+    if (! tempoChange && ! keyChange)
+    {
+        if (fromMenu)
+            showMessage (found.isEmpty() ? "Pas de tempo ni de tonalité nets dans ce beat."_fr
+                                         : "Ton beat : "_fr + found + ". La session est déjà réglée comme lui."_fr);
+        return;
+    }
+
+    auto apply = [sp = juce::Component::SafePointer<MainComponent> (this), bpm, tempoChange, keyChange, root = a.keyRoot, minor = a.minor] (bool withKey)
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        sp->edit->getUndoManager().beginNewTransaction ("Tempo et tonalité du beat"_fr);
+        juce::StringArray done;
+
+        if (tempoChange)
+        {
+            EditHelpers::setBpm (*sp->edit, bpm);
+            VocalSession::updateDelayTime (*sp->edit);
+            done.add (juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.001 ? 0 : 2) + " BPM");
+        }
+
+        if (withKey && keyChange)
+        {
+            VocalSession::setKey (*sp->edit, root, minor);
+            done.add (VocalSession::getKeyName (root, minor));
+        }
+
+        if (! done.isEmpty())
+            sp->showMessage ("Session réglée sur ton beat : "_fr + done.joinIntoString (", ") + ". Cmd+Z pour revenir.");
+    };
+
+    if (selfTestMode)
+    {
+        apply (true);
+        return;
+    }
+
+    auto options = juce::MessageBoxOptions()
+                     .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                     .withTitle ("Ton beat")
+                     .withMessage ("Ton beat : "_fr + found + ".\n\nRégler la session comme lui ? La grille, le métronome, le delay et la gamme "
+                                   "(Accorder, DOC ART Justesse) suivront."_fr)
+                     .withButton ("Oui", 1);
+
+    if (tempoChange && keyChange)
+        options = options.withButton ("Seulement le tempo", 2);
+
+    options = options.withButton ("Non", 0).withAssociatedComponent (this);
+
+    juce::AlertWindow::showAsync (options, [apply] (int result)
+    {
+        if (result == 1)
+            apply (true);
+        else if (result == 2)
+            apply (false);
+    });
+}
+
+void MainComponent::proposeVocalMix()
+{
+    if (edit == nullptr)
+        return;
+
+    juce::MouseCursor::showWaitCursor();
+    lastMixPlan = AutoMix::makePlan (*edit);
+    juce::MouseCursor::hideWaitCursor();
+
+    if (! lastMixPlan.ok)
+    {
+        showMessage (lastMixPlan.error);
+        return;
+    }
+
+    auto applyMix = [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return;
+
+        // Le plan est refait au moment d'appliquer (les pistes ont pu changer pendant que la fenêtre était ouverte)
+        sp->lastMixPlan = AutoMix::makePlan (*sp->edit);
+        AutoMix::apply (*sp->edit, sp->lastMixPlan);
+        sp->showMessage ("Mix des voix appliqué : "_fr + juce::String ((int) sp->lastMixPlan.tracks.size())
+                         + " pistes réglées. Cmd+Z pour tout remettre. Ajuste ensuite à l'oreille."_fr);
+    };
+
+    if (selfTestMode)
+    {
+        applyMix();
+        return;
+    }
+
+    auto* panel = new AutoMix::ProposalPanel (lastMixPlan, {}, {});
+    auto close = [sp = juce::Component::SafePointer<juce::Component> (panel)]
+    {
+        if (sp != nullptr)
+            if (auto* dw = sp->findParentComponentOfClass<juce::DialogWindow>())
+                dw->exitModalState (0);
+    };
+
+    panel->getApplyButton().onClick = [applyMix, close] { close(); applyMix(); };
+    panel->setCancelAction (close);
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "Proposer un mix des voix";
+    o.dialogBackgroundColour = Theme::surface1;
+    o.componentToCentreAround = this;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+}
+
+void MainComponent::analyseBeatFromMenu()
+{
+    if (edit == nullptr)
+        return;
+
+    auto* beat = VocalSession::findTrack (*edit, VocalSession::Role::beat);
+    te::WaveAudioClip* clip = nullptr;
+
+    if (beat != nullptr)
+        for (auto c : beat->getClips())
+            if (auto wc = dynamic_cast<te::WaveAudioClip*> (c); wc != nullptr && ! wc->isMuted())
+                clip = wc;
+
+    if (clip == nullptr)
+    {
+        showMessage ("Importe d'abord ton beat (Fichier > Importer le beat), puis Projet > Trouver le tempo et la tonalité du beat."_fr);
+        return;
+    }
+
+    const auto f = clip->getSourceFileReference().getFile();
+    offerBeatAnalysis (f, f, true);
 }
 
 void MainComponent::askForTempo()
@@ -1988,7 +2166,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2062,6 +2240,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress ('l', juce::ModifierKeys::altModifier); info.setActive (working); break;
         case reduceBreaths:     info.setInfo ("Baisser les respirations", "Trouve les respirations des clips choisis et les baisse de 12 dB"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('b', juce::ModifierKeys::altModifier); info.setActive (working); break;
+        case analyseBeat:       info.setInfo ("Trouver le tempo et la tonalité du beat"_fr, "Écoute le beat et propose de régler la session comme lui"_fr, "Projet", 0);
+                                info.setActive (working); break;
+        case proposeMix:        info.setInfo ("Proposer un mix des voix", "Volumes, panoramiques, effets et envois des voix, réglés et expliqués"_fr, "Projet", 0);
+                                info.setActive (working); break;
 
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
@@ -2185,6 +2367,8 @@ bool MainComponent::perform (const InvocationInfo& info)
         case tuneClip:          tuneSelectedClip(); break;
         case alignClips:        alignSelectedOnLead(); break;
         case reduceBreaths:     reduceSelectedBreaths (-12.0f); break;
+        case analyseBeat:       analyseBeatFromMenu(); break;
+        case proposeMix:        proposeVocalMix(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
 
         case playStop:
@@ -2336,6 +2520,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, deleteTrack);
             m.addSeparator();
             m.addCommandItem (cm, addSection);
+            m.addCommandItem (cm, analyseBeat);
+            m.addCommandItem (cm, proposeMix);
             m.addSeparator();
             m.addCommandItem (cm, setTempo);
             m.addCommandItem (cm, setKey);

@@ -2124,6 +2124,16 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                   [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                   [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // V5, étape 1 : le tempo et la tonalité du beat
+    SelfTestKit::addBeatAnalysisTests (*this, steps->list,
+                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                       [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V5, étape 2 : proposer un mix des voix
+    SelfTestKit::addMixTests (*this, steps->list,
+                              [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                              [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {

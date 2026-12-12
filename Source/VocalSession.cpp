@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V4 - Aligner et nettoyer : doublures, respirations, bruit"_fr;
+    return "V5 - Outils intelligents : le beat écouté, le mix des voix proposé"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V4 - ALIGNER ET NETTOYER"_fr;
+    return "V5 - OUTILS INTELLIGENTS"_fr;
 }
 
 //==============================================================================

@@ -50,6 +50,12 @@ namespace SelfTestKit
     /** V4, étape 3 : le bruit, « DOC ART Nettoyage ». */
     void addDenoiseTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V5, étape 1 : le tempo et la tonalité du beat. */
+    void addBeatAnalysisTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
+    /** V5, étape 2 : proposer un mix des voix. */
+    void addMixTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

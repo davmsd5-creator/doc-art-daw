@@ -70,6 +70,10 @@ namespace CommandIDs
 
         // Aligner et nettoyer (V4)
         alignClips,
-        reduceBreaths
+        reduceBreaths,
+
+        // Outils intelligents (V5)
+        analyseBeat,
+        proposeMix
     };
 }
