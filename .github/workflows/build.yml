@@ -18,10 +18,10 @@ concurrency:
   # Une nouvelle étape attend la fin de la fabrication en cours (chaque étape garde sa page et ses tests)
   cancel-in-progress: false
 
-env:
-  # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v5-etape-3
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V5 Outils intelligents, étape 3 : le master pour le streaming"
+# La page de téléchargement de l'étape en cours (son nom et son titre) est dans .github/etape.env,
+# et son texte dans .github/release-notes.md. À chaque nouvelle étape, on change ces deux fichiers,
+# pas celui-ci : GitHub refuse au robot de fabrication de créer la page d'une version qui modifie
+# ce fichier dès qu'une version plus récente a été envoyée pendant sa fabrication (erreur 403).
 
 jobs:
   mac:
@@ -32,11 +32,31 @@ jobs:
     timeout-minutes: 150
     env:
       APP: build/DocArtStudio_artefacts/Release/DOC ART STUDIO.app
+    outputs:
+      release_tag: ${{ steps.etape.outputs.release_tag }}
+      page: ${{ steps.publier.outputs.page }}
     steps:
       - name: Récupérer le code et le moteur audio
         uses: actions/checkout@v6
         with:
           submodules: recursive
+
+      - name: Lire le nom de la page de l'étape
+        id: etape
+        shell: bash
+        run: |
+          tag=$(sed -n 's/^RELEASE_TAG=//p' .github/etape.env)
+          titre=$(sed -n 's/^RELEASE_TITLE=//p' .github/etape.env)
+          tag=${tag%%$'\n'*}; tag=${tag%$'\r'}
+          titre=${titre%%$'\n'*}; titre=${titre%$'\r'}
+          if [ -z "$tag" ] || [ -z "$titre" ]; then
+            echo "::error title=Page de l'étape::RELEASE_TAG ou RELEASE_TITLE manque dans .github/etape.env"
+            exit 1
+          fi
+          echo "Page de l'étape : $tag ($titre)"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=$titre" >> "$GITHUB_ENV"
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Installer Ninja
         run: brew install ninja || brew upgrade ninja || true
@@ -98,20 +118,41 @@ jobs:
           ls -la dist
 
       - name: Publier sur la page de téléchargement
+        id: publier
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$RELEASE_TAG" > /dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
+          fi
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            # Page refusée par GitHub : si une version plus récente a déjà été envoyée, c'est elle qui publiera
+            # (elle contient tout). Le programme de cette version-ci est quand même fabriqué et testé.
+            plus_recente=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+            if [ -n "$plus_recente" ] && [ "$plus_recente" != "$GITHUB_SHA" ]; then
+              echo "::warning title=Page non publiée::Une version plus récente a déjà été envoyée : GitHub refuse de créer la page « $RELEASE_TAG » sur cette version-ci. Fabrication et tests réussis ; la page de la version plus récente contiendra tout."
+              echo "page=absente" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error title=Page non publiée::La page « $RELEASE_TAG » n'a pas pu être créée."
+            exit 1
+          fi
           gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md || true
           gh release upload "$RELEASE_TAG" dist/* --clobber
+          echo "page=ok" >> "$GITHUB_OUTPUT"
 
   # Le même programme, testé sur un Mac Apple Silicon (M1, M2...) comme celui de DOC ART
   mac-apple-silicon:
     name: Test sur Mac Apple Silicon
     needs: mac
+    # Seulement si l'appli Mac est bien sur la page de l'étape (c'est là que ce Mac la récupère)
+    if: needs.mac.outputs.page == 'ok'
     runs-on: macos-15
     timeout-minutes: 25
     continue-on-error: true
+    env:
+      RELEASE_TAG: ${{ needs.mac.outputs.release_tag }}
     steps:
       - name: Récupérer l'appli Mac
         env:
@@ -150,6 +191,22 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Lire le nom de la page de l'étape
+        id: etape
+        shell: bash
+        run: |
+          tag=$(sed -n 's/^RELEASE_TAG=//p' .github/etape.env)
+          titre=$(sed -n 's/^RELEASE_TITLE=//p' .github/etape.env)
+          tag=${tag%%$'\n'*}; tag=${tag%$'\r'}
+          titre=${titre%%$'\n'*}; titre=${titre%$'\r'}
+          if [ -z "$tag" ] || [ -z "$titre" ]; then
+            echo "::error title=Page de l'étape::RELEASE_TAG ou RELEASE_TITLE manque dans .github/etape.env"
+            exit 1
+          fi
+          echo "Page de l'étape : $tag ($titre)"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=$titre" >> "$GITHUB_ENV"
+
       - name: Préparer la fabrication
         run: cmake -S . -B build -A x64 -DDOCART_BUILD_NUMBER=${{ github.run_number }}
 
@@ -179,5 +236,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$RELEASE_TAG" > /dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file .github/release-notes.md --target "$GITHUB_SHA" --latest || true
+          fi
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            # Page refusée par GitHub : si une version plus récente a déjà été envoyée, c'est elle qui publiera
+            # (elle contient tout). Le programme de cette version-ci est quand même fabriqué et testé.
+            plus_recente=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+            if [ -n "$plus_recente" ] && [ "$plus_recente" != "$GITHUB_SHA" ]; then
+              echo "::warning title=Page non publiée::Une version plus récente a déjà été envoyée : GitHub refuse de créer la page « $RELEASE_TAG » sur cette version-ci. Fabrication et tests réussis ; la page de la version plus récente contiendra tout."
+              exit 0
+            fi
+            echo "::error title=Page non publiée::La page « $RELEASE_TAG » n'a pas pu être créée."
+            exit 1
+          fi
           gh release upload "$RELEASE_TAG" dist/* --clobber

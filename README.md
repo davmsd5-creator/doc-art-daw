@@ -58,3 +58,7 @@ cmake --build build --target DocArtStudio --parallel
 ```
 
 GitHub le fait tout seul à chaque envoi de code (onglet **Actions**).
+
+Le nom de la page de l'étape en cours est dans `.github/etape.env`, et son texte dans `.github/release-notes.md`.
+À chaque nouvelle étape, on change ces deux fichiers, jamais `.github/workflows/build.yml` : GitHub refuse
+de créer la page d'une version qui modifie ce fichier quand une version plus récente a été envoyée pendant sa fabrication.
