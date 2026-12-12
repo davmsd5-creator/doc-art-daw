@@ -10,6 +10,7 @@
 #include "Clean.h"
 #include "BeatAnalysis.h"
 #include "AutoMix.h"
+#include "AutoMaster.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -58,6 +59,8 @@ public:
     NoteEditor* getNoteEditor() const                           { return noteEditor.getComponent(); }
     const BeatAnalysis::Result& getLastBeatAnalysis() const     { return lastBeatAnalysis; }
     const AutoMix::Plan& getLastMixPlan() const                 { return lastMixPlan; }
+    AutoMaster::Panel* getMasterPanel() const                   { return masterPanel.getComponent(); }
+    void closeMasterPanel();
 
     /** Ouvre l'éditeur de notes « Accorder » pour ce clip (une seule fenêtre à la fois). */
     void showNoteEditor (te::Clip&);
@@ -103,6 +106,10 @@ private:
     /** Proposer un mix des voix (V5) : volumes, panoramiques, effets, envois, expliqués. */
     void proposeVocalMix();
     AutoMix::Plan lastMixPlan;
+
+    // Le master pour le streaming (V5, étape 3)
+    void showMasterPanel();
+    juce::Component::SafePointer<AutoMaster::Panel> masterPanel;
     void askForTempo();
     void showKeyMenu();
 

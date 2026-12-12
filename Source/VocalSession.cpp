@@ -5,7 +5,7 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V5 - Outils intelligents : le beat écouté, le mix des voix proposé"_fr;
+    return "V5 - Outils intelligents : le beat écouté, le mix des voix, le master"_fr;
 }
 
 juce::String getStageCaption()

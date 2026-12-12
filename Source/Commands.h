@@ -74,6 +74,7 @@ namespace CommandIDs
 
         // Outils intelligents (V5)
         analyseBeat,
-        proposeMix
+        proposeMix,
+        prepareMaster
     };
 }

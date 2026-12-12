@@ -551,7 +551,7 @@ void StripBase::setupFader (te::VolumeAndPanPlugin* vol)
     valueButton.onClick = [this]
     {
         juce::Component::SafePointer<StripBase> sp (this);
-        askForText ("Volume", "Volume en dB (de -100 à +6) :", Mixer::formatDb (volume != nullptr ? volume->getVolumeDb() : 0.0f), "OK", [sp] (juce::String v)
+        askForText ("Volume", "Volume en dB (de -100 à +6) :"_fr, Mixer::formatDb (volume != nullptr ? volume->getVolumeDb() : 0.0f), "OK", [sp] (juce::String v)
         {
             if (sp == nullptr || sp->volume == nullptr)
                 return;

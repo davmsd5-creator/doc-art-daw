@@ -10,7 +10,7 @@ class TrackColourChoice  : public juce::Component,
 public:
     TrackColourChoice()
     {
-        setTooltip ("Couleur des nouvelles pistes (Auto : une couleur différente pour chacune)");
+        setTooltip ("Couleur des nouvelles pistes (Auto : une couleur différente pour chacune)"_fr);
     }
 
     juce::Colour getSelectedColour() const     { return selected; }

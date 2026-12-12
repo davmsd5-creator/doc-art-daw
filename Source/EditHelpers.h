@@ -4,6 +4,7 @@
 #include "VoiceChain.h"
 #include "PitchCorrect.h"
 #include "Denoise.h"
+#include "Master.h"
 
 //==============================================================================
 // Petites fonctions utiles pour travailler sur le projet (pistes, entrées, clips, plugins...)
@@ -622,9 +623,10 @@ namespace EditHelpers
     inline std::vector<BuiltInEffect> getBuiltInEffects()
     {
         return {
-            { VoiceChainPlugin::xmlTypeName,     "DOC ART Voix (la chaîne voix)" },
+            { VoiceChainPlugin::xmlTypeName,     "DOC ART Voix (la chaîne voix)"_fr },
             { PitchCorrectPlugin::xmlTypeName,   "DOC ART Justesse (correction en direct)" },
             { DenoisePlugin::xmlTypeName,        "DOC ART Nettoyage (bruit de fond)" },
+            { MasterPlugin::xmlTypeName,         "DOC ART Master (pour le Master : -14 LUFS)" },
             { te::EqualiserPlugin::xmlTypeName,  "Égaliseur 4 bandes"_fr },
             { te::CompressorPlugin::xmlTypeName, "Compresseur" },
             { te::ReverbPlugin::xmlTypeName,     "Réverbération"_fr },

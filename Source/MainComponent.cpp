@@ -299,6 +299,7 @@ void MainComponent::closeEdit()
 
     closeExportDialog();
     closeNoteEditor (false);
+    closeMasterPanel();
     edit->getTransport().removeChangeListener (this);
     edit->getTransport().stop (false, true);
 
@@ -969,6 +970,61 @@ void MainComponent::proposeVocalMix()
     o.useNativeTitleBar = true;
     o.resizable = false;
     o.launchAsync();
+}
+
+void MainComponent::showMasterPanel()
+{
+    if (edit == nullptr)
+        return;
+
+    if (masterPanel != nullptr)
+    {
+        masterPanel->toFront (true);
+        return;
+    }
+
+    auto* panel = new AutoMaster::Panel (*edit, getSessionFile());
+    masterPanel = panel;
+
+    auto close = [sp = juce::Component::SafePointer<juce::Component> (panel)]
+    {
+        if (sp != nullptr)
+            if (auto* dw = sp->findParentComponentOfClass<juce::DialogWindow>())
+                dw->exitModalState (0);
+    };
+
+    panel->onClose = close;
+    panel->onOpenMaster = [close, sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        close();
+
+        // La fenêtre de l'effet s'ouvre une fois celle-ci fermée (sinon elle serait bloquée derrière)
+        juce::MessageManager::callAsync ([sp]
+        {
+            if (sp != nullptr && sp->edit != nullptr)
+                if (auto* m = findMasterPlugin (*sp->edit))
+                    m->showWindowExplicitly();
+        });
+    };
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "Le master pour le streaming";
+    o.dialogBackgroundColour = Theme::surface1;
+    o.componentToCentreAround = this;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+
+    panel->start();
+}
+
+void MainComponent::closeMasterPanel()
+{
+    if (masterPanel != nullptr)
+        if (auto* dw = masterPanel->findParentComponentOfClass<juce::DialogWindow>())
+            delete dw;
 }
 
 void MainComponent::analyseBeatFromMenu()
@@ -2166,7 +2222,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix, prepareMaster,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2243,6 +2299,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case analyseBeat:       info.setInfo ("Trouver le tempo et la tonalité du beat"_fr, "Écoute le beat et propose de régler la session comme lui"_fr, "Projet", 0);
                                 info.setActive (working); break;
         case proposeMix:        info.setInfo ("Proposer un mix des voix", "Volumes, panoramiques, effets et envois des voix, réglés et expliqués"_fr, "Projet", 0);
+                                info.setActive (working); break;
+        case prepareMaster:     info.setInfo ("Préparer le master pour le streaming..."_fr, "Le morceau à -14 LUFS, crête réelle sous -1 dBTP, expliqué, puis exporté"_fr, "Projet", 0);
                                 info.setActive (working); break;
 
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
@@ -2369,6 +2427,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case reduceBreaths:     reduceSelectedBreaths (-12.0f); break;
         case analyseBeat:       analyseBeatFromMenu(); break;
         case proposeMix:        proposeVocalMix(); break;
+        case prepareMaster:     showMasterPanel(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
 
         case playStop:
@@ -2522,6 +2581,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, addSection);
             m.addCommandItem (cm, analyseBeat);
             m.addCommandItem (cm, proposeMix);
+            m.addCommandItem (cm, prepareMaster);
             m.addSeparator();
             m.addCommandItem (cm, setTempo);
             m.addCommandItem (cm, setKey);

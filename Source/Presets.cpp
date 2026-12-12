@@ -108,7 +108,7 @@ void PresetBar::rebuildMenu()
 
     if (! factory.isEmpty())
     {
-        menu->addSectionHeader ("Tout prêts");
+        menu->addSectionHeader ("Tout prêts"_fr);
 
         for (int i = 0; i < factory.size(); ++i)
             box.addItem (factory[i], 1 + i);
@@ -125,8 +125,8 @@ void PresetBar::rebuildMenu()
 
     box.setItemEnabled (999, false);
     menu->addSeparator();
-    box.addItem ("Enregistrer mes réglages...", 2000);
-    box.addItem ("Supprimer un de mes réglages...", 2001);
+    box.addItem ("Enregistrer mes réglages..."_fr, 2000);
+    box.addItem ("Supprimer un de mes réglages..."_fr, 2001);
     box.setItemEnabled (2001, ! mine.isEmpty());
 }
 
@@ -137,7 +137,7 @@ void PresetBar::choose (int id)
 
     if (id < 999 && applyFactory)
     {
-        plugin.edit.getUndoManager().beginNewTransaction ("Réglage tout prêt");
+        plugin.edit.getUndoManager().beginNewTransaction ("Réglage tout prêt"_fr);
         applyFactory (id - 1);
     }
     else if (id >= 1000 && id < 2000)

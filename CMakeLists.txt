@@ -80,6 +80,9 @@ set(DOCART_SOURCES
     Source/Denoise.cpp
     Source/BeatAnalysis.cpp
     Source/AutoMix.cpp
+    Source/Loudness.cpp
+    Source/Master.cpp
+    Source/AutoMaster.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp
@@ -91,7 +94,8 @@ set(DOCART_SOURCES
     Source/SelfTestClean.cpp
     Source/SelfTestDenoise.cpp
     Source/SelfTestBeat.cpp
-    Source/SelfTestMix.cpp)
+    Source/SelfTestMix.cpp
+    Source/SelfTestMaster.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

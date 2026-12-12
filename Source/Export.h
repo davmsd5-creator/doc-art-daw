@@ -32,7 +32,11 @@ namespace Export
 
         juce::File folder;                  // vide : dossier « Exports » de la session
         juce::String baseName;              // vide : le nom de la session
+        juce::String mixName = "Mix";       // le fichier du mix : « <baseName> - <mixName>.wav »
         double tailSeconds = 2.0;           // « tout le morceau » : la queue des réverbes après le dernier clip
+
+        /** Facultatif : appelé sur la copie de la session avant le rendu (par exemple pour éteindre un effet). */
+        std::function<void (te::Edit&)> prepareCopy;
     };
 
     /** La zone exportée. Vide s'il n'y a rien à exporter (pas de clip, boucle ou section absente). */

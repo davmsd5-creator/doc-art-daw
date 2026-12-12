@@ -1,4 +1,5 @@
 #include "Export.h"
+#include "Master.h"
 #include "Dialogs.h"
 
 namespace Export
@@ -166,7 +167,7 @@ void Job::start (std::function<void (const Result&)> onDone)
     tasks.clear();
 
     if (options.mix)
-        tasks.push_back ({ "Mix", {} });
+        tasks.push_back ({ options.mixName.isNotEmpty() ? options.mixName : juce::String ("Mix"), {} });
 
     if (options.stems)
         for (auto id : options.stemTracks)
@@ -196,6 +197,9 @@ void Job::start (std::function<void (const Result&)> onDone)
         finish (false, "La session n'a pas pu être préparée pour l'export."_fr);
         return;
     }
+
+    if (options.prepareCopy)
+        options.prepareCopy (*copy);
 
     taskIndex = 0;
     stemsPrepared = false;
@@ -265,7 +269,8 @@ void Job::runNext()
         p.usePlugins = true;
         p.useMasterPlugins = true;
         p.canRenderInMono = false;
-        p.shouldNormalise = options.normaliseMix;
+        // Avec DOC ART Master allumé, c'est lui qui règle le volume final (-14 LUFS) : on ne normalise pas
+        p.shouldNormalise = options.normaliseMix && ! hasActiveMasterPlugin (*copy);
         p.normaliseToLevelDb = -1.0f;
     }
     else
@@ -292,7 +297,7 @@ void Job::runNext()
 
             if (! r.has_value())
             {
-                finish (false, "Le rendu de « "_fr + currentTask + " » a échoué : " + juce::String (r.error()));
+                finish (false, "Le rendu de « "_fr + currentTask + " » a échoué : "_fr + juce::String (r.error()));
                 return;
             }
 
@@ -353,7 +358,8 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     mixToggle.setToggleState (settings == nullptr || settings->getBool ("exportMix", true), juce::dontSendNotification);
     stemsToggle.setButtonText ("Les pistes séparées :"_fr);
     stemsToggle.setToggleState (settings != nullptr && settings->getBool ("exportStems", false), juce::dontSendNotification);
-    normaliseToggle.setButtonText ("Normaliser le mix (crête à -1 dB)"_fr);
+    normaliseToggle.setButtonText (hasActiveMasterPlugin (edit) ? "Normaliser le mix : non, DOC ART Master règle le volume (-14 LUFS)"_fr
+                                                                : "Normaliser le mix (crête à -1 dB)"_fr);
     normaliseToggle.setToggleState (settings != nullptr && settings->getBool ("exportNormalise", false), juce::dontSendNotification);
 
     for (auto* t : { &mixToggle, &stemsToggle, &normaliseToggle })
@@ -398,7 +404,7 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     {
         o.range = Export::Range::section;
         o.section = s->itemID;
-        rangeBox.addItem ("La section « "_fr + s->getName() + " » : " + Export::describeRange (edit, o), id++);
+        rangeBox.addItem ("La section « "_fr + s->getName() + " » : "_fr + Export::describeRange (edit, o), id++);
         sectionIDs.add (s->itemID);
     }
 
@@ -553,7 +559,7 @@ void ExportPanel::updateEnablement()
         tb->setEnabled (stems && ! busy);
 
     stemModeBox.setEnabled (stems && ! busy);
-    normaliseToggle.setEnabled (mixToggle.getToggleState() && ! busy);
+    normaliseToggle.setEnabled (mixToggle.getToggleState() && ! busy && ! hasActiveMasterPlugin (edit));
 
     for (juce::Component* c : { (juce::Component*) &mixToggle, (juce::Component*) &stemsToggle, (juce::Component*) &rangeBox,
                                 (juce::Component*) &formatBox, (juce::Component*) &rateBox, (juce::Component*) &nameEditor,

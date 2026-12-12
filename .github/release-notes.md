@@ -1,29 +1,34 @@
-## DOC ART STUDIO - studio voix - V5 « Outils intelligents », étapes 1 et 2 : le beat écouté, le mix des voix proposé
+## DOC ART STUDIO - studio voix - V5 « Outils intelligents », étape 3 : le master pour le streaming
 
-La V4 est complète (aligner, respirations, bruit). La V5 commence : le studio écoute ton beat et tes voix, et te propose les réglages, en t'expliquant pourquoi.
+C'est la dernière étape du plan : DOC ART STUDIO va maintenant de l'enregistrement de ta voix jusqu'au master prêt pour Spotify, YouTube, Deezer et Apple Music.
 
-### Étape 1 : le tempo et la tonalité du beat
-- Quand tu importes ton beat (**Fichier > Importer le beat**), le studio l'écoute et trouve **son tempo** (par exemple 98 BPM) et **sa tonalité** (par exemple La mineur).
-- Il te propose de régler la session comme lui : **Oui** (tempo et tonalité), **Seulement le tempo**, ou **Non**. Le tempo règle la grille, le métronome et le delay ; la tonalité règle la gamme d'Accorder et de DOC ART Justesse.
-- Si le nom du fichier contient le tempo (« Mon beat 98 BPM.wav »), c'est lui qui compte (et le studio te dit s'il l'a confirmé à l'écoute).
-- La tonalité n'est proposée que si elle est **nette** : sur une batterie seule, il n'en propose pas.
-- À tout moment : **Projet > Trouver le tempo et la tonalité du beat**. Cmd+Z pour revenir.
+### Projet > Préparer le master pour le streaming
+1. Le studio rend ton morceau tel quel et le **mesure comme les plateformes** : la loudness en **LUFS** (norme ITU-R BS.1770, celle de Spotify et YouTube), la **crête réelle** en dBTP (les crêtes entre les échantillons, celles qui saturent après la conversion en MP3 ou AAC) et la plage de loudness.
+2. Il essaie l'effet **DOC ART Master** avec plusieurs réglages de Gain jusqu'à tomber sur **-14 LUFS**, avec une crête réelle sous **-1 dBTP** (le conseil de Spotify).
+3. Il met DOC ART Master à la fin des effets du Master avec le bon Gain, remet le fader du Master à 0 dB (il agit après), puis **vérifie sur un vrai rendu** : les chiffres affichés sont ceux du vrai résultat.
+4. La fenêtre montre **avant / après** et explique tout, comme une formation : ce que veut dire LUFS, pourquoi -14, la crête réelle, ce que fait chaque réglage, et quoi écouter ensuite.
+5. **Exporter le master** : WAV 24 bits, 44,1 kHz, dans le dossier Exports de ta session (« Ma session - master.wav »), avec ses chiffres vérifiés.
 
-### Étape 2 : le mix des voix proposé
-**Projet > Proposer un mix des voix**. Le studio écoute chaque piste de voix (son niveau quand elle chante, et son bruit de fond dans les silences), puis te montre une fenêtre avec une ligne par voix :
-- **Le volume** : le beat sert de référence. Le lead se place **2 dB sous le beat** (on entend bien les paroles sans écraser le beat), la doublure 6 dB sous le lead, les backs 8 dB, les chœurs 9 dB, les ad-libs 4 dB.
-- **La place** (panoramique) : le lead au centre ; doublures, backs, chœurs et ad-libs écartés, un à gauche, l'autre à droite (une doublure seule reste au centre).
-- **Les effets** : DOC ART Voix avec le réglage qui va avec le rôle (Lead douce si le beat est lent, en dessous de 95 BPM ; Lead afro sinon ; Chœurs ; Ad-libs), et DOC ART Nettoyage seulement quand le bruit de fond s'entend (Léger, Moyen ou Fort selon la distance entre la voix et le bruit).
-- **Les envois** : plus de reverb sur les chœurs (le chœur en fond), plus de delay sur les ad-libs (ils répondent au lead).
-- Chaque choix est **expliqué** dans la fenêtre. Rien ne change avant **Appliquer ce mix**. Ensuite, **Cmd+Z remet tout** comme avant (une seule action).
-- C'est un point de départ : ajuste ensuite à l'oreille, piste par piste.
+Rien ne change dans ta session pendant le calcul. À la fin, **Cmd+Z remet tout** comme avant (une seule action).
 
-### Toute la V4
-- **Étape 1** : aligner les doublures sur le lead (clic droit > Aligner sur une autre piste, ou Alt+L).
-- **Étape 2** : les respirations, baissées ou enlevées (clic droit > Respirations, ou Alt+B).
-- **Étape 3** : l'effet DOC ART Nettoyage (bruit de fond et porte), dans la console.
+### L'effet DOC ART Master (console, F3, case d'effet du Master)
+- **Gain** : le volume qui entre (c'est lui que « Préparer le master » règle).
+- **Coupe-bas**, **Grave**, **Air** : le ton, en douceur (infra-basses, chaleur vers 100 Hz, brillance vers 10 kHz).
+- **Colle** : un compresseur lent qui soude la voix et le beat.
+- **Plafond** : le limiteur à crête réelle (il regarde 2 ms en avance) ; -1 dBTP par défaut.
+- Vumètres : loudness **intégrée** (tout le morceau, depuis le début de la lecture), **court terme** (3 s), **momentanée**, crête réelle, et ce que font le limiteur et la colle.
+- Réglages tout prêts : Streaming naturel, Afro / kizomba (chaud), Voix devant (brillant), Doux (garde les nuances), Serré (plus de punch), Neutre.
 
-Et tout ce qu'il y avait avant : la V1 (enregistrer, prises, pistes, éditer, console, exporter), la V2 (DOC ART Voix, DOC ART Justesse, mes réglages) et la V3 (Accorder : notes, retouches, harmonies, MIDI).
+### Corrigé
+- Quelques textes avec des accents s'affichaient mal (menu « Mes réglages », bulle d'aide des couleurs, quelques messages) : réparé.
+- Exporter (Cmd+E) : avec DOC ART Master allumé, « Normaliser le mix » est éteint (c'est le master qui règle le volume).
+
+### Toute la V5
+- **Étape 1** : le tempo et la tonalité du beat trouvés tout seuls à l'import.
+- **Étape 2** : Projet > Proposer un mix des voix (volumes, place, effets, envois, expliqués).
+- **Étape 3** : le master pour le streaming.
+
+Et tout ce qu'il y avait avant : la V1 (enregistrer, prises, pistes, éditer, console, exporter), la V2 (DOC ART Voix, DOC ART Justesse, mes réglages), la V3 (Accorder : notes, retouches, harmonies, MIDI) et la V4 (aligner, respirations, DOC ART Nettoyage).
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

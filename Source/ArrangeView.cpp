@@ -2563,7 +2563,7 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
 
         for (float db : { -6.0f, -12.0f, -18.0f, Clean::removeGainDb })
         {
-            const auto label = db <= Clean::removeGainDb ? juce::String ("Les enlever (presque coupées)")
+            const auto label = db <= Clean::removeGainDb ? "Les enlever (presque coupées)"_fr
                                                          : "Les baisser de " + juce::String (juce::roundToInt (-db)) + " dB" + (db == -12.0f ? "   (Alt+B)" : "");
 
             breathMenu.addItem (label, [sp, db]

@@ -20,8 +20,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v5-etape-2
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V5 Outils intelligents, étapes 1 et 2 : le beat écouté, le mix des voix proposé"
+  RELEASE_TAG: voix-v5-etape-3
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V5 Outils intelligents, étape 3 : le master pour le streaming"
 
 jobs:
   mac:
@@ -92,6 +92,8 @@ jobs:
           cp "$RUNNER_TEMP/selftest/capture-harmonie.png" "dist/Apercu-Harmonie-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-nettoyage.png" "dist/Apercu-DOC-ART-Nettoyage-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-mix.png" "dist/Apercu-Proposer-un-mix-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-master.png" "dist/Apercu-Master-pour-le-streaming-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-master-effet.png" "dist/Apercu-DOC-ART-Master-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
           ls -la dist
 

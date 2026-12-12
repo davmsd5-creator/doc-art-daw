@@ -135,6 +135,7 @@ public:
         engine->getPluginManager().createBuiltInType<VoiceChainPlugin>();
         engine->getPluginManager().createBuiltInType<PitchCorrectPlugin>();
         engine->getPluginManager().createBuiltInType<DenoisePlugin>();
+        engine->getPluginManager().createBuiltInType<MasterPlugin>();
 
         commandManager = std::make_unique<juce::ApplicationCommandManager>();
         AppCommands::manager = commandManager.get();
