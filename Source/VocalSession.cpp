@@ -5,7 +5,7 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V4 - Aligner et nettoyer : doublures et respirations"_fr;
+    return "V4 - Aligner et nettoyer : doublures, respirations, bruit"_fr;
 }
 
 juce::String getStageCaption()

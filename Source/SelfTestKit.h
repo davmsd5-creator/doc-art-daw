@@ -47,6 +47,9 @@ namespace SelfTestKit
     /** V4, étape 2 : les respirations. */
     void addBreathTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V4, étape 3 : le bruit, « DOC ART Nettoyage ». */
+    void addDenoiseTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

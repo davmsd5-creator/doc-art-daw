@@ -134,6 +134,7 @@ public:
         // Les effets DOC ART (V2) : la chaîne voix, la justesse en direct
         engine->getPluginManager().createBuiltInType<VoiceChainPlugin>();
         engine->getPluginManager().createBuiltInType<PitchCorrectPlugin>();
+        engine->getPluginManager().createBuiltInType<DenoisePlugin>();
 
         commandManager = std::make_unique<juce::ApplicationCommandManager>();
         AppCommands::manager = commandManager.get();
