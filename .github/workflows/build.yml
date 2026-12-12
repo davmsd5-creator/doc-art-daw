@@ -20,8 +20,8 @@ concurrency:
 
 env:
   # Page de téléchargement de l'étape en cours (mise à jour à chaque fabrication)
-  RELEASE_TAG: voix-v3-etape-3
-  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V3 Accorder, étape 3 : harmonies et MIDI"
+  RELEASE_TAG: voix-v4-etape-1
+  RELEASE_TITLE: "DOC ART STUDIO - studio voix - V4 Aligner et nettoyer, étape 1 : aligner les doublures"
 
 jobs:
   mac:

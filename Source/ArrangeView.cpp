@@ -2,6 +2,7 @@
 #include "Dialogs.h"
 #include "Commands.h"
 #include "Tuning.h"
+#include "Align.h"
 
 //==============================================================================
 // Outils de dessin de la grille (mesures et temps)
@@ -2509,6 +2510,74 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
         m.addSeparator();
     }
 
+    // Aligner (V4) : caler ce clip (et les autres clips choisis) sur une autre piste, comme VocAlign
+    if (dynamic_cast<te::WaveAudioClip*> (&clicked) != nullptr)
+    {
+        juce::PopupMenu alignMenu;
+        const auto refs = Align::getReferenceTracks (clicked);
+        auto* lead = VocalSession::findTrack (clicked.edit, VocalSession::Role::lead);
+
+        for (auto* ref : refs)
+        {
+            te::Track::Ptr refPtr (ref);
+
+            alignMenu.addItem ("Sur « "_fr + ref->getName() + " »"_fr + (ref == lead ? "   (le lead, Alt+L)" : ""), [sp, refPtr]
+            {
+                auto* reference = dynamic_cast<te::AudioTrack*> (refPtr.get());
+
+                if (sp == nullptr || reference == nullptr)
+                    return;
+
+                juce::Array<te::WaveAudioClip*> clips;
+
+                for (auto c : ClipEdit::getSelected (sp->viewState.selectionManager))
+                    if (auto wc = dynamic_cast<te::WaveAudioClip*> (c))
+                        if (wc->getTrack() != reference)
+                            clips.add (wc);
+
+                juce::MouseCursor::showWaitCursor();
+                const auto text = Align::alignClips (clips, *reference, Align::getStrength());
+                juce::MouseCursor::hideWaitCursor();
+
+                if (sp->viewState.showMessage)
+                    sp->viewState.showMessage (text);
+            });
+        }
+
+        if (refs.isEmpty())
+            alignMenu.addItem ("Aucune autre piste n'a de son à cet endroit"_fr, false, false, nullptr);
+
+        alignMenu.addSeparator();
+        alignMenu.addSectionHeader ("Force de l'alignement");
+        const int strength = juce::roundToInt (Align::getStrength() * 100.0f);
+
+        for (int pct : { 100, 70, 50 })
+            alignMenu.addItem (juce::String (pct) + " %" + (pct == 100 ? juce::String ("  (exactement)") : pct == 50 ? juce::String ("  (plus naturel)") : juce::String()),
+                               true, strength == pct, [pct] { Align::setStrength ((float) pct * 0.01f); });
+
+        m.addSubMenu ("Aligner sur une autre piste", alignMenu);
+
+        if (Align::isAligned (clicked))
+        {
+            m.addItem ("Annuler l'alignement (sur « "_fr + Align::getReferenceName (clicked) + " »)"_fr, ! Tuning::isTuned (clicked), false, [sp, clip]
+            {
+                if (clip->getParent() == nullptr)
+                    return;
+
+                if (auto wc = dynamic_cast<te::WaveAudioClip*> (clip.get()))
+                {
+                    clip->edit.getUndoManager().beginNewTransaction ("Annuler l'alignement");
+                    Align::removeAlignment (*wc);
+
+                    if (sp != nullptr && sp->viewState.showMessage)
+                        sp->viewState.showMessage ("Le clip rejoue la prise telle qu'elle était avant l'alignement."_fr);
+                }
+            });
+        }
+
+        m.addSeparator();
+    }
+
     auto fadeMenu = [selected, clip] (bool in)
     {
         juce::PopupMenu f;
@@ -2798,12 +2867,24 @@ void ArrangeCanvas::paintClip (juce::Graphics& g, te::Clip& c, juce::Rectangle<f
         g.setFont (Theme::font (11.0f, true));
     }
 
-    // Clip accordé (éditeur de notes) : une petite marque dans l'en-tête
-    if (Tuning::isTuned (c) && labelArea.getWidth() > 110.0f)
+    // Clip accordé (éditeur de notes) ou aligné : une petite marque dans l'en-tête
     {
-        g.setFont (Theme::font (10.5f, true));
-        g.drawText ("accordée"_fr, labelArea.removeFromRight (58.0f).toNearestInt(), juce::Justification::centredRight, false);
-        g.setFont (Theme::font (11.0f, true));
+        juce::StringArray marks;
+
+        if (Align::isAligned (c))
+            marks.add ("alignée"_fr);
+
+        if (Tuning::isTuned (c))
+            marks.add ("accordée"_fr);
+
+        const float markWidth = marks.size() > 1 ? 118.0f : 58.0f;
+
+        if (! marks.isEmpty() && labelArea.getWidth() > markWidth + 52.0f)
+        {
+            g.setFont (Theme::font (10.5f, true));
+            g.drawText (marks.joinIntoString (", "), labelArea.removeFromRight (markWidth).toNearestInt(), juce::Justification::centredRight, false);
+            g.setFont (Theme::font (11.0f, true));
+        }
     }
 
     g.drawText (label, labelArea.toNearestInt(), juce::Justification::centredLeft, true);

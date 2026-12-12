@@ -31,10 +31,15 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 
 1. **Voir et corriger les notes** *(terminée)* : la fenêtre « Accorder » (double-clic sur un clip de voix, Alt+A, ou clic droit > Accorder la prise) façon VariAudio : la prise est analysée et montrée en notes sur une grille de piano, avec la hauteur chantée et la hauteur corrigée ; glisser une note (au demi-ton, ou au cent avec Alt), flèches haut / bas, double-clic : sur la gamme, « Caler sur la gamme » (avec l'intensité), « Lisser le vibrato », « Écouter », « Appliquer à la prise » (une version accordée est fabriquée, le fichier d'origine n'est jamais touché, Cmd+Z pour revenir) et « Prise d'origine ». Les corrections restent dans la session : on les reprend quand on veut.
 2. **Retoucher les notes** *(terminée)* : couper une note (Alt + clic, ou « Couper » au curseur), recoller des notes (G), déplacer le début et la fin d'une note par ses bords, le volume de chaque note (-24 à +12 dB), des transitions nettes ou glissées entre les notes (5 à 200 ms), et un nouveau moteur de rendu (PSOLA, période par période) qui garde le timbre de la voix même quand une note est montée ou descendue de plusieurs demi-tons.
-3. **Harmonies et MIDI** *(en test)* : dans « Accorder », « Harmonie... » crée une voix à la tierce, à la quinte ou à l'octave (au-dessus ou en dessous), dans la gamme de la session, sur une nouvelle piste juste sous la voix (à -4 dB, même sortie) ; le clip d'harmonie se retouche ensuite note par note ; « MIDI... » enregistre les notes dans un fichier MIDI au tempo de la session (pour FL Studio ou Cubase).
+3. **Harmonies et MIDI** *(terminée)* : dans « Accorder », « Harmonie... » crée une voix à la tierce, à la quinte ou à l'octave (au-dessus ou en dessous), dans la gamme de la session, sur une nouvelle piste juste sous la voix (à -4 dB, même sortie) ; le clip d'harmonie se retouche ensuite note par note ; « MIDI... » enregistre les notes dans un fichier MIDI au tempo de la session (pour FL Studio ou Cubase).
 
-Ensuite : **V4 - Aligner et nettoyer** (caler les doublures et les chœurs sur le lead, réduire les respirations et le bruit),
-**V5 - Outils intelligents** (tempo et tonalité du beat trouvés tout seuls, mix des voix proposé).
+**V4 - Aligner et nettoyer**, en 3 étapes :
+
+1. **Aligner les doublures** *(en test)* : clic droit sur un clip > « Aligner sur une autre piste » (ou Alt+L pour le lead), façon VocAlign : les clips choisis (doublures, chœurs, backs) sont comparés au lead toutes les 10 ms, puis chaque passage avance ou recule pour tomber en même temps que lui (jusqu'à ±300 ms), sans changer de hauteur ni de timbre ; force 100 %, 70 % ou 50 % ; le fichier d'origine n'est jamais touché, « Annuler l'alignement » pour revenir.
+2. **Les respirations** : les respirations sont trouvées toutes seules dans une prise, puis baissées (de combien on veut) ou enlevées.
+3. **Le bruit** : nettoyer le souffle et le bruit de fond d'une prise (réduction de bruit apprise sur les silences), et le silence entre les phrases.
+
+Ensuite : **V5 - Outils intelligents** (tempo et tonalité du beat trouvés tout seuls, mix des voix proposé).
 
 ## Fabriquer soi-même
 

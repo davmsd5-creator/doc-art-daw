@@ -1,5 +1,6 @@
 #include "Tuning.h"
 #include "PitchCorrect.h"
+#include "Psola.h"
 
 namespace Tuning
 {
@@ -526,122 +527,10 @@ std::vector<Note> mergeWithSaved (const std::vector<Note>& found, const std::vec
 //==============================================================================
 namespace
 {
-    /** Lissage sans retard et de longueur finie : deux moyennes glissantes centrées de ±halfWidth.
-        Au-delà de ±2 halfWidth d'un changement, la valeur reste exactement la même. */
-    void boxSmooth (std::vector<float>& v, int halfWidth)
-    {
-        if (halfWidth < 1 || v.size() < 2)
-            return;
-
-        const int n = (int) v.size();
-        std::vector<double> sums ((size_t) n + 1, 0.0);
-
-        for (int pass = 0; pass < 2; ++pass)
-        {
-            for (int i = 0; i < n; ++i)
-                sums[(size_t) i + 1] = sums[(size_t) i] + (double) v[(size_t) i];
-
-            for (int i = 0; i < n; ++i)
-            {
-                const int lo = juce::jmax (0, i - halfWidth), hi = juce::jmin (n - 1, i + halfWidth);
-                const double s = sums[(size_t) hi + 1] - sums[(size_t) lo];
-                v[(size_t) i] = s == 0.0 ? 0.0f : (float) (s / (double) (hi - lo + 1));
-            }
-        }
-    }
-
-    struct Mark
-    {
-        int pos;
-        bool voiced;
-    };
-
-    struct Grain
-    {
-        double at;          // où le grain est posé dans la sortie
-        int mark;           // le centre du grain dans l'entrée
-        int halfLength;
-    };
-
-    /** Les repères de la voix (un par période, sur le pic de la fondamentale) ; toutes les 10 ms hors de la voix. */
-    std::vector<Mark> findMarks (const std::vector<float>& lowpassed, const std::vector<float>& period, int a0, int a1, int unvoicedStep)
-    {
-        std::vector<Mark> marks;
-
-        auto argmax = [&lowpassed] (int lo, int hi)
-        {
-            int best = lo;
-
-            for (int k = lo + 1; k < hi; ++k)
-                if (lowpassed[(size_t) k] > lowpassed[(size_t) best])
-                    best = k;
-
-            return best;
-        };
-
-        int i = a0;
-
-        while (i < a1)
-        {
-            if (period[(size_t) i] <= 0.0f)
-            {
-                marks.push_back ({ i, false });
-                int next = juce::jmin (a1, i + unvoicedStep);
-
-                for (int k = i + 1; k < next; ++k)
-                {
-                    if (period[(size_t) k] > 0.0f)
-                    {
-                        next = k;
-                        break;
-                    }
-                }
-
-                i = next;
-                continue;
-            }
-
-            float lastPeriod = juce::jmax (16.0f, period[(size_t) i]);
-            int m = argmax (i, juce::jmin (a1, i + (int) lastPeriod));
-            marks.push_back ({ m, true });
-            int resume = a1;
-
-            for (;;)
-            {
-                const float p = period[(size_t) m];
-
-                if (p <= 0.0f)
-                {
-                    resume = m + juce::roundToInt (lastPeriod);
-                    break;
-                }
-
-                lastPeriod = p;
-                const int predicted = m + juce::roundToInt (p);
-
-                if (predicted >= a1)
-                {
-                    resume = a1;
-                    break;
-                }
-
-                if (period[(size_t) predicted] <= 0.0f)
-                {
-                    resume = predicted;
-                    break;
-                }
-
-                const int quarter = juce::jmax (1, juce::roundToInt (0.25f * p));
-                const int next = argmax (juce::jmax (m + quarter, predicted - quarter), juce::jmin (a1, predicted + quarter + 1));
-                marks.push_back ({ next, true });
-                m = next;
-            }
-
-            i = juce::jmax (resume, m + 1);
-        }
-
-        return marks;
-    }
+    using Psola::boxSmooth;
+    using Psola::Mark;
+    using Psola::Grain;
+    using Psola::findMarks;
 
     /** Où poser les grains : avec la nouvelle période (hauteur changée), au même rythme (durée gardée).
         Dans les transitions, la période voulue est donnée directement (`glidePitch`, pondérée par `zone`). */
@@ -891,26 +780,8 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
 
         if (! regions.empty())
         {
-            // La fondamentale, pour poser les repères toujours au même endroit de chaque période (filtre aller-retour)
-            std::vector<float> lowpassed ((size_t) segLen, 0.0f);
-
-            for (int ch = 0; ch < numChannels; ++ch)
-                for (int i = 0; i < segLen; ++i)
-                    lowpassed[(size_t) i] += in.getSample (ch, i);
-
-            {
-                juce::IIRFilter f1, f2;
-                const auto c = juce::IIRCoefficients::makeLowPass (sr, 1200.0, 0.707);
-                f1.setCoefficients (c);
-                f2.setCoefficients (c);
-
-                for (auto& v : lowpassed)
-                    v = f1.processSingleSampleRaw (v);
-
-                for (size_t i = lowpassed.size(); i-- > 0;)
-                    lowpassed[i] = f2.processSingleSampleRaw (lowpassed[i]);
-            }
-
+            // La fondamentale, pour poser les repères toujours au même endroit de chaque période
+            const auto lowpassed = Psola::lowpassForMarks (in, sr);
             const int unvoicedStep = juce::roundToInt (0.010 * sr);
             const int context = juce::roundToInt (0.050 * sr);
             const int crossfade = juce::roundToInt (0.010 * sr);
@@ -920,45 +791,7 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
                 const int a0 = juce::jmax (0, r0 - context), a1 = juce::jmin (segLen, r1 + context);
                 const auto marks = findMarks (lowpassed, period, a0, a1, unvoicedStep);
                 const auto plan = planGrains (marks, shift, zone, glidePitch, sr, a1, unvoicedStep);
-                const int len = r1 - r0;
-                std::vector<float> acc ((size_t) len), weight ((size_t) len);
-
-                for (int ch = 0; ch < numChannels; ++ch)
-                {
-                    const float* x = in.getReadPointer (ch);
-                    std::fill (acc.begin(), acc.end(), 0.0f);
-                    std::fill (weight.begin(), weight.end(), 0.0f);
-
-                    for (auto& g : plan)
-                    {
-                        const int nLo = juce::jmax (r0, (int) std::ceil (g.at - g.halfLength));
-                        const int nHi = juce::jmin (r1 - 1, (int) std::floor (g.at + g.halfLength));
-                        const double scale = juce::MathConstants<double>::pi / (double) g.halfLength;
-
-                        for (int n = nLo; n <= nHi; ++n)
-                        {
-                            const double d = (double) n - g.at;
-                            const float w = 0.5f * (1.0f + (float) std::cos (d * scale));
-                            const double src = (double) g.mark + d;
-                            const int s0 = (int) std::floor (src);
-                            const float fr = (float) (src - (double) s0);
-                            const float v0 = (s0 >= 0 && s0 < segLen) ? x[s0] : 0.0f;
-                            const float v1 = (fr > 0.0f && s0 + 1 >= 0 && s0 + 1 < segLen) ? x[s0 + 1] : 0.0f;
-                            acc[(size_t) (n - r0)] += w * (v0 + (v1 - v0) * fr);
-                            weight[(size_t) (n - r0)] += w;
-                        }
-                    }
-
-                    float* y = out.getWritePointer (ch);
-
-                    for (int n = r0; n < r1; ++n)
-                    {
-                        const auto k = (size_t) (n - r0);
-                        const float wet = weight[k] > 0.0f ? acc[k] / juce::jmax (0.5f, weight[k]) : x[n];
-                        const float fade = juce::jlimit (0.0f, 1.0f, (float) juce::jmin (n - r0, r1 - 1 - n) / (float) crossfade);
-                        y[n] = x[n] + (wet - x[n]) * fade;
-                    }
-                }
+                Psola::overlapAdd (in, out, plan, r0, r1, crossfade);
             }
         }
 

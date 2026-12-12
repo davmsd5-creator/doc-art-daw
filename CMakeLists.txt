@@ -75,13 +75,15 @@ set(DOCART_SOURCES
     Source/PitchCorrect.cpp
     Source/Presets.cpp
     Source/Tuning.cpp
+    Source/Align.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp
     Source/SelfTestExport.cpp
     Source/SelfTestVoice.cpp
     Source/SelfTestPitch.cpp
-    Source/SelfTestTuning.cpp)
+    Source/SelfTestTuning.cpp
+    Source/SelfTestAlign.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

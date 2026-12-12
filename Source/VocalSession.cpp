@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V3 - Accorder : notes, harmonies et MIDI"_fr;
+    return "V4 - Aligner et nettoyer : aligner les doublures"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V3 - ACCORDER"_fr;
+    return "V4 - ALIGNER ET NETTOYER"_fr;
 }
 
 //==============================================================================

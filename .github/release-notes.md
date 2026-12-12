@@ -1,24 +1,22 @@
-## DOC ART STUDIO - studio voix - V3 « Accorder », étape 3 : harmonies et MIDI
+## DOC ART STUDIO - studio voix - V4 « Aligner et nettoyer », étape 1 : aligner les doublures
 
-La V3 est complète : dans la fenêtre **Accorder** (double-clic sur un clip de voix, ou Alt+A), deux nouveaux boutons.
+Tes doublures, tes chœurs et tes backs calés sur le lead, comme avec VocAlign.
 
-### Harmonie...
-- Choisis l'intervalle : **tierce**, **quinte** ou **octave**, **au-dessus** ou **en dessous**.
-- Les notes de l'harmonie sont prises **dans la gamme de la session** (la tonalité en haut de l'écran) : en La mineur, une tierce au-dessus de La donne Do, de Si donne Ré, de Mi donne Sol.
-- La voix d'harmonie est fabriquée à partir de ta prise (le timbre de ta voix est gardé) et posée sur **une nouvelle piste juste sous la voix**, au même endroit, **à -4 dB**, vers la même sortie (le Bus Voix par exemple).
-- Double-clic sur le clip de l'harmonie : tu la retouches note par note, comme une prise normale (par exemple pour changer une note qui ne te plaît pas).
-- Cmd+Z enlève la piste d'harmonie d'un coup.
-- Astuce : fais une tierce au-dessus et une quinte au-dessus pour un vrai chœur à trois voix.
+### Aligner
+- **Clic droit sur un clip** de doublure (ou de chœurs) > **Aligner sur une autre piste** > **Sur « Lead »** (ou une autre piste).
+- Ou : choisis les clips (Maj + clic pour en prendre plusieurs) puis **Alt+L** : ils sont calés sur la piste Lead.
+- DOC ART STUDIO compare le clip et le lead toutes les 10 ms (l'énergie et la couleur du son), trouve le meilleur chemin entre les deux, puis chaque passage avance ou recule pour tomber en même temps que le lead (jusqu'à 300 ms d'écart).
+- **La hauteur et le timbre ne changent pas** (même moteur que la fenêtre Accorder).
 
-### MIDI...
-- Enregistre les notes de la prise (comme tu les as corrigées) dans un **fichier MIDI** : au tempo de la session, chaque note à sa place dans le morceau.
-- Le fichier est proposé dans le dossier **Exports** de la session. Glisse-le dans FL Studio ou Cubase pour jouer la mélodie avec un instrument.
+### La force
+- Dans le même menu : **100 %** (exactement sur le lead), **70 %**, ou **50 %** (plus naturel : la doublure garde un peu de son propre placement, ça sonne plus large).
 
-### Toute la V3
-- **Étape 1** : voir les notes, les glisser, Caler sur la gamme, Lisser le vibrato, Écouter, Appliquer à la prise (le fichier d'origine n'est jamais touché), Prise d'origine.
-- **Étape 2** : couper (Alt + clic), recoller (G), début et fin d'une note, volume de chaque note, transitions nettes ou glissées, timbre gardé.
+### Revenir en arrière
+- Le fichier d'origine n'est jamais touché : une version « alignée » est fabriquée dans le dossier Audio de la session (le clip porte la marque « alignée »).
+- **Cmd+Z**, ou clic droit > **Annuler l'alignement**.
+- Le bon ordre : **aligne d'abord, puis accorde** (un clip déjà accordé n'est pas aligné : le logiciel te le dit).
 
-Et tout ce qu'il y avait avant : la V1 (enregistrer, prises, pistes, éditer, console, exporter) et la V2 (DOC ART Voix, DOC ART Justesse, mes réglages).
+Tout ce qu'il y avait avant est toujours là : la V1 (enregistrer, prises, pistes, éditer, console, exporter), la V2 (DOC ART Voix, DOC ART Justesse, mes réglages) et la V3 (Accorder : notes, retouches, harmonies, MIDI).
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

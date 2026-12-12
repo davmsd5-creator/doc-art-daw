@@ -6,6 +6,7 @@
 #include "TransportBar.h"
 #include "StartScreen.h"
 #include "Tuning.h"
+#include "Align.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -189,6 +190,7 @@ private:
 
     juce::Component::SafePointer<NoteEditor> noteEditor;     // la fenêtre « Accorder » (Alt+A, double-clic sur un clip)
     void tuneSelectedClip();
+    void alignSelectedOnLead();                              // Aligner sur le lead (Alt+L)
 
     TransportBar transportBar { commandManager };
     StatusBar statusBar { engine };

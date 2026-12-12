@@ -205,6 +205,37 @@ void MainComponent::closeNoteEditor (bool applyChanges)
     }
 }
 
+void MainComponent::alignSelectedOnLead()
+{
+    if (edit == nullptr)
+        return;
+
+    auto* lead = VocalSession::findTrack (*edit, VocalSession::Role::lead);
+
+    if (lead == nullptr)
+    {
+        showMessage ("Pas de piste Lead dans la session : clic droit sur un clip > Aligner sur une autre piste."_fr);
+        return;
+    }
+
+    juce::Array<te::WaveAudioClip*> clips;
+
+    for (auto c : ClipEdit::getSelected (selectionManager))
+        if (auto wc = dynamic_cast<te::WaveAudioClip*> (c))
+            if (wc->getTrack() != lead)
+                clips.add (wc);
+
+    if (clips.isEmpty())
+    {
+        showMessage ("Choisis les clips à caler sur le lead (doublures, chœurs, backs), puis Alt+L."_fr);
+        return;
+    }
+
+    juce::MouseCursor::showWaitCursor();
+    showMessage (Align::alignClips (clips, *lead, Align::getStrength()));
+    juce::MouseCursor::hideWaitCursor();
+}
+
 void MainComponent::tuneSelectedClip()
 {
     if (edit == nullptr)
@@ -1928,7 +1959,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -1998,6 +2029,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.setActive (working); break;
         case tuneClip:          info.setInfo ("Accorder la prise...", "Éditeur de notes du clip choisi (façon VariAudio) : corriger la justesse note par note"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('a', juce::ModifierKeys::altModifier); info.setActive (working); break;
+        case alignClips:        info.setInfo ("Aligner sur le lead", "Cale les clips choisis (doublures, chœurs, backs) sur le lead, comme VocAlign"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('l', juce::ModifierKeys::altModifier); info.setActive (working); break;
 
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
@@ -2119,6 +2152,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case normaliseClips:    normaliseSelectedClips(); break;
         case addSection:        addSectionAtPlayhead(); break;
         case tuneClip:          tuneSelectedClip(); break;
+        case alignClips:        alignSelectedOnLead(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
 
         case playStop:
@@ -2242,6 +2276,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, splitAtPlayhead);
             m.addCommandItem (cm, normaliseClips);
             m.addCommandItem (cm, tuneClip);
+            m.addCommandItem (cm, alignClips);
             m.addSeparator();
             m.addCommandItem (cm, selectAllClips);
             m.addCommandItem (cm, toggleSnap);

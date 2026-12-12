@@ -66,6 +66,9 @@ namespace CommandIDs
         exportAudio,
 
         // Accorder (V3)
-        tuneClip
+        tuneClip,
+
+        // Aligner et nettoyer (V4)
+        alignClips
     };
 }
