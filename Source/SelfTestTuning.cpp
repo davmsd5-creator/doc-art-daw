@@ -860,3 +860,267 @@ void SelfTestKit::addNoteEditingTests (MainComponent& mc, std::vector<Step>& ste
         });
     });
 }
+
+//==============================================================================
+// V3, étape 3 : harmonies et MIDI
+//==============================================================================
+namespace
+{
+    struct HarmonyState
+    {
+        te::EditItemID trackID, clipID, harmonyID;
+        int oldRoot = 9, renders = 0, tracksBefore = 0;
+        bool oldMinor = true;
+    };
+}
+
+void SelfTestKit::addHarmonyTests (MainComponent& mc, std::vector<Step>& steps, Check check, Info, juce::File outDir)
+{
+    auto sp = juce::Component::SafePointer<MainComponent> (&mc);
+    auto st = std::make_shared<HarmonyState>();
+
+    auto clip = [sp, st] { return sp != nullptr && sp->getEdit() != nullptr ? dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*sp->getEdit(), st->clipID)) : nullptr; };
+    auto editorReady = [sp] { return sp != nullptr && sp->getNoteEditor() != nullptr && sp->getNoteEditor()->isReady(); };
+    auto hz = [] (double v) { return juce::String (v, 1) + " Hz"; };
+
+    // h1) Les notes d'une harmonie, dans la gamme
+    steps.push_back ([check] (std::function<void()> next)
+    {
+        // La mineur : La -> Do (tierce), Si -> Ré, Mi -> Sol ; Si + quinte -> Fa (dans la gamme) ; octave = 12 demi-tons
+        check (Tuning::moveInScale (69, 9, true, 2) == 72 && Tuning::moveInScale (71, 9, true, 2) == 74 && Tuning::moveInScale (64, 9, true, 2) == 67,
+               "V3, étape 3 : tierce au-dessus en La mineur : La > Do, Si > Ré, Mi > Sol"_fr);
+        check (Tuning::moveInScale (69, 9, true, -2) == 65 && Tuning::moveInScale (64, 9, true, -2) == 60,
+               "Tierce en dessous : La > Fa, Mi > Do"_fr);
+        check (Tuning::moveInScale (71, 9, true, 4) == 77 && Tuning::moveInScale (69, 9, true, 7) == 81 && Tuning::moveInScale (69, 9, true, -7) == 57,
+               "Quinte au-dessus : Si > Fa (dans la gamme) ; octaves : La 4 > La 5 et La 3"_fr);
+        check (Tuning::moveInScale (64, 0, false, 2) == 67 && Tuning::moveInScale (71, 0, false, 2) == 74,
+               "Do majeur : Mi > Sol, Si > Ré"_fr);
+
+        std::vector<Tuning::Note> ns { { 0.3, 0.9, 69.1f, 69.1f, 0.0f, 0.0f } };
+        auto h = Tuning::makeHarmony (ns, 9, true, Tuning::Interval::thirdAbove);
+        check (h.size() == 1 && std::abs (h[0].target - 72.1f) < 1.0e-4f,
+               "L'harmonie garde la justesse de la note chantée (La +10 cents > Do +10 cents)"_fr);
+        next();
+    });
+
+    // h2) Une voix de 3 notes calée en La mineur ; « Harmonie à la tierce au-dessus » : une nouvelle piste sous la voix
+    steps.push_back ([sp, st, check, clip, editorReady, outDir] (std::function<void()> next)
+    {
+        auto& edit = *sp->getEdit();
+        st->oldRoot = VocalSession::getKeyRoot (edit);
+        st->oldMinor = VocalSession::isMinor (edit);
+        VocalSession::setKey (edit, 9, true);
+
+        auto voice = sp->getSessionFile().getParentDirectory().getChildFile ("Accorder voix.wav");
+
+        if (! voice.existsAsFile())
+            writeVoice (voice, { { 0, 0.3, 0 }, { 440, 0.6, 0.4f }, { 0, 0.15, 0 }, { 470, 0.6, 0.4f }, { 0, 0.15, 0 }, { 330, 0.6, 0.4f }, { 0, 0.4, 0 } });
+
+        Tracks::NewTracks o;
+        o.type = Tracks::NewType::audioMono;
+        o.name = "Harmonie test";
+        o.inputName = "-";
+        o.outputToMaster = true;
+        auto created = Tracks::addTracks (edit, o, nullptr);
+        st->trackID = created.isEmpty() ? te::EditItemID() : created[0]->itemID;
+
+        if (auto t = te::findAudioTrackForID (edit, st->trackID))
+        {
+            if (auto c = EditHelpers::insertAudioFile (*t, voice, 0_tp))
+            {
+                Lanes::placeNewClip (*t, *c);
+                st->clipID = c->itemID;
+            }
+        }
+
+        st->tracksBefore = te::getAllTracks (edit).size();
+
+        if (auto c = clip())
+            sp->showNoteEditor (*c);
+
+        waitFor (editorReady, 20.0, [sp, st, check, outDir, next] (bool ok)
+        {
+            auto* ne = ok && sp != nullptr ? sp->getNoteEditor() : nullptr;
+
+            if (ne == nullptr || ne->getNotes().size() != 3)
+            {
+                check (false, "La voix de 3 notes est prête dans « Accorder »"_fr);
+                next();
+                return;
+            }
+
+            ne->clearSelection();
+            ne->quantiseSelection();
+            auto* harmony = ne->createHarmony (Tuning::Interval::thirdAbove);
+            auto& edit2 = *sp->getEdit();
+            auto all = te::getAllTracks (edit2);
+            auto* lead = te::findAudioTrackForID (edit2, st->trackID);
+
+            check (harmony != nullptr && all.size() == st->tracksBefore + 1 && all.indexOf (harmony) == all.indexOf (lead) + 1
+                     && harmony->getName() == "Harmonie test - tierce au-dessus",
+                   "« Harmonie à la tierce au-dessus » : une nouvelle piste juste sous la voix (« "_fr
+                     + (harmony != nullptr ? harmony->getName() : juce::String()) + " »)"_fr);
+
+            if (harmony == nullptr)
+            {
+                next();
+                return;
+            }
+
+            st->harmonyID = harmony->itemID;
+            auto clips = harmony->getClips();
+            auto* hc = clips.isEmpty() ? nullptr : clips.getFirst();
+            const auto saved = hc != nullptr ? Tuning::getSavedNotes (*hc) : std::vector<Tuning::Note>();
+
+            check (hc != nullptr && hc->getPosition().time == lead->getClips().getFirst()->getPosition().time
+                     && Tuning::isTuned (*hc) && saved.size() == 3
+                     && saved[0].target == 72.0f && saved[1].target == 74.0f && saved[2].target == 67.0f,
+                   "Son clip est à la même place que la voix, avec les notes Do 5, Ré 5, Sol 4"_fr);
+
+            auto* vol = harmony->getVolumePlugin();
+            check (vol != nullptr && std::abs (vol->getVolumeDb() + 4.0f) < 0.01f && harmony->getOutput().getDestinationTrack() == lead->getOutput().getDestinationTrack(),
+                   "La piste d'harmonie est à -4 dB et va vers la même sortie que la voix"_fr);
+
+            if (auto* dw = ne->findParentComponentOfClass<juce::DialogWindow>())
+                check (saveSnapshot (*dw, outDir.getChildFile ("capture-harmonie.png")), "Capture de la fenêtre avec le bouton Harmonie (capture-harmonie.png)"_fr);
+
+            next();
+        });
+    });
+
+    // h3) On écoute l'harmonie : Do, Ré, Sol ; annuler / rétablir
+    steps.push_back ([sp, st, check, hz, outDir] (std::function<void()> next)
+    {
+        auto* harmony = te::findAudioTrackForID (*sp->getEdit(), st->harmonyID);
+
+        if (harmony == nullptr)
+        {
+            check (false, "La piste d'harmonie existe"_fr);
+            next();
+            return;
+        }
+
+        auto f = outDir.getChildFile ("rendu-harmonie.wav");
+
+        renderTracks (*sp->getEdit(), { harmony }, 2.8, f, [sp, st, check, hz, f, next] (bool)
+        {
+            if (sp == nullptr)
+                return;
+
+            auto& e = sp->getEngine();
+            const double f1 = frequencyBetween (e, f, 0.45, 0.75), f2 = frequencyBetween (e, f, 1.2, 1.5), f3 = frequencyBetween (e, f, 1.95, 2.25);
+            check (std::abs (f1 - 523.25) < 2.5 && std::abs (f2 - 587.33) < 2.5 && std::abs (f3 - 392.0) < 2.0,
+                   "Rendu de l'harmonie : "_fr + hz (f1) + ", " + hz (f2) + ", " + hz (f3) + " (Do 523,3 / Ré 587,3 / Sol 392 attendus)"_fr);
+
+            const float level = peakBetween (e, f, 1.2, 1.5);
+            check (level > 0.2f && level < 0.3f, "Volume de l'harmonie : -4 dB sous la voix ("_fr + juce::String (level, 3) + ")");
+
+            auto& edit = *sp->getEdit();
+            sp->getCommandManager().invokeDirectly (CommandIDs::undo, false);
+            check (te::findAudioTrackForID (edit, st->harmonyID) == nullptr && te::getAllTracks (edit).size() == st->tracksBefore,
+                   "Annuler : la piste d'harmonie disparaît (une seule action)"_fr);
+
+            sp->getCommandManager().invokeDirectly (CommandIDs::redo, false);
+            auto* back = te::findAudioTrackForID (edit, st->harmonyID);
+            check (back != nullptr && ! back->getClips().isEmpty(), "Rétablir : elle revient avec son clip"_fr);
+            next();
+        });
+    });
+
+    // h4) Le clip d'harmonie se retouche dans « Accorder » (les notes de l'harmonie, la voix d'origine dessous)
+    steps.push_back ([sp, st, check, editorReady] (std::function<void()> next)
+    {
+        auto* harmony = te::findAudioTrackForID (*sp->getEdit(), st->harmonyID);
+        auto* hc = harmony != nullptr && ! harmony->getClips().isEmpty() ? harmony->getClips().getFirst() : nullptr;
+
+        if (hc == nullptr)
+        {
+            check (false, "Le clip d'harmonie existe"_fr);
+            next();
+            return;
+        }
+
+        sp->showNoteEditor (*hc);
+
+        waitFor (editorReady, 20.0, [sp, check, next] (bool ok)
+        {
+            auto* ne = ok && sp != nullptr ? sp->getNoteEditor() : nullptr;
+            const bool good = ne != nullptr && ne->getNotes().size() == 3 && ne->getNotes()[0].target == 72.0f
+                                && std::abs (ne->getNotes()[1].detected - 70.14f) < 0.08f;
+            check (good, "Double-clic sur le clip d'harmonie : ses notes (Do, Ré, Sol) se retouchent, sur la voix chantée d'origine"_fr);
+            next();
+        });
+    });
+
+    // h5) Les notes en MIDI : 3 notes, au tempo de la session, à leur place dans le morceau
+    steps.push_back ([sp, st, check, clip, editorReady, outDir] (std::function<void()> next)
+    {
+        if (auto c = clip())
+            sp->showNoteEditor (*c);
+
+        waitFor (editorReady, 20.0, [sp, st, check, outDir, next] (bool ok)
+        {
+            auto* ne = ok && sp != nullptr ? sp->getNoteEditor() : nullptr;
+
+            if (ne == nullptr)
+            {
+                check (false, "La fenêtre « Accorder » de la voix se rouvre"_fr);
+                next();
+                return;
+            }
+
+            ne->clearSelection();
+            ne->quantiseSelection();
+            auto midiFile = outDir.getChildFile ("notes-voix.mid");
+            check (ne->exportMidiTo (midiFile) && midiFile.existsAsFile(), "« MIDI... » : les notes sont enregistrées dans un fichier MIDI"_fr);
+
+            juce::MidiFile mf;
+            juce::FileInputStream in (midiFile);
+            juce::Array<int> pitches;
+            double firstSeconds = -1.0, bpmRead = 0.0;
+
+            if (in.openedOk() && mf.readFrom (in))
+            {
+                mf.convertTimestampTicksToSeconds();
+
+                for (int t = 0; t < mf.getNumTracks(); ++t)
+                {
+                    auto* seq = mf.getTrack (t);
+
+                    for (int i = 0; i < seq->getNumEvents(); ++i)
+                    {
+                        auto& m = seq->getEventPointer (i)->message;
+
+                        if (m.isTempoMetaEvent())
+                            bpmRead = 60.0 / m.getTempoSecondsPerQuarterNote();
+
+                        if (m.isNoteOn())
+                        {
+                            if (pitches.isEmpty())
+                                firstSeconds = m.getTimeStamp();
+
+                            pitches.add (m.getNoteNumber());
+                        }
+                    }
+                }
+            }
+
+            const double bpm = EditHelpers::getBpm (*sp->getEdit());
+            check (pitches == juce::Array<int> { 69, 71, 64 } && std::abs (bpmRead - bpm) < 0.01 && std::abs (firstSeconds - 0.295) < 0.02,
+                   "Le fichier MIDI : La, Si, Mi, au tempo de la session ("_fr + juce::String (bpmRead, 1) + " BPM), la 1re note à "_fr
+                     + juce::String (firstSeconds, 3) + " s");
+
+            const auto defaultFile = Tuning::getDefaultMidiFile (*ne->getClip());
+            check (defaultFile.getParentDirectory().getFileName() == "Exports" && defaultFile.hasFileExtension ("mid"),
+                   "Le fichier MIDI est proposé dans le dossier Exports de la session ("_fr + defaultFile.getFileName() + ")");
+
+            // Nettoyage
+            sp->closeNoteEditor (false);
+            auto& edit = *sp->getEdit();
+            VocalSession::setKey (edit, st->oldRoot, st->oldMinor);
+            edit.getUndoManager().beginNewTransaction ("Supprimer les pistes");
+            Tracks::deleteTracks (edit, { te::findAudioTrackForID (edit, st->harmonyID), te::findAudioTrackForID (edit, st->trackID) });
+            next();
+        });
+    });
+}

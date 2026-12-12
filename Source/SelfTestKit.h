@@ -38,6 +38,9 @@ namespace SelfTestKit
     /** V3, étape 2 : retoucher les notes (couper, recoller, début et fin, volume, transitions, timbre). */
     void addNoteEditingTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V3, étape 3 : harmonies et MIDI. */
+    void addHarmonyTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

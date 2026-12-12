@@ -109,6 +109,30 @@ namespace Tuning
     bool isTuned (const te::Clip&);
     juce::File getOriginalFile (te::Clip&);
     bool revertToOriginal (te::WaveAudioClip&);
+
+    /** Une heure du fichier d'origine dans le temps du morceau, pour ce clip. */
+    double fileTimeToEditTime (const te::Clip&, double fileTime);
+
+    // Harmonies et MIDI (V3, étape 3)
+    enum class Interval { thirdAbove, thirdBelow, fifthAbove, fifthBelow, octaveAbove, octaveBelow };
+    juce::String getIntervalName (Interval);        // « tierce au-dessus »
+    int getIntervalDegrees (Interval);              // +2, -2, +4, -4, +7, -7 degrés de la gamme
+
+    /** La note de la gamme `degrees` degrés plus haut (ou plus bas) ; la note doit être dans la gamme. */
+    int moveInScale (int midiNote, int root, bool minor, int degrees);
+
+    /** Les notes de l'harmonie : chaque note va à l'intervalle voulu dans la gamme (en gardant sa justesse). */
+    std::vector<Note> makeHarmony (const std::vector<Note>&, int root, bool minor, Interval);
+
+    /** Fabrique la voix d'harmonie (depuis la prise d'origine) et la pose sur une nouvelle piste sous celle du
+        clip, à -4 dB et vers la même sortie, en une seule action à annuler. Le clip de l'harmonie se retouche
+        dans « Accorder » comme les autres. Renvoie la nouvelle piste (nullptr et `error` sinon). */
+    te::AudioTrack* createHarmonyTrack (te::WaveAudioClip&, const Analysis&, const std::vector<Note>&, float glideMs,
+                                        Interval, juce::String& error);
+
+    /** Les notes en fichier MIDI (au tempo de la session, à leur place dans le morceau). */
+    bool exportMidi (te::Clip&, const std::vector<Note>&, const juce::File&);
+    juce::File getDefaultMidiFile (te::Clip&);
 }
 
 //==============================================================================
@@ -162,6 +186,8 @@ public:
     bool apply();
     bool revert();
     void listen();
+    te::AudioTrack* createHarmony (Tuning::Interval);
+    bool exportMidiTo (const juce::File&);
 
     juce::Slider& getAmountSlider()                 { return amountSlider; }
     juce::Slider& getStraightenSlider()             { return straightenSlider; }
@@ -218,7 +244,9 @@ private:
     bool dragging = false;
     float lastPlayheadX = -1.0f;
 
-    juce::TextButton quantiseButton, resetButton, splitButton, glueButton, revertButton, listenButton, applyButton;
+    juce::TextButton quantiseButton, resetButton, splitButton, glueButton, harmonyButton, midiButton,
+                     revertButton, listenButton, applyButton;
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::Slider amountSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  straightenSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  gainSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },

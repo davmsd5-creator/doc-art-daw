@@ -1067,6 +1067,241 @@ bool revertToOriginal (te::WaveAudioClip& clip)
     return true;
 }
 
+double fileTimeToEditTime (const te::Clip& clip, double fileTime)
+{
+    const auto pos = clip.getPosition();
+    const double speed = juce::jmax (0.01, clip.getSpeedRatio());
+    return pos.getStart().inSeconds() + (fileTime - pos.getOffset().inSeconds() * speed) / speed;
+}
+
+//==============================================================================
+// Harmonies et MIDI
+//==============================================================================
+juce::String getIntervalName (Interval i)
+{
+    switch (i)
+    {
+        case Interval::thirdAbove:   return "tierce au-dessus";
+        case Interval::thirdBelow:   return "tierce en dessous";
+        case Interval::fifthAbove:   return "quinte au-dessus";
+        case Interval::fifthBelow:   return "quinte en dessous";
+        case Interval::octaveAbove:  return "octave au-dessus";
+        case Interval::octaveBelow:  return "octave en dessous";
+    }
+
+    return {};
+}
+
+int getIntervalDegrees (Interval i)
+{
+    switch (i)
+    {
+        case Interval::thirdAbove:   return 2;
+        case Interval::thirdBelow:   return -2;
+        case Interval::fifthAbove:   return 4;
+        case Interval::fifthBelow:   return -4;
+        case Interval::octaveAbove:  return 7;
+        case Interval::octaveBelow:  return -7;
+    }
+
+    return 0;
+}
+
+int moveInScale (int midiNote, int root, bool minor, int degrees)
+{
+    static const int majorSteps[] = { 0, 2, 4, 5, 7, 9, 11 }, minorSteps[] = { 0, 2, 3, 5, 7, 8, 10 };
+    const int* steps = minor ? minorSteps : majorSteps;
+    const int fromRoot = midiNote - root;
+    const int octave = (int) std::floor ((double) fromRoot / 12.0);
+    const int pc = fromRoot - octave * 12;
+    int degree = 0;
+
+    for (int d = 0; d < 7; ++d)
+        if (steps[d] == pc)
+            degree = d;
+
+    const int moved = degree + degrees;
+    const int movedOctave = octave + (int) std::floor ((double) moved / 7.0);
+    const int movedDegree = moved - (int) std::floor ((double) moved / 7.0) * 7;
+    return root + movedOctave * 12 + steps[movedDegree];
+}
+
+std::vector<Note> makeHarmony (const std::vector<Note>& notes, int root, bool minor, Interval interval)
+{
+    std::vector<Note> harmony;
+
+    for (auto n : notes)
+    {
+        const int inScale = PitchCorrectPlugin::nearestNoteInScale (n.target, root, minor ? PitchCorrectPlugin::minor : PitchCorrectPlugin::major);
+        n.target += (float) (moveInScale (inScale, root, minor, getIntervalDegrees (interval)) - inScale);
+        harmony.push_back (n);
+    }
+
+    return harmony;
+}
+
+te::AudioTrack* createHarmonyTrack (te::WaveAudioClip& clip, const Analysis& a, const std::vector<Note>& notes, float glideMs,
+                                    Interval interval, juce::String& error)
+{
+    auto& edit = clip.edit;
+    auto* source = dynamic_cast<te::AudioTrack*> (clip.getTrack());
+
+    if (source == nullptr || ! a.ok)
+    {
+        error = "Le clip n'est pas sur une piste audio."_fr;
+        return nullptr;
+    }
+
+    if (notes.empty())
+    {
+        error = "Aucune note dans ce clip : pas d'harmonie possible."_fr;
+        return nullptr;
+    }
+
+    const auto harmony = makeHarmony (notes, VocalSession::getKeyRoot (edit), VocalSession::isMinor (edit), interval);
+
+    // La voix d'harmonie, fabriquée depuis la prise d'origine
+    auto folder = getTunedFolder (edit, a.source);
+    const auto base = a.source.getFileNameWithoutExtension() + " - harmonie " + getIntervalName (interval);
+    auto dest = folder.getChildFile (base + ".wav");
+
+    for (int i = 2; dest.exists() && i < 10000; ++i)
+        dest = folder.getChildFile (base + " " + juce::String (i) + ".wav");
+
+    if (! render (a, harmony, dest, glideMs))
+    {
+        dest.deleteFile();
+        error = "L'harmonie n'a pas pu être fabriquée (disque plein ou dossier protégé ?)."_fr;
+        return nullptr;
+    }
+
+    int numChannels = 1;
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+
+        if (std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (dest)); r != nullptr)
+            numChannels = (int) r->numChannels;
+    }
+
+    // La piste, juste sous celle du clip, vers la même sortie
+    Tracks::NewTracks o;
+    o.type = numChannels > 1 ? Tracks::NewType::audioStereo : Tracks::NewType::audioMono;
+    o.name = source->getName() + " - " + getIntervalName (interval);
+    o.inputName = "-";
+
+    if (auto out = source->getOutput().getDestinationTrack())
+        o.outputTrack = out->itemID;
+    else
+        o.outputToMaster = true;
+
+    auto created = Tracks::addTracks (edit, o, source);
+    edit.getUndoManager().setCurrentTransactionName ("Créer une harmonie ("_fr + getIntervalName (interval) + ")");
+    auto* track = created.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (created.getFirst());
+
+    if (track == nullptr)
+    {
+        error = "La piste de l'harmonie n'a pas pu être créée."_fr;
+        return nullptr;
+    }
+
+    if (auto newClip = EditHelpers::insertAudioFile (*track, dest, clip.getPosition().getStart()))
+    {
+        newClip->setPosition (clip.getPosition());
+        newClip->setFadeIn (clip.getFadeIn());
+        newClip->setFadeOut (clip.getFadeOut());
+        newClip->setFadeInType (clip.getFadeInType());
+        newClip->setFadeOutType (clip.getFadeOutType());
+        newClip->setGainDB (clip.getGainDB());
+        newClip->setName (clip.getName() + " (" + getIntervalName (interval) + ")");
+
+        // L'harmonie est une version « accordée » de la prise : elle se retouche dans « Accorder »
+        auto* um = &edit.getUndoManager();
+        const auto originalSource = isTuned (clip) ? clip.state.getProperty (originalSourceID).toString()
+                                                   : clip.getSourceFileReference().source.get();
+        newClip->state.setProperty (originalSourceID, originalSource, um);
+        newClip->state.setProperty (tuningNotesID, notesToString (harmony), um);
+        newClip->state.setProperty (tuningGlideID, (double) glideMs, um);
+        Lanes::placeNewClip (*track, *newClip);
+    }
+
+    if (auto vol = track->getVolumePlugin())
+        vol->setVolumeDb (-4.0f);
+
+    return track;
+}
+
+juce::File getDefaultMidiFile (te::Clip& clip)
+{
+    juce::File folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+
+    if (clip.edit.editFileRetriever)
+    {
+        auto sessionFile = clip.edit.editFileRetriever();
+
+        if (sessionFile != juce::File())
+            folder = sessionFile.getParentDirectory().getChildFile ("Exports");
+    }
+
+    const auto base = juce::File::createLegalFileName (clip.getName() + " - notes");
+    auto f = folder.getChildFile (base + ".mid");
+
+    for (int i = 2; f.exists() && i < 10000; ++i)
+        f = folder.getChildFile (base + " " + juce::String (i) + ".mid");
+
+    return f;
+}
+
+bool exportMidi (te::Clip& clip, const std::vector<Note>& notes, const juce::File& file)
+{
+    auto& edit = clip.edit;
+    constexpr int ppq = 960;
+    const double bpm = EditHelpers::getBpm (edit);
+    juce::MidiMessageSequence seq;
+
+    seq.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60000000.0 / bpm)), 0.0);
+    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (EditHelpers::getTimeSigNumerator (edit), 4), 0.0);
+    seq.addEvent (juce::MidiMessage::textMetaEvent (3, clip.getName()), 0.0);
+
+    const auto clipRange = clip.getPosition().time;
+    auto ticksAt = [&edit] (double editSeconds)
+    {
+        return edit.tempoSequence.toBeats (te::TimePosition::fromSeconds (juce::jmax (0.0, editSeconds))).inBeats() * ppq;
+    };
+
+    int count = 0;
+
+    for (auto& n : notes)
+    {
+        const double s = juce::jmax (fileTimeToEditTime (clip, n.start), clipRange.getStart().inSeconds());
+        const double e = juce::jmin (fileTimeToEditTime (clip, n.end), clipRange.getEnd().inSeconds());
+
+        if (e - s < 0.01)
+            continue;
+
+        const int pitch = juce::jlimit (0, 127, juce::roundToInt (n.target));
+        const auto velocity = (juce::uint8) juce::jlimit (1, 127, juce::roundToInt (100.0f + n.gainDb * 2.0f));
+        const double t0 = ticksAt (s), t1 = juce::jmax (t0 + 1.0, ticksAt (e) - 1.0);
+        seq.addEvent (juce::MidiMessage::noteOn (1, pitch, velocity), t0);
+        seq.addEvent (juce::MidiMessage::noteOff (1, pitch), t1);
+        ++count;
+    }
+
+    seq.updateMatchedPairs();
+
+    if (count == 0)
+        return false;
+
+    file.getParentDirectory().createDirectory();
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (ppq);
+    midi.addTrack (seq);
+
+    file.deleteFile();
+    juce::FileOutputStream out (file);
+    return out.openedOk() && midi.writeTo (out, 1);
+}
+
 } // namespace Tuning
 
 //==============================================================================
@@ -1103,6 +1338,8 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     style (resetButton, "Comme chanté"_fr, "Remet les notes choisies (ou toutes) comme elles ont été chantées (Suppr)"_fr);
     style (splitButton, "Couper", "Coupe les notes choisies au curseur de lecture (ou en leur milieu). Alt + clic sur une note : la couper là"_fr);
     style (glueButton, "Recoller", "Recolle les notes choisies qui se suivent en une seule (G)");
+    style (harmonyButton, "Harmonie...", "Crée une voix d'harmonie (tierce, quinte, octave) dans la gamme, sur une nouvelle piste"_fr);
+    style (midiButton, "MIDI...", "Enregistre les notes dans un fichier MIDI (pour FL Studio, Cubase...)");
     style (revertButton, "Prise d'origine", "Le clip rejoue la prise d'origine (les corrections sont enlevées)"_fr);
     style (listenButton, "Écouter"_fr, "Applique les corrections et écoute à partir de la note choisie (barre d'espace : lecture / stop)"_fr);
     style (applyButton, "Appliquer à la prise"_fr, "Le clip joue la version accordée (le fichier d'origine est gardé ; Cmd+Z pour revenir)"_fr, true);
@@ -1111,6 +1348,34 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     resetButton.onClick = [this] { resetSelection(); };
     splitButton.onClick = [this] { splitSelection(); };
     glueButton.onClick = [this] { glueSelection(); };
+    harmonyButton.onClick = [this]
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader ("Une voix d'harmonie dans la gamme ("_fr + VocalSession::getKeyName (clip->edit) + ")");
+
+        for (auto i : { Tuning::Interval::thirdAbove, Tuning::Interval::thirdBelow, Tuning::Interval::fifthAbove,
+                        Tuning::Interval::fifthBelow, Tuning::Interval::octaveAbove, Tuning::Interval::octaveBelow })
+            m.addItem ("Harmonie à la "_fr + Tuning::getIntervalName (i), [sp = juce::Component::SafePointer<NoteEditor> (this), i]
+            {
+                if (sp != nullptr)
+                    sp->createHarmony (i);
+            });
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&harmonyButton));
+    };
+    midiButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Enregistrer les notes en MIDI", Tuning::getDefaultMidiFile (*clip), "*.mid");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [sp = juce::Component::SafePointer<NoteEditor> (this)] (const juce::FileChooser& fc)
+        {
+            if (sp == nullptr || fc.getResult() == juce::File())
+                return;
+
+            sp->exportMidiTo (fc.getResult().withFileExtension (".mid"));
+        });
+    };
     revertButton.onClick = [this] { revert(); };
     listenButton.onClick = [this] { listen(); };
     applyButton.onClick = [this] { apply(); };
@@ -1138,7 +1403,7 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     glideSlider.setValue (glideMs, juce::dontSendNotification);
     glideSlider.setTextValueSuffix (" ms");
     glideSlider.setDoubleClickReturnValue (true, Tuning::defaultGlideMs);
-    glideSlider.setTooltip ("Le passage d'une note à l'autre : court = net, long = doux et glissé (pour toute la prise). Double-clic : 20 ms");
+    glideSlider.setTooltip ("Le passage d'une note à l'autre : court = net, long = doux et glissé (pour toute la prise). Double-clic : 20 ms"_fr);
     glideSlider.onValueChange = [this] { setGlide ((float) glideSlider.getValue()); };
 
     amountLabel.setText ("Intensité du calage"_fr, juce::dontSendNotification);
@@ -1289,7 +1554,7 @@ void NoteEditor::updateButtons()
 {
     const bool hasNotes = ready && ! notes.empty();
 
-    for (auto* c : std::initializer_list<juce::Component*> { &quantiseButton, &resetButton, &splitButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &quantiseButton, &resetButton, &splitButton, &harmonyButton, &midiButton,
                                                              &straightenSlider, &amountSlider, &gainSlider })
         c->setEnabled (hasNotes);
 
@@ -1652,18 +1917,22 @@ void NoteEditor::resized()
     statusLabel.setBounds (getWidth() - 14 - 420, 6, 420, 22);
 
     auto row1 = getLocalBounds().withTrimmedTop (52).removeFromTop (32).reduced (14, 2);
-    quantiseButton.setBounds (row1.removeFromLeft (150));
-    row1.removeFromLeft (8);
-    resetButton.setBounds (row1.removeFromLeft (120));
-    row1.removeFromLeft (16);
-    splitButton.setBounds (row1.removeFromLeft (80));
-    row1.removeFromLeft (8);
-    glueButton.setBounds (row1.removeFromLeft (90));
-    applyButton.setBounds (row1.removeFromRight (170));
-    row1.removeFromRight (8);
-    listenButton.setBounds (row1.removeFromRight (90));
-    row1.removeFromRight (8);
-    revertButton.setBounds (row1.removeFromRight (130));
+    quantiseButton.setBounds (row1.removeFromLeft (140));
+    row1.removeFromLeft (6);
+    resetButton.setBounds (row1.removeFromLeft (110));
+    row1.removeFromLeft (14);
+    splitButton.setBounds (row1.removeFromLeft (72));
+    row1.removeFromLeft (6);
+    glueButton.setBounds (row1.removeFromLeft (80));
+    row1.removeFromLeft (14);
+    harmonyButton.setBounds (row1.removeFromLeft (100));
+    row1.removeFromLeft (6);
+    midiButton.setBounds (row1.removeFromLeft (70));
+    applyButton.setBounds (row1.removeFromRight (160));
+    row1.removeFromRight (6);
+    listenButton.setBounds (row1.removeFromRight (80));
+    row1.removeFromRight (6);
+    revertButton.setBounds (row1.removeFromRight (120));
 
     auto row2 = getLocalBounds().withTrimmedTop (88).removeFromTop (30).reduced (14, 3);
     const int block = row2.getWidth() / 4;
@@ -1925,6 +2194,33 @@ void NoteEditor::listen()
 
     transport.setPosition (te::TimePosition::fromSeconds (juce::jmax (0.0, fileTimeToEditTime (from) - 0.5)));
     transport.play (false);
+}
+
+te::AudioTrack* NoteEditor::createHarmony (Tuning::Interval interval)
+{
+    auto wc = dynamic_cast<te::WaveAudioClip*> (clip.get());
+
+    if (wc == nullptr || ! ready || ! analysis.ok || clip->getParent() == nullptr)
+        return nullptr;
+
+    juce::String error;
+    auto* track = Tuning::createHarmonyTrack (*wc, analysis, notes, glideMs, interval, error);
+
+    message (track != nullptr ? "Piste « "_fr + track->getName() + " » créée sous la piste, à -4 dB. Double-clic sur son clip pour retoucher "
+                                  "l'harmonie note par note. Cmd+Z pour l'enlever."_fr
+                              : error);
+    return track;
+}
+
+bool NoteEditor::exportMidiTo (const juce::File& file)
+{
+    if (! ready || ! analysis.ok)
+        return false;
+
+    const bool ok = Tuning::exportMidi (*clip, notes, file);
+    message (ok ? "Notes enregistrées en MIDI : "_fr + file.getFullPathName()
+                : "Le fichier MIDI n'a pas pu être enregistré."_fr);
+    return ok;
 }
 
 //==============================================================================
