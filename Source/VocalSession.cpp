@@ -5,7 +5,7 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V3 - Accorder : voir et corriger les notes"_fr;
+    return "V3 - Accorder : retoucher les notes"_fr;
 }
 
 juce::String getStageCaption()

@@ -8,14 +8,21 @@
 
     Une prise est analysée (sa hauteur toutes les 10 ms), découpée en notes, puis on corrige :
     chaque note peut monter ou descendre (au demi-ton, ou au cent avec Alt), être calée sur la gamme,
-    et son vibrato peut être lissé. « Appliquer » fabrique une version accordée du fichier de la prise
-    (le fichier d'origine n'est jamais touché) et le clip la joue ; les corrections sont gardées dans
-    le clip : on peut rouvrir l'éditeur et les changer, revenir à la prise d'origine, ou annuler (Cmd+Z).
+    son vibrato peut être lissé, son volume changé ; on peut couper une note, en recoller deux,
+    déplacer son début et sa fin, et choisir des transitions plus ou moins douces entre les notes.
 
-    Toutes les heures sont en secondes dans le fichier d'origine. */
+    « Appliquer » fabrique une version accordée du fichier de la prise (le fichier d'origine n'est jamais
+    touché) et le clip la joue ; les corrections sont gardées dans le clip : on peut rouvrir l'éditeur et
+    les changer, revenir à la prise d'origine, ou annuler (Cmd+Z).
+
+    Le rendu change la hauteur période par période (méthode PSOLA) : le timbre de la voix est gardé,
+    même quand une note est déplacée de plusieurs demi-tons. Toutes les heures sont en secondes dans
+    le fichier d'origine. */
 namespace Tuning
 {
     constexpr double frameSeconds = 0.010;
+    constexpr float defaultGlideMs = 20.0f, minGlideMs = 5.0f, maxGlideMs = 200.0f;
+    constexpr double minNoteSeconds = 0.03;
 
     struct Frame
     {
@@ -29,8 +36,10 @@ namespace Tuning
         float detected = 0.0f;          // hauteur chantée (médiane)
         float target = 0.0f;            // hauteur voulue
         float straighten = 0.0f;        // 0 = vibrato intact, 1 = note toute droite
+        float gainDb = 0.0f;            // volume de la note
 
-        bool isCorrected() const    { return std::abs (target - detected) > 0.005f || straighten > 0.001f; }
+        bool isPitchCorrected() const   { return std::abs (target - detected) > 0.005f || straighten > 0.001f; }
+        bool isCorrected() const        { return isPitchCorrected() || std::abs (gainDb) > 0.01f; }
     };
 
     struct Analysis
@@ -63,6 +72,9 @@ namespace Tuning
     /** Découpe les hauteurs en notes. */
     std::vector<Note> segment (const std::vector<Frame>&);
 
+    /** La hauteur chantée (médiane) entre deux instants ; -1 s'il n'y a pas de note. */
+    float detectedBetween (const Analysis&, double start, double end);
+
     /** Cale les notes sur la gamme (à `amount` près : 1 = juste sur la note). */
     void quantise (std::vector<Note>&, int root, bool minor, bool chromatic, float amount);
     float quantisedTarget (float detected, int root, bool minor, float amount);
@@ -70,20 +82,29 @@ namespace Tuning
     /** Hauteur voulue pour une hauteur chantée à l'intérieur de la note. */
     float correctedMidi (const Note&, float detectedMidi);
 
+    // Retoucher les notes (V3, étape 2). Les notes restent triées et ne se chevauchent jamais.
+    /** Coupe la note en deux à `time` ; chaque moitié garde la correction de la note. */
+    bool splitNote (const Analysis&, std::vector<Note>&, int index, double time);
+    /** Recolle les notes choisies qui se suivent ; renvoie l'index de la première note recollée (-1 : rien). */
+    int glueNotes (const Analysis&, std::vector<Note>&, const juce::Array<int>& indices);
+    /** Déplace le début et la fin d'une note (sans chevaucher ses voisines) ; la hauteur voulue ne change pas. */
+    bool setNoteBounds (const Analysis&, std::vector<Note>&, int index, double start, double end);
+
     juce::String noteName (float midi);      // « La 4 »
 
     // Les corrections gardées dans le clip
     juce::String notesToString (const std::vector<Note>&);
     std::vector<Note> notesFromString (const juce::String&);
     std::vector<Note> getSavedNotes (const te::Clip&);
+    float getSavedGlide (const te::Clip&);
     /** Les corrections gardées dans la partie analysée, plus les notes trouvées là où il n'y en a pas. */
     std::vector<Note> mergeWithSaved (const std::vector<Note>& found, const std::vector<Note>& saved, double offset, double length);
 
     /** Fabrique le fichier accordé : tout le fichier d'origine, avec les notes corrigées. */
-    bool render (const Analysis&, const std::vector<Note>&, const juce::File& dest);
+    bool render (const Analysis&, const std::vector<Note>&, const juce::File& dest, float glideMs = defaultGlideMs);
 
     /** Rend la version accordée et la fait jouer par le clip (sans aucune correction : la prise d'origine). */
-    bool applyToClip (te::WaveAudioClip&, const Analysis&, const std::vector<Note>&);
+    bool applyToClip (te::WaveAudioClip&, const Analysis&, const std::vector<Note>&, float glideMs = defaultGlideMs);
 
     bool isTuned (const te::Clip&);
     juce::File getOriginalFile (te::Clip&);
@@ -102,6 +123,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -109,49 +131,64 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float scale) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void modifierKeysChanged (const juce::ModifierKeys&) override;
 
     bool isReady() const                            { return ready; }
     te::Clip* getClip() const                       { return clip.get(); }
     std::vector<Tuning::Note>& getNotes()           { return notes; }
     const Tuning::Analysis& getAnalysis() const     { return analysis; }
     bool hasUnappliedChanges() const                { return changed; }
+    float getGlideMs() const                        { return glideMs; }
 
     /** Les corrections pas encore appliquées le sont quand on ferme la fenêtre (pas quand on ferme la session). */
     void setApplyOnClose (bool shouldApply)         { applyOnClose = shouldApply; }
 
     // Les actions (boutons, clavier, et le test automatique)
     juce::Rectangle<float> getNoteBounds (int index) const;
+    float timeToX (double fileTime) const;
     void selectNote (int index, bool addToSelection = false);
     void selectAll();
     void clearSelection();
     const juce::Array<int>& getSelection() const    { return selection; }
     void quantiseSelection();
     void straightenSelection (float amount01);
+    void setSelectionGain (float db);
+    void setGlide (float ms);
     void transposeSelection (float semitones, bool toWholeSemitone);
     void resetSelection();
+    bool splitAt (int index, double fileTime);
+    void splitSelection();
+    bool glueSelection();
     bool apply();
     bool revert();
     void listen();
 
     juce::Slider& getAmountSlider()                 { return amountSlider; }
     juce::Slider& getStraightenSlider()             { return straightenSlider; }
+    juce::Slider& getGainSlider()                   { return gainSlider; }
+    juce::Slider& getGlideSlider()                  { return glideSlider; }
 
     std::function<void (const juce::String&)> onMessage;
 
 private:
+    enum class DragMode { none, pitch, start, end };
+    enum class Zone { none, body, start, end };
+
     void timerCallback() override;
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
     void analysisFinished();
     void setView (double start, double length);
     void markChanged();
     void updateButtons();
+    void updateSlidersFromSelection();
     void message (const juce::String&);
+    Zone zoneAt (juce::Point<float>, int& noteIndex) const;
+    void updateCursor (juce::Point<float>, juce::ModifierKeys);
 
     juce::Rectangle<int> getNotesArea() const;
     juce::Rectangle<int> getRulerArea() const;
     float midiToY (float midi) const;
     float yToMidi (float y) const;
-    float timeToX (double fileTime) const;
     double xToTime (float x) const;
     double fileTimeToEditTime (double fileTime) const;
     double editTimeToFileTime (double editTime) const;
@@ -162,6 +199,7 @@ private:
     Tuning::Region region;
     Tuning::Analysis analysis;
     std::vector<Tuning::Note> notes;
+    float glideMs = Tuning::defaultGlideMs;
 
     std::thread worker;
     std::atomic<bool> stopWorker { false }, workerDone { false };
@@ -174,12 +212,17 @@ private:
     juce::Array<int> selection;
     std::vector<float> dragStartTargets;
     float dragStartY = 0.0f;
+    double dragStartTime = 0.0;
+    DragMode dragMode = DragMode::none;
+    int dragNote = -1;
     bool dragging = false;
     float lastPlayheadX = -1.0f;
 
-    juce::TextButton quantiseButton, resetButton, revertButton, listenButton, applyButton;
+    juce::TextButton quantiseButton, resetButton, splitButton, glueButton, revertButton, listenButton, applyButton;
     juce::Slider amountSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
-                 straightenSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-    juce::Label amountLabel, straightenLabel, statusLabel;
+                 straightenSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
+                 gainSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
+                 glideSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Label amountLabel, straightenLabel, gainLabel, glideLabel, statusLabel;
     juce::ScrollBar scrollBar { false };
 };

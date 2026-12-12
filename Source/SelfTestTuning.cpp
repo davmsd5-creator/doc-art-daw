@@ -485,3 +485,378 @@ void SelfTestKit::addTuningTests (MainComponent& mc, std::vector<Step>& steps, C
         });
     });
 }
+
+//==============================================================================
+// V3, étape 2 : retoucher les notes (couper, recoller, début et fin, volume, transitions, timbre)
+//==============================================================================
+namespace
+{
+    struct RetouchState
+    {
+        te::EditItemID trackID, clipID;
+        int oldRoot = 9, renders = 0;
+        bool oldMinor = true;
+    };
+
+    /** Une piste « Retoucher test » avec ce fichier à 0 s (l'ancienne piste de test est enlevée) ; renvoie le clip. */
+    te::WaveAudioClip* makeTrackWithClip (te::Edit& edit, const juce::File& f, RetouchState& st)
+    {
+        if (auto old = te::findAudioTrackForID (edit, st.trackID))
+        {
+            edit.getUndoManager().beginNewTransaction ("Supprimer la piste");
+            Tracks::deleteTracks (edit, { old });
+        }
+
+        Tracks::NewTracks o;
+        o.type = Tracks::NewType::audioMono;
+        o.name = "Retoucher test";
+        o.inputName = "-";
+        o.outputToMaster = true;
+        auto created = Tracks::addTracks (edit, o, nullptr);
+        st.trackID = created.isEmpty() ? te::EditItemID() : created[0]->itemID;
+
+        if (auto t = te::findAudioTrackForID (edit, st.trackID))
+        {
+            if (auto c = EditHelpers::insertAudioFile (*t, f, 0_tp))
+            {
+                Lanes::placeNewClip (*t, *c);
+                st.clipID = c->itemID;
+                return c.get();
+            }
+        }
+
+        return nullptr;
+    }
+
+    /** La hauteur chantée (médiane) autour de `t` dans un fichier. */
+    float pitchAround (const juce::File& f, double t)
+    {
+        auto a = Tuning::analyseFile (f, juce::jmax (0.0, t - 0.015), 0.03);
+        std::vector<float> v;
+
+        for (auto& fr : a.frames)
+            if (fr.midi >= 0.0f)
+                v.push_back (fr.midi);
+
+        if (v.empty())
+            return -1.0f;
+
+        std::sort (v.begin(), v.end());
+        return v[v.size() / 2];
+    }
+
+    /** Une voyelle : des harmoniques de `f0` avec une résonance (formant) vers `formant` Hz. */
+    bool writeVowel (const juce::File& f, double f0, double formant, double seconds)
+    {
+        constexpr double sr = 44100.0;
+        const int pre = (int) (0.2 * sr), n = (int) (seconds * sr), total = pre + n + (int) (0.3 * sr);
+        juce::AudioBuffer<float> b (1, total);
+        b.clear();
+        std::vector<double> amps;
+
+        for (int k = 1; k * f0 < 4000.0; ++k)
+        {
+            const double d = (k * f0 - formant) / 150.0;
+            amps.push_back (0.03 + 1.0 / (1.0 + d * d));
+        }
+
+        double peak = 0.0;
+        std::vector<double> raw ((size_t) n);
+
+        for (int i = 0; i < n; ++i)
+        {
+            double v = 0.0;
+
+            for (size_t k = 0; k < amps.size(); ++k)
+                v += amps[k] * std::sin (juce::MathConstants<double>::twoPi * f0 * (double) (k + 1) * i / sr);
+
+            raw[(size_t) i] = v;
+            peak = juce::jmax (peak, std::abs (v));
+        }
+
+        const int fade = (int) (0.01 * sr);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float env = juce::jmin (1.0f, (float) juce::jmin (i, n - 1 - i) / (float) fade);
+            b.setSample (0, pre + i, (float) (0.4 * raw[(size_t) i] / peak) * env);
+        }
+
+        f.deleteFile();
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (f);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24));
+        return writer != nullptr && writer->writeFromAudioSampleBuffer (b, 0, total);
+    }
+}
+
+void SelfTestKit::addNoteEditingTests (MainComponent& mc, std::vector<Step>& steps, Check check, Info, juce::File outDir)
+{
+    auto sp = juce::Component::SafePointer<MainComponent> (&mc);
+    auto st = std::make_shared<RetouchState>();
+
+    auto track = [sp, st] { return sp != nullptr && sp->getEdit() != nullptr ? te::findAudioTrackForID (*sp->getEdit(), st->trackID) : nullptr; };
+    auto clip = [sp, st] { return sp != nullptr && sp->getEdit() != nullptr ? dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*sp->getEdit(), st->clipID)) : nullptr; };
+    auto editorReady = [sp] { return sp != nullptr && sp->getNoteEditor() != nullptr && sp->getNoteEditor()->isReady(); };
+    auto hz = [] (double v) { return juce::String (v, 1) + " Hz"; };
+    auto editor = [sp] { return sp != nullptr ? sp->getNoteEditor() : nullptr; };
+
+    /** Ouvre la fenêtre « Accorder » sur le clip de test et attend l'analyse. */
+    auto openEditor = [sp, clip, editorReady] (std::function<void (NoteEditor*)> then)
+    {
+        sp->closeNoteEditor (false);
+
+        if (auto c = clip())
+            sp->showNoteEditor (*c);
+
+        waitFor (editorReady, 20.0, [sp, then] (bool ok) { then (ok && sp != nullptr ? sp->getNoteEditor() : nullptr); });
+    };
+
+    /** Rend la piste de test et passe le fichier. */
+    auto renderTrack = [sp, st, track, outDir] (double seconds, std::function<void (juce::File)> then)
+    {
+        auto f = outDir.getChildFile ("rendu-retoucher-" + juce::String (++st->renders) + ".wav");
+        renderTracks (*sp->getEdit(), { track() }, seconds, f, [sp, f, then] (bool) { if (sp != nullptr) then (f); });
+    };
+
+    //==============================================================================
+    // r1) Une note longue : Alt + clic la coupe en deux ; la 2e moitié monte de 2 demi-tons ; on écoute
+    steps.push_back ([sp, st, check, openEditor, renderTrack, hz] (std::function<void()> next)
+    {
+        auto& edit = *sp->getEdit();
+        st->oldRoot = VocalSession::getKeyRoot (edit);
+        st->oldMinor = VocalSession::isMinor (edit);
+        VocalSession::setKey (edit, 9, true);
+
+        auto f = sp->getSessionFile().getParentDirectory().getChildFile ("Retoucher longue.wav");
+        writeVoice (f, { { 0, 0.2, 0 }, { 440, 1.2, 0.4f }, { 0, 0.4, 0 } });
+        check (makeTrackWithClip (edit, f, *st) != nullptr, "V3, étape 2 : une piste avec une note longue (La, 1,2 s)"_fr);
+
+        openEditor ([sp, check, renderTrack, hz, next] (NoteEditor* ne)
+        {
+            if (ne == nullptr || ne->getNotes().size() != 1)
+            {
+                check (false, "La fenêtre « Accorder » montre une seule note ("_fr + juce::String (ne != nullptr ? (int) ne->getNotes().size() : -1) + ")");
+                next();
+                return;
+            }
+
+            const auto b = ne->getNoteBounds (0);
+            const juce::Point<float> at { ne->timeToX (0.8), b.getCentreY() };
+            sendMouse (*ne, MouseAction::down, at, at, juce::ModifierKeys::altModifier);
+            sendMouse (*ne, MouseAction::up, at, at, juce::ModifierKeys::altModifier);
+
+            auto& n = ne->getNotes();
+            check (n.size() == 2 && std::abs (n[0].end - 0.8) < 0.01 && std::abs (n[1].start - 0.8) < 0.01
+                     && std::abs (n[0].detected - 69.0f) < 0.1f && std::abs (n[1].detected - 69.0f) < 0.1f,
+                   "Alt + clic au milieu de la note : deux notes, coupées à 0,8 s, chacune sur La ("_fr + juce::String ((int) n.size()) + " notes)");
+
+            if (n.size() != 2)
+            {
+                next();
+                return;
+            }
+
+            ne->selectNote (1, false);
+            ne->transposeSelection (2.0f, true);
+            check (n[1].target == 71.0f && std::abs (n[0].target - n[0].detected) < 0.01f, "La 2e moitié monte à Si 4, la 1re ne bouge pas"_fr);
+            check (ne->apply(), "Appliquer"_fr);
+
+            renderTrack (1.8, [sp, check, hz, next] (juce::File f)
+            {
+                const double f1 = frequencyBetween (sp->getEngine(), f, 0.35, 0.7), f2 = frequencyBetween (sp->getEngine(), f, 0.9, 1.3);
+                check (std::abs (f1 - 440.0) < 2.0 && std::abs (f2 - 493.9) < 2.5,
+                       "Rendu : 1re moitié "_fr + hz (f1) + ", 2e moitié "_fr + hz (f2) + " (440 et 493,9 attendus)");
+                next();
+            });
+        });
+    });
+
+    // r2) Glisser le début de la 2e note de 0,8 à 1 s : entre les deux, plus de correction
+    steps.push_back ([sp, check, editor, renderTrack, hz] (std::function<void()> next)
+    {
+        auto* ne = editor();
+
+        if (ne == nullptr || ne->getNotes().size() != 2)
+        {
+            check (false, "Deux notes dans la fenêtre « Accorder »"_fr);
+            next();
+            return;
+        }
+
+        const auto b = ne->getNoteBounds (1);
+        dragMouse (*ne, { b.getX() + 2.0f, b.getCentreY() }, { ne->timeToX (1.0), b.getCentreY() });
+        auto& n = ne->getNotes();
+        check (std::abs (n[1].start - 1.0) < 0.015 && std::abs (n[0].end - 0.8) < 0.01 && n[1].target == 71.0f,
+               "Glisser le bord gauche de la 2e note jusqu'à 1 s : elle commence à "_fr + juce::String (n[1].start, 3) + " s, toujours sur Si");
+
+        ne->apply();
+
+        renderTrack (1.8, [sp, check, hz, next] (juce::File f)
+        {
+            const double f1 = frequencyBetween (sp->getEngine(), f, 0.83, 0.97), f2 = frequencyBetween (sp->getEngine(), f, 1.05, 1.35);
+            check (std::abs (f1 - 440.0) < 3.0 && std::abs (f2 - 493.9) < 2.5,
+                   "Rendu : entre 0,8 et 1 s, la voix n'est plus corrigée ("_fr + hz (f1) + "), après 1 s : "_fr + hz (f2));
+            next();
+        });
+    });
+
+    // r3) Le volume d'une note : la 2e à -6 dB ; le réglage suit la note choisie ; c'est gardé dans le clip
+    steps.push_back ([sp, check, clip, editor, renderTrack, outDir] (std::function<void()> next)
+    {
+        auto* ne = editor();
+
+        if (ne == nullptr || ne->getNotes().size() != 2)
+        {
+            check (false, "Deux notes dans la fenêtre « Accorder »"_fr);
+            next();
+            return;
+        }
+
+        ne->selectNote (1, false);
+        ne->getGainSlider().setValue (-6.0, juce::sendNotificationSync);
+        auto& n = ne->getNotes();
+        check (n[1].gainDb == -6.0f && n[0].gainDb == 0.0f, "Volume de la 2e note à -6 dB, la 1re ne change pas"_fr);
+
+        ne->selectNote (0, false);
+        const bool first = ne->getGainSlider().getValue() == 0.0;
+        ne->selectNote (1, false);
+        check (first && ne->getGainSlider().getValue() == -6.0, "Le réglage de volume suit la note choisie (0 dB, puis -6 dB)"_fr);
+
+        if (auto* dw = ne->findParentComponentOfClass<juce::DialogWindow>())
+            check (saveSnapshot (*dw, outDir.getChildFile ("capture-retoucher.png")), "Capture : couper, recoller, volume, transitions (capture-retoucher.png)"_fr);
+
+        ne->apply();
+
+        renderTrack (1.8, [sp, check, clip, next] (juce::File f)
+        {
+            const float l1 = peakBetween (sp->getEngine(), f, 0.35, 0.7), l2 = peakBetween (sp->getEngine(), f, 1.05, 1.35);
+            check (l1 > 0.35f && std::abs (l2 / juce::jmax (0.001f, l1) - 0.501f) < 0.05f,
+                   "Rendu : la 2e note a deux fois moins de volume ("_fr + juce::String (l1, 3) + " puis " + juce::String (l2, 3) + ")");
+
+            auto c = clip();
+            const auto saved = c != nullptr ? Tuning::getSavedNotes (*c) : std::vector<Tuning::Note>();
+            check (saved.size() == 2 && saved[1].gainDb == -6.0f, "Le volume de la note est gardé dans le clip"_fr);
+
+            const auto old = Tuning::notesFromString ("0.2 0.8 69 69 0");
+            check (old.size() == 1 && old[0].gainDb == 0.0f, "Les corrections enregistrées avant l'étape 2 se relisent (volume 0 dB)"_fr);
+            next();
+        });
+    });
+
+    // r4) Recoller : Cmd+A puis G ; une seule note comme chantée : le clip rejoue la prise d'origine
+    steps.push_back ([check, clip, editor] (std::function<void()> next)
+    {
+        auto* ne = editor();
+
+        if (ne == nullptr || ne->getNotes().size() != 2)
+        {
+            check (false, "Deux notes dans la fenêtre « Accorder »"_fr);
+            next();
+            return;
+        }
+
+        ne->keyPressed (juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0));
+        check (ne->getSelection().size() == 2, "Cmd+A : les deux notes sont choisies"_fr);
+
+        ne->keyPressed (juce::KeyPress ('g'));
+        auto& n = ne->getNotes();
+        check (n.size() == 1 && std::abs (n[0].start - 0.2) < 0.03 && std::abs (n[0].end - 1.4) < 0.03,
+               "G : les deux notes sont recollées en une seule ("_fr + juce::String ((int) n.size()) + " note)");
+
+        ne->resetSelection();
+        ne->apply();
+        auto c = clip();
+        check (c != nullptr && ! Tuning::isTuned (*c), "Une seule note, comme chantée : le clip rejoue la prise d'origine"_fr);
+        next();
+    });
+
+    // r5) Les transitions : La puis Do chantés sans pause ; La monte à Si ; nettes (5 ms) puis douces (200 ms)
+    steps.push_back ([sp, st, check, clip, openEditor] (std::function<void()> next)
+    {
+        auto f = sp->getSessionFile().getParentDirectory().getChildFile ("Retoucher legato.wav");
+        writeVoice (f, { { 0, 0.2, 0 }, { 440, 0.5, 0.4f }, { 523.25, 0.5, 0.4f }, { 0, 0.3, 0 } }, 0.0, true);
+        makeTrackWithClip (*sp->getEdit(), f, *st);
+
+        openEditor ([check, clip, next] (NoteEditor* ne)
+        {
+            if (ne == nullptr || ne->getNotes().size() != 2)
+            {
+                check (false, "Deux notes collées dans la fenêtre (La puis Do)"_fr);
+                next();
+                return;
+            }
+
+            ne->selectNote (0, false);
+            ne->transposeSelection (2.0f, true);
+            ne->getGlideSlider().setValue (5.0, juce::sendNotificationSync);
+            ne->apply();
+            auto c = clip();
+            const auto sharp = c != nullptr ? c->getSourceFileReference().getFile() : juce::File();
+            const float s1 = pitchAround (sharp, 0.66), s2 = pitchAround (sharp, 0.74);
+
+            ne->getGlideSlider().setValue (200.0, juce::sendNotificationSync);
+            ne->apply();
+            c = clip();
+            const auto soft = c != nullptr ? c->getSourceFileReference().getFile() : juce::File();
+            const float before = pitchAround (soft, 0.60), g1 = pitchAround (soft, 0.74), g2 = pitchAround (soft, 0.77), after = pitchAround (soft, 0.82);
+
+            check (std::abs (s1 - 71.0f) < 0.15f && std::abs (s2 - 72.0f) < 0.15f,
+                   "Transitions nettes (5 ms) : Si puis Do, sans glissé ("_fr + midiText (s1) + ", " + midiText (s2) + ")");
+            check (std::abs (before - 71.0f) < 0.1f && g1 > 71.45f && g1 < 71.9f && g2 > g1 && g2 < 71.97f && std::abs (after - 72.0f) < 0.1f,
+                   "Transitions douces (200 ms) : la voix glisse de Si à Do ("_fr + midiText (before) + ", puis " + midiText (g1) + ", "
+                     + midiText (g2) + ", " + midiText (after) + ")");
+            check (c != nullptr && std::abs (Tuning::getSavedGlide (*c) - 200.0f) < 0.01f, "La durée des transitions est gardée dans le clip"_fr);
+            next();
+        });
+    });
+
+    // r6) Le timbre : une voyelle à 200 Hz avec une résonance vers 800 Hz, montée de 5 demi-tons
+    steps.push_back ([sp, st, check, clip, openEditor] (std::function<void()> next)
+    {
+        auto f = sp->getSessionFile().getParentDirectory().getChildFile ("Retoucher voyelle.wav");
+        writeVowel (f, 200.0, 800.0, 1.0);
+        makeTrackWithClip (*sp->getEdit(), f, *st);
+
+        openEditor ([sp, st, check, clip, next] (NoteEditor* ne)
+        {
+            if (ne != nullptr && ne->getNotes().size() == 1)
+            {
+                const float sungMidi = ne->getNotes()[0].detected;
+                ne->selectAll();
+                ne->transposeSelection (5.0f, false);
+                ne->apply();
+
+                auto c = clip();
+                const auto tuned = c != nullptr ? c->getSourceFileReference().getFile() : juce::File();
+                auto a = Tuning::analyseFile (tuned, 0.35, 0.7);
+                std::vector<float> v;
+
+                for (auto& fr : a.frames)
+                    if (fr.midi >= 0.0f)
+                        v.push_back (fr.midi);
+
+                std::sort (v.begin(), v.end());
+                const float pitch = v.empty() ? -1.0f : v[v.size() / 2];
+                const double f0 = 200.0 * std::pow (2.0, 5.0 / 12.0);
+                const double h3 = toneAmplitude (sp->getEngine(), tuned, 3.0 * f0, 0.4, 1.0);
+                const double h4 = toneAmplitude (sp->getEngine(), tuned, 4.0 * f0, 0.4, 1.0);
+
+                check (std::abs (pitch - (sungMidi + 5.0f)) < 0.1f, "+5 demi-tons : la voyelle monte de 200 à 267 Hz ("_fr + midiText (pitch) + ")");
+                check (h3 > 1.5 * h4, "Le timbre est gardé : la résonance reste vers 800 Hz (harmonique à 801 Hz : "_fr
+                                      + juce::String (h3, 3) + ", à 1068 Hz : "_fr + juce::String (h4, 3) + ")");
+            }
+            else
+            {
+                check (false, "Une seule note pour la voyelle"_fr);
+            }
+
+            sp->closeNoteEditor (false);
+            auto& edit = *sp->getEdit();
+            VocalSession::setKey (edit, st->oldRoot, st->oldMinor);
+            edit.getUndoManager().beginNewTransaction ("Supprimer la piste");
+            Tracks::deleteTracks (edit, { te::findAudioTrackForID (edit, st->trackID) });
+            next();
+        });
+    });
+}

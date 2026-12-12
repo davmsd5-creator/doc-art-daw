@@ -2099,6 +2099,11 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                  [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                  [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // V3, étape 2 : retoucher les notes
+    SelfTestKit::addNoteEditingTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {

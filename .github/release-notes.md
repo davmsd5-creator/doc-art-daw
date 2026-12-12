@@ -1,33 +1,27 @@
-## DOC ART STUDIO - studio voix - V3 « Accorder », étape 1 : voir et corriger les notes
+## DOC ART STUDIO - studio voix - V3 « Accorder », étape 2 : retoucher les notes
 
-La fenêtre **Accorder**, façon VariAudio de Cubase : la justesse de ta voix, note par note.
+Dans la fenêtre **Accorder** (double-clic sur un clip de voix, ou Alt+A), tu peux maintenant retoucher les notes elles-mêmes.
 
-### L'ouvrir
-- **Double-clic sur un clip de voix**, ou choisis le clip puis **Alt+A**, ou **clic droit sur le clip > Accorder la prise...**
-- La prise est analysée (quelques secondes pour une longue prise : la fenêtre reste utilisable pendant ce temps).
+### Couper et recoller
+- **Alt + clic** sur une note : elle est coupée en deux à cet endroit (chaque moitié se corrige à part).
+- **Couper** : coupe les notes choisies au curseur de lecture (ou en leur milieu).
+- **Recoller** (ou **G**) : les notes choisies qui se suivent redeviennent une seule note. Maj + clic pour en choisir plusieurs, Cmd+A pour toutes.
 
-### Ce qu'on voit
-- Les **notes** chantées, sur une grille de piano (les notes de la gamme de la session sont plus claires, la tonique en or).
-- En gris, la **hauteur chantée** (avec le vibrato) ; en or, la **hauteur corrigée**.
-- La règle en haut donne le temps du morceau : un clic dedans place la tête de lecture.
-- **Molette** : avancer dans la prise ; **Cmd + molette** (ou pincer sur le trackpad) : zoom.
+### Début et fin d'une note
+- Approche la souris du **bord gauche ou droit** d'une note (le curseur devient ↔) et glisse : la note commence ou finit plus tôt ou plus tard. La correction s'applique sur la nouvelle durée ; ce qui sort de la note n'est plus corrigé.
 
-### Corriger
-- **Glisser une note** vers le haut ou le bas : elle tombe juste sur le demi-ton. Avec **Alt** : au cent près.
-- **Flèches haut / bas** : un demi-ton (Alt + flèche : 10 cents). **Double-clic** sur une note : sur la gamme.
-- **Caler sur la gamme** : les notes choisies (ou toutes) vont sur la note la plus proche de la gamme de la session ; **Intensité du calage** : 100 % = juste sur la note, 50 % = à mi-chemin (plus naturel).
-- **Lisser le vibrato** : de 0 % (vibrato intact) à 100 % (note toute droite), sur les notes choisies (ou toutes).
-- **Comme chanté** : remet les notes choisies (ou toutes) comme elles ont été chantées. Suppr fait pareil.
-- Choisir plusieurs notes : Maj + clic ; toutes : Cmd+A.
+### Le volume de chaque note
+- **Volume** (-24 à +12 dB) : pour les notes choisies (ou toutes). Le réglage suit la note choisie ; la couleur de la note s'éclaircit ou s'assombrit.
 
-### Entendre et garder
-- **Écouter** : applique les corrections et joue à partir de la note choisie. La barre d'espace marche aussi dans la fenêtre.
-- **Appliquer à la prise** (ou Entrée) : DOC ART STUDIO fabrique une version accordée de la prise (dans le dossier Audio de la session) et le clip la joue. **Le fichier d'origine n'est jamais touché.** Cmd+Z pour revenir.
-- Fermer la fenêtre applique ce qui ne l'est pas encore.
-- Un clip accordé porte la marque « accordée » ; ses corrections restent dans la session : rouvre la fenêtre pour les changer.
-- **Prise d'origine** (dans la fenêtre, ou clic droit sur le clip) : le clip rejoue la prise telle qu'elle a été chantée.
+### Les transitions
+- **Transitions** (5 à 200 ms) : le passage d'une note corrigée à la suivante. Court = net (comme un saut de note), long = doux et glissé. Double-clic : 20 ms (naturel).
 
-Tout ce qu'il y avait avant est toujours là : la V1 (enregistrer, prises, pistes, éditer, console, exporter) et la V2 (DOC ART Voix, DOC ART Justesse, mes réglages).
+### Le timbre gardé
+- Nouveau moteur de rendu (PSOLA) : la hauteur est changée période par période. Le timbre de ta voix reste le même, même quand tu montes ou descends une note de plusieurs demi-tons (plus d'effet « voix de souris »).
+- Hors des notes corrigées, le son reste identique à l'original.
+
+### Toujours là (étape 1)
+Glisser une note (Alt : au cent), flèches haut / bas, double-clic : sur la gamme, Caler sur la gamme, Lisser le vibrato, Écouter, Appliquer à la prise (le fichier d'origine n'est jamais touché, Cmd+Z pour revenir), Prise d'origine. Et tout ce qu'il y avait avant : la V1 (enregistrer, prises, pistes, éditer, console, exporter) et la V2 (DOC ART Voix, DOC ART Justesse, mes réglages).
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

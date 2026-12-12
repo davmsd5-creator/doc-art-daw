@@ -35,6 +35,9 @@ namespace SelfTestKit
     /** V3, étape 1 : accorder (l'éditeur de notes). */
     void addTuningTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V3, étape 2 : retoucher les notes (couper, recoller, début et fin, volume, transitions, timbre). */
+    void addNoteEditingTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {
@@ -202,14 +205,29 @@ namespace SelfTestKit
         juce::AudioBuffer<float> buffer ((int) reader->numChannels, (int) (s2 - s1));
         reader->read (&buffer, 0, (int) (s2 - s1), s1, true, true);
 
+        // Les passages par zéro (en montant), placés au plus juste entre deux échantillons : du premier au dernier
         int crossings = 0;
+        double first = -1.0, last = -1.0;
         auto* d = buffer.getReadPointer (0);
 
         for (int i = 1; i < buffer.getNumSamples(); ++i)
+        {
             if (d[i - 1] < 0.0f && d[i] >= 0.0f)
-                ++crossings;
+            {
+                const double at = (double) (i - 1) + (double) (-d[i - 1]) / (double) (d[i] - d[i - 1]);
 
-        return crossings / ((double) (s2 - s1) / reader->sampleRate);
+                if (first < 0.0)
+                    first = at;
+
+                last = at;
+                ++crossings;
+            }
+        }
+
+        if (crossings < 2 || last <= first)
+            return crossings / ((double) (s2 - s1) / reader->sampleRate);
+
+        return (double) (crossings - 1) / ((last - first) / reader->sampleRate);
     }
 
     inline bool saveSnapshot (juce::Component& c, const juce::File& file)

@@ -4,7 +4,8 @@
 namespace Tuning
 {
 
-static const juce::Identifier originalSourceID ("docartOriginalSource"), tuningNotesID ("docartTuningNotes");
+static const juce::Identifier originalSourceID ("docartOriginalSource"), tuningNotesID ("docartTuningNotes"),
+                              tuningGlideID ("docartTuningGlide");
 
 juce::String noteName (float midi)
 {
@@ -19,6 +20,11 @@ static float median (std::vector<float> v)
 
     std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
     return v[v.size() / 2];
+}
+
+static void sortNotes (std::vector<Note>& notes)
+{
+    std::sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
 }
 
 //==============================================================================
@@ -202,15 +208,16 @@ Analysis analyseFile (const juce::File& file, double offset, double length, cons
         a.frames.push_back (f);
     }
 
-    // Une mesure isolée qui saute de plus d'une demi-octave par rapport à ses deux voisines est une erreur
+    // Une mesure isolée qui saute de plus d'une demi-octave par rapport à ses deux voisines est une erreur ;
+    // une seule mesure manquante au milieu d'une note est bouchée
     for (size_t i = 1; i + 1 < a.frames.size(); ++i)
     {
         auto& f = a.frames[i];
         const auto& p = a.frames[i - 1];
         const auto& n = a.frames[i + 1];
 
-        if (f.midi >= 0.0f && p.midi >= 0.0f && n.midi >= 0.0f
-             && std::abs (f.midi - p.midi) > 6.0f && std::abs (f.midi - n.midi) > 6.0f)
+        if (p.midi >= 0.0f && n.midi >= 0.0f && std::abs (p.midi - n.midi) < 1.0f
+             && (f.midi < 0.0f || (std::abs (f.midi - p.midi) > 6.0f && std::abs (f.midi - n.midi) > 6.0f)))
             f.midi = 0.5f * (p.midi + n.midi);
     }
 
@@ -293,6 +300,19 @@ std::vector<Note> segment (const std::vector<Frame>& frames)
     return notes;
 }
 
+float detectedBetween (const Analysis& a, double start, double end)
+{
+    std::vector<float> values;
+    const int k0 = juce::jmax (0, (int) std::ceil ((start - a.offset) / frameSeconds - 0.5));
+    const int k1 = juce::jmin ((int) a.frames.size(), (int) std::ceil ((end - a.offset) / frameSeconds - 0.5));
+
+    for (int k = k0; k < k1; ++k)
+        if (a.frames[(size_t) k].midi >= 0.0f)
+            values.push_back (a.frames[(size_t) k].midi);
+
+    return values.empty() ? -1.0f : median (values);
+}
+
 float quantisedTarget (float detected, int root, bool minor, float amount)
 {
     const int target = PitchCorrectPlugin::nearestNoteInScale (detected, root, minor ? PitchCorrectPlugin::minor : PitchCorrectPlugin::major);
@@ -319,13 +339,116 @@ float correctedMidi (const Note& n, float detectedMidi)
 }
 
 //==============================================================================
+// Retoucher les notes
+//==============================================================================
+bool splitNote (const Analysis& a, std::vector<Note>& notes, int index, double time)
+{
+    if (! juce::isPositiveAndBelow (index, (int) notes.size()))
+        return false;
+
+    const auto n = notes[(size_t) index];
+
+    if (time < n.start + minNoteSeconds || time > n.end - minNoteSeconds)
+        return false;
+
+    const float offset = n.target - n.detected;
+    Note left = n, right = n;
+    left.end = time;
+    right.start = time;
+
+    for (auto* part : { &left, &right })
+    {
+        const float d = detectedBetween (a, part->start, part->end);
+
+        if (d >= 0.0f)
+            part->detected = d;
+
+        part->target = part->detected + offset;
+    }
+
+    notes[(size_t) index] = left;
+    notes.insert (notes.begin() + index + 1, right);
+    return true;
+}
+
+int glueNotes (const Analysis& a, std::vector<Note>& notes, const juce::Array<int>& indices)
+{
+    auto sorted = indices;
+    sorted.sort();
+
+    for (int i = sorted.size(); --i >= 0;)
+        if (! juce::isPositiveAndBelow (sorted[i], (int) notes.size()) || (i > 0 && sorted[i] == sorted[i - 1]))
+            sorted.remove (i);
+
+    if (sorted.size() < 2)
+        return -1;
+
+    // Seules les notes choisies qui se suivent dans la liste sont recollées (par groupes)
+    int firstGlued = -1;
+
+    for (int g = sorted.size() - 1; g > 0;)
+    {
+        int lo = g;
+
+        while (lo > 0 && sorted[lo - 1] == sorted[lo] - 1)
+            --lo;
+
+        if (lo < g)
+        {
+            const int first = sorted[lo], last = sorted[g];
+            auto merged = notes[(size_t) first];
+            merged.end = notes[(size_t) last].end;
+            const float offset = merged.target - merged.detected;
+            const float d = detectedBetween (a, merged.start, merged.end);
+
+            if (d >= 0.0f)
+                merged.detected = d;
+
+            merged.target = merged.detected + offset;
+            notes.erase (notes.begin() + first + 1, notes.begin() + last + 1);
+            notes[(size_t) first] = merged;
+            firstGlued = first;
+        }
+
+        g = lo - 1;
+    }
+
+    return firstGlued;
+}
+
+bool setNoteBounds (const Analysis& a, std::vector<Note>& notes, int index, double start, double end)
+{
+    if (! juce::isPositiveAndBelow (index, (int) notes.size()))
+        return false;
+
+    const double lo = index > 0 ? notes[(size_t) index - 1].end : a.offset;
+    const double hi = index + 1 < (int) notes.size() ? notes[(size_t) index + 1].start : a.offset + a.length;
+
+    if (hi - lo < minNoteSeconds)
+        return false;
+
+    auto& n = notes[(size_t) index];
+    start = juce::jlimit (lo, hi - minNoteSeconds, start);
+    end = juce::jlimit (start + minNoteSeconds, hi, end);
+
+    n.start = start;
+    n.end = end;
+    const float d = detectedBetween (a, start, end);
+
+    if (d >= 0.0f)
+        n.detected = d;
+
+    return true;
+}
+
+//==============================================================================
 juce::String notesToString (const std::vector<Note>& notes)
 {
     juce::StringArray parts;
 
     for (auto& n : notes)
         parts.add (juce::String (n.start, 4) + " " + juce::String (n.end, 4) + " " + juce::String (n.detected, 4)
-                   + " " + juce::String (n.target, 4) + " " + juce::String (n.straighten, 3));
+                   + " " + juce::String (n.target, 4) + " " + juce::String (n.straighten, 3) + " " + juce::String (n.gainDb, 2));
 
     return parts.joinIntoString (";");
 }
@@ -347,18 +470,30 @@ std::vector<Note> notesFromString (const juce::String& text)
         n.detected = v[2].getFloatValue();
         n.target = v[3].getFloatValue();
         n.straighten = juce::jlimit (0.0f, 1.0f, v[4].getFloatValue());
+        n.gainDb = v.size() > 5 ? juce::jlimit (-60.0f, 24.0f, v[5].getFloatValue()) : 0.0f;
 
         if (n.end > n.start)
             notes.push_back (n);
     }
 
-    std::sort (notes.begin(), notes.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
+    sortNotes (notes);
+
+    // Jamais de chevauchement
+    for (size_t i = 1; i < notes.size(); ++i)
+        notes[i].start = juce::jmax (notes[i].start, notes[i - 1].end);
+
+    notes.erase (std::remove_if (notes.begin(), notes.end(), [] (const Note& n) { return n.end - n.start < 0.001; }), notes.end());
     return notes;
 }
 
 std::vector<Note> getSavedNotes (const te::Clip& c)
 {
     return notesFromString (c.state.getProperty (tuningNotesID).toString());
+}
+
+float getSavedGlide (const te::Clip& c)
+{
+    return juce::jlimit (minGlideMs, maxGlideMs, (float) (double) c.state.getProperty (tuningGlideID, (double) defaultGlideMs));
 }
 
 std::vector<Note> mergeWithSaved (const std::vector<Note>& found, const std::vector<Note>& saved, double offset, double length)
@@ -382,12 +517,183 @@ std::vector<Note> mergeWithSaved (const std::vector<Note>& found, const std::vec
             result.push_back (f);
     }
 
-    std::sort (result.begin(), result.end(), [] (const Note& a, const Note& b) { return a.start < b.start; });
+    sortNotes (result);
     return result;
 }
 
 //==============================================================================
-bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::File& dest)
+// Le rendu
+//==============================================================================
+namespace
+{
+    /** Lissage sans retard et de longueur finie : deux moyennes glissantes centrées de ±halfWidth.
+        Au-delà de ±2 halfWidth d'un changement, la valeur reste exactement la même. */
+    void boxSmooth (std::vector<float>& v, int halfWidth)
+    {
+        if (halfWidth < 1 || v.size() < 2)
+            return;
+
+        const int n = (int) v.size();
+        std::vector<double> sums ((size_t) n + 1, 0.0);
+
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            for (int i = 0; i < n; ++i)
+                sums[(size_t) i + 1] = sums[(size_t) i] + (double) v[(size_t) i];
+
+            for (int i = 0; i < n; ++i)
+            {
+                const int lo = juce::jmax (0, i - halfWidth), hi = juce::jmin (n - 1, i + halfWidth);
+                const double s = sums[(size_t) hi + 1] - sums[(size_t) lo];
+                v[(size_t) i] = s == 0.0 ? 0.0f : (float) (s / (double) (hi - lo + 1));
+            }
+        }
+    }
+
+    struct Mark
+    {
+        int pos;
+        bool voiced;
+    };
+
+    struct Grain
+    {
+        double at;          // où le grain est posé dans la sortie
+        int mark;           // le centre du grain dans l'entrée
+        int halfLength;
+    };
+
+    /** Les repères de la voix (un par période, sur le pic de la fondamentale) ; toutes les 10 ms hors de la voix. */
+    std::vector<Mark> findMarks (const std::vector<float>& lowpassed, const std::vector<float>& period, int a0, int a1, int unvoicedStep)
+    {
+        std::vector<Mark> marks;
+
+        auto argmax = [&lowpassed] (int lo, int hi)
+        {
+            int best = lo;
+
+            for (int k = lo + 1; k < hi; ++k)
+                if (lowpassed[(size_t) k] > lowpassed[(size_t) best])
+                    best = k;
+
+            return best;
+        };
+
+        int i = a0;
+
+        while (i < a1)
+        {
+            if (period[(size_t) i] <= 0.0f)
+            {
+                marks.push_back ({ i, false });
+                int next = juce::jmin (a1, i + unvoicedStep);
+
+                for (int k = i + 1; k < next; ++k)
+                {
+                    if (period[(size_t) k] > 0.0f)
+                    {
+                        next = k;
+                        break;
+                    }
+                }
+
+                i = next;
+                continue;
+            }
+
+            float lastPeriod = juce::jmax (16.0f, period[(size_t) i]);
+            int m = argmax (i, juce::jmin (a1, i + (int) lastPeriod));
+            marks.push_back ({ m, true });
+            int resume = a1;
+
+            for (;;)
+            {
+                const float p = period[(size_t) m];
+
+                if (p <= 0.0f)
+                {
+                    resume = m + juce::roundToInt (lastPeriod);
+                    break;
+                }
+
+                lastPeriod = p;
+                const int predicted = m + juce::roundToInt (p);
+
+                if (predicted >= a1)
+                {
+                    resume = a1;
+                    break;
+                }
+
+                if (period[(size_t) predicted] <= 0.0f)
+                {
+                    resume = predicted;
+                    break;
+                }
+
+                const int quarter = juce::jmax (1, juce::roundToInt (0.25f * p));
+                const int next = argmax (juce::jmax (m + quarter, predicted - quarter), juce::jmin (a1, predicted + quarter + 1));
+                marks.push_back ({ next, true });
+                m = next;
+            }
+
+            i = juce::jmax (resume, m + 1);
+        }
+
+        return marks;
+    }
+
+    /** Où poser les grains : avec la nouvelle période (hauteur changée), au même rythme (durée gardée).
+        Dans les transitions, la période voulue est donnée directement (`glidePitch`, pondérée par `zone`). */
+    std::vector<Grain> planGrains (const std::vector<Mark>& marks, const std::vector<float>& shift,
+                                   const std::vector<float>& zone, const std::vector<float>& glidePitch,
+                                   double sr, int a1, int unvoicedStep)
+    {
+        std::vector<Grain> plan;
+
+        if (marks.empty())
+            return plan;
+
+        double at = marks.front().pos;
+        size_t j = 0;
+
+        while (at < (double) a1)
+        {
+            while (j + 1 < marks.size() && std::abs ((double) marks[j + 1].pos - at) <= std::abs ((double) marks[j].pos - at))
+                ++j;
+
+            const int spacing = j + 1 < marks.size() ? marks[j + 1].pos - marks[j].pos
+                                                     : (j > 0 ? marks[j].pos - marks[j - 1].pos : unvoicedStep);
+            const int p = juce::jmax (1, spacing);
+            const auto i = (size_t) juce::jlimit (0, (int) shift.size() - 1, (int) at);
+
+            // Hors de la voix et sans décalage, le grain reprend exactement sa place : le son redevient identique
+            if (shift[i] == 0.0f && ! marks[j].voiced)
+                at = (double) marks[j].pos;
+
+            plan.push_back ({ at, marks[j].pos, juce::jlimit (16, 4096, p) });
+
+            double step = (double) p;
+
+            if (marks[j].voiced)
+            {
+                step = (double) p / std::exp2 ((double) shift[i] / 12.0);
+
+                if (zone[i] > 0.0f)
+                {
+                    const double wanted = sr / (440.0 * std::exp2 (((double) glidePitch[i] - 69.0) / 12.0));
+                    step += ((double) zone[i]) * (wanted - step);
+                }
+            }
+
+            at += juce::jmax (1.0, step);
+        }
+
+        return plan;
+    }
+}
+
+bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::File& dest, float glideMs)
 {
     if (! a.ok)
         return false;
@@ -404,7 +710,7 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
     const int numChannels = (int) juce::jmax (1u, reader->numChannels);
 
     auto notes = notesIn;
-    std::sort (notes.begin(), notes.end(), [] (const Note& x, const Note& y) { return x.start < y.start; });
+    sortNotes (notes);
 
     dest.deleteFile();
     std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (dest);
@@ -438,8 +744,9 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
         return true;
     };
 
-    const auto segStart = juce::jlimit ((juce::int64) 0, total, (juce::int64) ((a.offset - 0.1) * sr));
-    const auto segEnd = juce::jlimit (segStart, total, (juce::int64) ((a.offset + a.length + 0.6) * sr));
+    const double glide = juce::jlimit ((double) minGlideMs, (double) maxGlideMs, (double) glideMs) * 0.001;
+    const auto segStart = juce::jlimit ((juce::int64) 0, total, (juce::int64) ((a.offset - glide - 0.15) * sr));
+    const auto segEnd = juce::jlimit (segStart, total, (juce::int64) ((a.offset + a.length + glide + 0.15) * sr));
     const int segLen = (int) (segEnd - segStart);
 
     if (! copyRange (0, segStart))
@@ -449,130 +756,221 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
     {
         juce::AudioBuffer<float> in (numChannels, segLen), out (numChannels, segLen);
         reader->read (&in, 0, segLen, segStart, true, true);
+        out.makeCopyOf (in);
 
-        // Le décalage voulu (en demi-tons) et la période de la voix, mesure par mesure...
+        // 1) Échantillon par échantillon : le décalage de la note, le lissage du vibrato, le volume, la hauteur chantée
+        std::vector<float> noteShift ((size_t) segLen, 0.0f), fineShift ((size_t) segLen, 0.0f),
+                           gainDb ((size_t) segLen, 0.0f), period ((size_t) segLen, 0.0f), sung ((size_t) segLen, -1.0f);
         const int numFrames = (int) a.frames.size();
-        std::vector<float> frameShift ((size_t) numFrames, 0.0f), framePeriod ((size_t) numFrames, 0.0f);
         size_t ni = 0;
-
-        for (int k = 0; k < numFrames; ++k)
-        {
-            const auto& f = a.frames[(size_t) k];
-
-            while (ni < notes.size() && notes[ni].end <= f.time)
-                ++ni;
-
-            if (ni < notes.size() && f.time >= notes[ni].start)
-            {
-                const auto& n = notes[ni];
-                const float d = f.midi >= 0.0f ? f.midi : n.detected;
-                frameShift[(size_t) k] = correctedMidi (n, d) - d;
-            }
-
-            if (f.midi >= 0.0f)
-                framePeriod[(size_t) k] = (float) (sr / (440.0 * std::pow (2.0, (f.midi - 69.0) / 12.0)));
-        }
-
-        // ... puis échantillon par échantillon (le décalage glisse en 5 ms d'une note à l'autre)
-        std::vector<float> shift ((size_t) segLen, 0.0f), period ((size_t) segLen, 0.0f);
-        float smooth = 0.0f;
-        const float smoothCoeff = std::exp (-1.0f / (0.005f * (float) sr));
 
         for (int i = 0; i < segLen; ++i)
         {
             const double t = (double) (segStart + i) / sr;
             const int k = (int) std::floor ((t - a.offset) / frameSeconds + 0.5);
-            float target = 0.0f;
+            const float midi = (k >= 0 && k < numFrames) ? a.frames[(size_t) k].midi : -1.0f;
 
-            if (k >= 0 && k < numFrames)
+            while (ni < notes.size() && notes[ni].end <= t)
+                ++ni;
+
+            if (ni < notes.size() && t >= notes[ni].start)
             {
-                target = frameShift[(size_t) k];
-                period[(size_t) i] = framePeriod[(size_t) k];
+                const auto& n = notes[ni];
+                noteShift[(size_t) i] = n.target - n.detected;
+                gainDb[(size_t) i] = n.gainDb;
+
+                if (midi >= 0.0f)
+                    fineShift[(size_t) i] = -n.straighten * (midi - n.detected);
             }
 
-            smooth = smoothCoeff * smooth + (1.0f - smoothCoeff) * target;
+            sung[(size_t) i] = midi;
 
-            if (target == 0.0f && std::abs (smooth) < 1.0e-4f)
-                smooth = 0.0f;
-
-            shift[(size_t) i] = smooth;
+            if (midi >= 0.0f)
+                period[(size_t) i] = (float) (sr / (440.0 * std::pow (2.0, (midi - 69.0) / 12.0)));
         }
 
-        // Changement de hauteur par recollage au rythme de la voix : on lit plus vite (plus aigu) ou plus
-        // lentement (plus grave), et quand la lecture prend trop d'avance ou de retard, on saute d'un nombre
-        // entier de périodes (fondu d'une période). Sans correction, le son est recopié à l'identique.
-        const double maxDrift = 0.020 * sr, jumpMin = 0.015 * sr;
-        const int realignLength = juce::roundToInt (0.005 * sr);
+        // Sans à-coup : 5 ms pour le passage d'une correction à l'autre, 10 ms pour le lissage du vibrato
+        boxSmooth (noteShift, juce::roundToInt (0.005 * sr * 0.25));
+        boxSmooth (fineShift, juce::roundToInt (0.010 * sr * 0.25));
+        boxSmooth (gainDb, juce::roundToInt (0.006 * sr * 0.25));
 
-        for (int ch = 0; ch < numChannels; ++ch)
+        std::vector<float> shift ((size_t) segLen, 0.0f);
+
+        for (int i = 0; i < segLen; ++i)
+            shift[(size_t) i] = noteShift[(size_t) i] + fineShift[(size_t) i];
+
+        // 2) Transitions : entre deux notes qui se suivent (dont au moins une est corrigée), la hauteur corrigée
+        //    passe de l'une à l'autre en douceur, sur la durée choisie, centrée sur la limite entre les notes
+        std::vector<float> zone ((size_t) segLen, 0.0f), glidePitch ((size_t) segLen, 0.0f);
         {
-            const float* x = in.getReadPointer (ch);
-            float* y = out.getWritePointer (ch);
+            bool anyZone = false;
 
-            auto readAt = [x, segLen] (double pos)
+            for (size_t n = 0; n + 1 < notes.size(); ++n)
             {
-                const auto i0 = (int) std::floor (pos);
-                const float f = (float) (pos - (double) i0);
-                auto at = [x, segLen] (int k) { return k < 0 || k >= segLen ? 0.0f : x[k]; };
+                const auto& x = notes[n];
+                const auto& y = notes[n + 1];
 
-                if (f == 0.0f)
-                    return at (i0);
+                if (y.start - x.end > 0.030 || ! (x.isPitchCorrected() || y.isPitchCorrected()))
+                    continue;
 
-                const float y0 = at (i0 - 1), y1 = at (i0), y2 = at (i0 + 1), y3 = at (i0 + 2);
-                const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
-                return ((c3 * f + c2) * f + c1) * f + y1;
-            };
+                const double join = 0.5 * (x.end + y.start);
+                const double half = juce::jmin (glide * 0.5, 0.5 * (x.end - x.start), 0.5 * (y.end - y.start));
+                const int z0 = juce::jmax (0, (int) ((join - half - (double) segStart / sr) * sr));
+                const int z1 = juce::jmin (segLen, (int) ((join + half - (double) segStart / sr) * sr));
 
-            double r = 0.0, rB = 0.0;
-            bool fading = false;
-            float fade = 0.0f, fadeStep = 0.0f;
+                for (int i = z0; i < z1; ++i)
+                    zone[(size_t) i] = 1.0f;
 
-            for (int i = 0; i < segLen; ++i)
+                anyZone = anyZone || z1 > z0;
+            }
+
+            if (anyZone)
             {
-                const double ratio = std::exp2 ((double) shift[(size_t) i] / 12.0);
-                float v = readAt (r);
+                boxSmooth (zone, juce::roundToInt (0.003 * sr * 0.25));
 
-                if (fading)
+                // La hauteur corrigée (la hauteur chantée est tenue là où elle manque), puis lissée
+                std::vector<float> corrected ((size_t) segLen, 0.0f);
+                float held = -1.0f;
+
+                for (int i = 0; i < segLen; ++i)
                 {
-                    v = (1.0f - fade) * v + fade * readAt (rB);
-                    rB += ratio;
+                    if (sung[(size_t) i] >= 0.0f)
+                    {
+                        held = sung[(size_t) i];
+                        break;
+                    }
                 }
 
-                y[i] = v;
-                r += ratio;
-
-                if (fading)
+                for (int i = 0; i < segLen; ++i)
                 {
-                    fade += fadeStep;
+                    if (sung[(size_t) i] >= 0.0f)
+                        held = sung[(size_t) i];
 
-                    if (fade >= 1.0f)
+                    corrected[(size_t) i] = (held >= 0.0f ? held : 0.0f) + shift[(size_t) i];
+                }
+
+                glidePitch = corrected;
+                boxSmooth (glidePitch, juce::jmax (1, juce::roundToInt (glide * sr * 0.25)));
+
+                for (int i = 0; i < segLen; ++i)
+                    if (zone[(size_t) i] > 0.0f)
+                        shift[(size_t) i] += zone[(size_t) i] * (glidePitch[(size_t) i] - corrected[(size_t) i]);
+            }
+        }
+
+        // 3) Les passages à changer de hauteur (avec 10 ms de marge ; deux passages proches n'en font qu'un)
+        const int margin = juce::roundToInt (0.010 * sr), mergeGap = juce::roundToInt (0.030 * sr);
+        std::vector<std::pair<int, int>> regions;
+
+        for (int i = 0; i < segLen;)
+        {
+            if (shift[(size_t) i] == 0.0f)
+            {
+                ++i;
+                continue;
+            }
+
+            int j = i;
+
+            while (j < segLen && shift[(size_t) j] != 0.0f)
+                ++j;
+
+            // On continue jusqu'à la fin de la phrase chantée : le retour au son d'origine se fait hors de la voix
+            while (j < segLen && period[(size_t) j] > 0.0f)
+                ++j;
+
+            const int r0 = juce::jmax (0, i - margin), r1 = juce::jmin (segLen, j + margin);
+
+            if (! regions.empty() && r0 - regions.back().second < mergeGap)
+                regions.back().second = r1;
+            else
+                regions.push_back ({ r0, r1 });
+
+            i = j;
+        }
+
+        if (! regions.empty())
+        {
+            // La fondamentale, pour poser les repères toujours au même endroit de chaque période (filtre aller-retour)
+            std::vector<float> lowpassed ((size_t) segLen, 0.0f);
+
+            for (int ch = 0; ch < numChannels; ++ch)
+                for (int i = 0; i < segLen; ++i)
+                    lowpassed[(size_t) i] += in.getSample (ch, i);
+
+            {
+                juce::IIRFilter f1, f2;
+                const auto c = juce::IIRCoefficients::makeLowPass (sr, 1200.0, 0.707);
+                f1.setCoefficients (c);
+                f2.setCoefficients (c);
+
+                for (auto& v : lowpassed)
+                    v = f1.processSingleSampleRaw (v);
+
+                for (size_t i = lowpassed.size(); i-- > 0;)
+                    lowpassed[i] = f2.processSingleSampleRaw (lowpassed[i]);
+            }
+
+            const int unvoicedStep = juce::roundToInt (0.010 * sr);
+            const int context = juce::roundToInt (0.050 * sr);
+            const int crossfade = juce::roundToInt (0.010 * sr);
+
+            for (auto [r0, r1] : regions)
+            {
+                const int a0 = juce::jmax (0, r0 - context), a1 = juce::jmin (segLen, r1 + context);
+                const auto marks = findMarks (lowpassed, period, a0, a1, unvoicedStep);
+                const auto plan = planGrains (marks, shift, zone, glidePitch, sr, a1, unvoicedStep);
+                const int len = r1 - r0;
+                std::vector<float> acc ((size_t) len), weight ((size_t) len);
+
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    const float* x = in.getReadPointer (ch);
+                    std::fill (acc.begin(), acc.end(), 0.0f);
+                    std::fill (weight.begin(), weight.end(), 0.0f);
+
+                    for (auto& g : plan)
                     {
-                        fading = false;
-                        r = rB;
+                        const int nLo = juce::jmax (r0, (int) std::ceil (g.at - g.halfLength));
+                        const int nHi = juce::jmin (r1 - 1, (int) std::floor (g.at + g.halfLength));
+                        const double scale = juce::MathConstants<double>::pi / (double) g.halfLength;
+
+                        for (int n = nLo; n <= nHi; ++n)
+                        {
+                            const double d = (double) n - g.at;
+                            const float w = 0.5f * (1.0f + (float) std::cos (d * scale));
+                            const double src = (double) g.mark + d;
+                            const int s0 = (int) std::floor (src);
+                            const float fr = (float) (src - (double) s0);
+                            const float v0 = (s0 >= 0 && s0 < segLen) ? x[s0] : 0.0f;
+                            const float v1 = (fr > 0.0f && s0 + 1 >= 0 && s0 + 1 < segLen) ? x[s0 + 1] : 0.0f;
+                            acc[(size_t) (n - r0)] += w * (v0 + (v1 - v0) * fr);
+                            weight[(size_t) (n - r0)] += w;
+                        }
                     }
 
-                    continue;
-                }
+                    float* y = out.getWritePointer (ch);
 
-                const double drift = (double) (i + 1) - r;      // > 0 : la lecture est en retard ; < 0 : en avance
-                const double p = (double) period[(size_t) i];
+                    for (int n = r0; n < r1; ++n)
+                    {
+                        const auto k = (size_t) (n - r0);
+                        const float wet = weight[k] > 0.0f ? acc[k] / juce::jmax (0.5f, weight[k]) : x[n];
+                        const float fade = juce::jlimit (0.0f, 1.0f, (float) juce::jmin (n - r0, r1 - 1 - n) / (float) crossfade);
+                        y[n] = x[n] + (wet - x[n]) * fade;
+                    }
+                }
+            }
+        }
 
-                if (std::abs (drift) > maxDrift)
-                {
-                    const double jump = p > 0.0 ? std::ceil (jumpMin / p) * p : jumpMin;
-                    rB = drift > 0.0 ? r + jump : r - jump;
-                    fadeStep = 1.0f / (float) (p > 0.0 ? juce::jlimit (64, 2048, juce::roundToInt (p)) : 256);
-                    fade = 0.0f;
-                    fading = true;
-                }
-                else if (p == 0.0 && shift[(size_t) i] == 0.0f && std::abs (drift) >= 0.001)
-                {
-                    // Hors des notes corrigées, sur un passage sans voix : on se recale exactement
-                    rB = (double) (i + 1);
-                    fadeStep = 1.0f / (float) realignLength;
-                    fade = 0.0f;
-                    fading = true;
-                }
+        // 4) Le volume de chaque note
+        for (int i = 0; i < segLen; ++i)
+        {
+            if (gainDb[(size_t) i] != 0.0f)
+            {
+                const float g = juce::Decibels::decibelsToGain (gainDb[(size_t) i], -100.0f);
+
+                for (int ch = 0; ch < numChannels; ++ch)
+                    out.setSample (ch, i, out.getSample (ch, i) * g);
             }
         }
 
@@ -605,7 +1003,7 @@ static juce::File getTunedFolder (te::Edit& edit, const juce::File& original)
     return original.getParentDirectory();
 }
 
-bool applyToClip (te::WaveAudioClip& clip, const Analysis& a, const std::vector<Note>& notes)
+bool applyToClip (te::WaveAudioClip& clip, const Analysis& a, const std::vector<Note>& notes, float glideMs)
 {
     if (! a.ok)
         return false;
@@ -631,7 +1029,7 @@ bool applyToClip (te::WaveAudioClip& clip, const Analysis& a, const std::vector<
     for (int i = 2; dest.exists() && i < 10000; ++i)
         dest = folder.getChildFile (base + " " + juce::String (i) + ".wav");
 
-    if (! render (a, notes, dest))
+    if (! render (a, notes, dest, glideMs))
     {
         dest.deleteFile();
         return false;
@@ -643,6 +1041,7 @@ bool applyToClip (te::WaveAudioClip& clip, const Analysis& a, const std::vector<
         clip.state.setProperty (originalSourceID, clip.getSourceFileReference().source.get(), um);
 
     clip.state.setProperty (tuningNotesID, notesToString (notes), um);
+    clip.state.setProperty (tuningGlideID, (double) glideMs, um);
     clip.getSourceFileReference().setToFile (dest, te::SourceFileReference::PathStyle::alwaysRelative, false);
 
     if (auto t = dynamic_cast<te::AudioTrack*> (clip.getTrack()))
@@ -660,6 +1059,7 @@ bool revertToOriginal (te::WaveAudioClip& clip)
     clip.getSourceFileReference().source = clip.state.getProperty (originalSourceID).toString();
     clip.state.removeProperty (originalSourceID, um);
     clip.state.removeProperty (tuningNotesID, um);
+    clip.state.removeProperty (tuningGlideID, um);
 
     if (auto t = dynamic_cast<te::AudioTrack*> (clip.getTrack()))
         Lanes::tidyTrack (*t);
@@ -680,6 +1080,7 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     analysis.length = juce::jmax (0.1, region.length);
     viewStart = analysis.offset;
     viewLength = juce::jmin (analysis.length, 20.0);
+    glideMs = Tuning::getSavedGlide (c);
 
     // L'analyse tourne à côté : la fenêtre reste utilisable pendant ce temps
     worker = std::thread ([this, file = region.file, offset = region.offset, length = region.length]
@@ -699,13 +1100,17 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     };
 
     style (quantiseButton, "Caler sur la gamme", "Ramène les notes choisies (ou toutes) sur la gamme de la session"_fr);
-    style (resetButton, "Comme chanté"_fr, "Remet les notes choisies (ou toutes) comme elles ont été chantées"_fr);
+    style (resetButton, "Comme chanté"_fr, "Remet les notes choisies (ou toutes) comme elles ont été chantées (Suppr)"_fr);
+    style (splitButton, "Couper", "Coupe les notes choisies au curseur de lecture (ou en leur milieu). Alt + clic sur une note : la couper là"_fr);
+    style (glueButton, "Recoller", "Recolle les notes choisies qui se suivent en une seule (G)");
     style (revertButton, "Prise d'origine", "Le clip rejoue la prise d'origine (les corrections sont enlevées)"_fr);
     style (listenButton, "Écouter"_fr, "Applique les corrections et écoute à partir de la note choisie (barre d'espace : lecture / stop)"_fr);
     style (applyButton, "Appliquer à la prise"_fr, "Le clip joue la version accordée (le fichier d'origine est gardé ; Cmd+Z pour revenir)"_fr, true);
 
     quantiseButton.onClick = [this] { quantiseSelection(); };
     resetButton.onClick = [this] { resetSelection(); };
+    splitButton.onClick = [this] { splitSelection(); };
+    glueButton.onClick = [this] { glueSelection(); };
     revertButton.onClick = [this] { revert(); };
     listenButton.onClick = [this] { listen(); };
     applyButton.onClick = [this] { apply(); };
@@ -714,16 +1119,34 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     amountSlider.setValue (100.0, juce::dontSendNotification);
     amountSlider.setTextValueSuffix (" %");
     amountSlider.setTooltip ("De combien « Caler sur la gamme » rapproche les notes de la bonne hauteur (100 % = juste sur la note)"_fr);
+
     straightenSlider.setRange (0.0, 100.0, 1.0);
     straightenSlider.setValue (0.0, juce::dontSendNotification);
     straightenSlider.setTextValueSuffix (" %");
     straightenSlider.setTooltip ("Lisse le vibrato et les petites variations des notes choisies (ou de toutes) : 100 % = note toute droite");
     straightenSlider.onValueChange = [this] { straightenSelection ((float) straightenSlider.getValue() * 0.01f); };
 
+    gainSlider.setRange (-24.0, 12.0, 0.5);
+    gainSlider.setValue (0.0, juce::dontSendNotification);
+    gainSlider.setTextValueSuffix (" dB");
+    gainSlider.setDoubleClickReturnValue (true, 0.0);
+    gainSlider.setTooltip ("Le volume des notes choisies (ou de toutes). Double-clic : 0 dB");
+    gainSlider.onValueChange = [this] { setSelectionGain ((float) gainSlider.getValue()); };
+
+    glideSlider.setRange (Tuning::minGlideMs, Tuning::maxGlideMs, 1.0);
+    glideSlider.setSkewFactorFromMidPoint (40.0);
+    glideSlider.setValue (glideMs, juce::dontSendNotification);
+    glideSlider.setTextValueSuffix (" ms");
+    glideSlider.setDoubleClickReturnValue (true, Tuning::defaultGlideMs);
+    glideSlider.setTooltip ("Le passage d'une note à l'autre : court = net, long = doux et glissé (pour toute la prise). Double-clic : 20 ms");
+    glideSlider.onValueChange = [this] { setGlide ((float) glideSlider.getValue()); };
+
     amountLabel.setText ("Intensité du calage"_fr, juce::dontSendNotification);
     straightenLabel.setText ("Lisser le vibrato", juce::dontSendNotification);
+    gainLabel.setText ("Volume", juce::dontSendNotification);
+    glideLabel.setText ("Transitions", juce::dontSendNotification);
 
-    for (auto* l : { &amountLabel, &straightenLabel, &statusLabel })
+    for (auto* l : { &amountLabel, &straightenLabel, &gainLabel, &glideLabel, &statusLabel })
     {
         l->setColour (juce::Label::textColourId, Theme::textDim);
         l->setFont (Theme::font (12.0f));
@@ -732,13 +1155,13 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
 
     statusLabel.setJustificationType (juce::Justification::centredRight);
 
-    for (auto* s : { &amountSlider, &straightenSlider })
+    for (auto* s : { &amountSlider, &straightenSlider, &gainSlider, &glideSlider })
     {
         s->setColour (juce::Slider::thumbColourId, Theme::gold);
         s->setColour (juce::Slider::trackColourId, Theme::goldDim);
         s->setColour (juce::Slider::textBoxTextColourId, Theme::text);
         s->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 20);
+        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 20);
         s->setWantsKeyboardFocus (false);
         addAndMakeVisible (*s);
     }
@@ -750,7 +1173,7 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
 
     setWantsKeyboardFocus (true);
     updateButtons();
-    setSize (1040, 640);
+    setSize (1100, 660);
     startTimerHz (25);
 }
 
@@ -865,10 +1288,13 @@ void NoteEditor::markChanged()
 void NoteEditor::updateButtons()
 {
     const bool hasNotes = ready && ! notes.empty();
-    quantiseButton.setEnabled (hasNotes);
-    resetButton.setEnabled (hasNotes);
-    straightenSlider.setEnabled (hasNotes);
-    amountSlider.setEnabled (hasNotes);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &quantiseButton, &resetButton, &splitButton,
+                                                             &straightenSlider, &amountSlider, &gainSlider })
+        c->setEnabled (hasNotes);
+
+    glueButton.setEnabled (hasNotes && selection.size() >= 2);
+    glideSlider.setEnabled (ready && analysis.ok);
     listenButton.setEnabled (ready && analysis.ok);
     applyButton.setEnabled (ready && analysis.ok && changed);
     revertButton.setEnabled (clip != nullptr && Tuning::isTuned (*clip));
@@ -886,8 +1312,19 @@ void NoteEditor::updateButtons()
 
     statusLabel.setText (juce::String ((int) notes.size()) + ((int) notes.size() > 1 ? " notes" : " note")
                          + (corrected > 0 ? ", " + juce::String (corrected) + (corrected > 1 ? " corrigées"_fr : " corrigée"_fr) : juce::String())
+                         + (selection.isEmpty() ? juce::String() : ", " + juce::String (selection.size()) + (selection.size() > 1 ? " choisies" : " choisie"))
                          + (changed ? juce::String ("  -  pas encore appliqué"_fr) : juce::String()),
                          juce::dontSendNotification);
+}
+
+void NoteEditor::updateSlidersFromSelection()
+{
+    if (selection.isEmpty() || ! juce::isPositiveAndBelow (selection.getFirst(), (int) notes.size()))
+        return;
+
+    auto& n = notes[(size_t) selection.getFirst()];
+    straightenSlider.setValue (n.straighten * 100.0f, juce::dontSendNotification);
+    gainSlider.setValue (n.gainDb, juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -969,14 +1406,38 @@ juce::Rectangle<float> NoteEditor::getNoteBounds (int index) const
 
 int NoteEditor::noteAt (juce::Point<float> p) const
 {
+    int index = -1;
+    zoneAt (p, index);
+    return index;
+}
+
+NoteEditor::Zone NoteEditor::zoneAt (juce::Point<float> p, int& index) const
+{
+    index = -1;
+
     if (! getNotesArea().toFloat().contains (p))
-        return -1;
+        return Zone::none;
 
     for (int i = (int) notes.size(); --i >= 0;)
-        if (getNoteBounds (i).expanded (1.0f, 3.0f).contains (p))
-            return i;
+    {
+        auto r = getNoteBounds (i).expanded (0.0f, 3.0f);
 
-    return -1;
+        if (! r.expanded (3.0f, 0.0f).contains (p))
+            continue;
+
+        index = i;
+        const float edge = juce::jmin (6.0f, r.getWidth() * 0.25f);
+
+        if (p.x <= r.getX() + edge)
+            return Zone::start;
+
+        if (p.x >= r.getRight() - edge)
+            return Zone::end;
+
+        return Zone::body;
+    }
+
+    return Zone::none;
 }
 
 juce::Array<int> NoteEditor::getTargets() const
@@ -1002,12 +1463,12 @@ void NoteEditor::paint (juce::Graphics& g)
 
     g.setColour (Theme::gold);
     g.setFont (Theme::font (16.0f, true));
-    g.drawText ("Accorder : "_fr + clip->getName(), 14, 6, getWidth() - 28, 22, juce::Justification::centredLeft, true);
+    g.drawText ("Accorder : "_fr + clip->getName(), 14, 6, getWidth() - 28 - 420, 22, juce::Justification::centredLeft, true);
     g.setColour (Theme::textDim);
     g.setFont (Theme::font (12.0f));
-    g.drawText ("Gamme de la session : "_fr + VocalSession::getKeyName (edit)
-                + ".  Glisse une note vers le haut ou le bas (Alt : au cent près), double-clic : sur la gamme, "
-                  "flèches : un demi-ton. Molette : avancer, Cmd + molette : zoom."_fr,
+    g.drawText ("Gamme : "_fr + VocalSession::getKeyName (edit)
+                + ".  Glisse une note (Alt : au cent), ses bords : début et fin. Alt + clic : couper, G : recoller, "
+                  "double-clic : sur la gamme, flèches : un demi-ton. Molette : avancer, Cmd + molette : zoom."_fr,
                 14, 28, getWidth() - 28, 18, juce::Justification::centredLeft, true);
 
     auto ruler = getRulerArea();
@@ -1040,7 +1501,13 @@ void NoteEditor::paint (juce::Graphics& g)
         double step = 60.0;
 
         for (auto s : steps)
-            if (s / viewLength * area.getWidth() >= 70.0) { step = s; break; }
+        {
+            if (s / viewLength * area.getWidth() >= 70.0)
+            {
+                step = s;
+                break;
+            }
+        }
 
         g.setFont (Theme::font (10.5f));
         const double editStart = fileTimeToEditTime (viewStart);
@@ -1132,7 +1599,9 @@ void NoteEditor::paint (juce::Graphics& g)
             g.drawRoundedRectangle (r.withY (midiToY (n.detected) - r.getHeight() * 0.5f), 4.0f, 1.0f);
         }
 
-        g.setColour ((selected ? Theme::goldBright : Theme::gold).withAlpha (n.isCorrected() ? 0.95f : 0.62f));
+        // Le volume se voit à l'intensité de la couleur
+        const float level = juce::jlimit (0.35f, 1.0f, 0.95f + n.gainDb / 40.0f);
+        g.setColour ((selected ? Theme::goldBright : Theme::gold).withAlpha ((n.isCorrected() ? 0.95f : 0.62f) * level));
         g.fillRoundedRectangle (r, 4.0f);
 
         if (selected)
@@ -1144,10 +1613,14 @@ void NoteEditor::paint (juce::Graphics& g)
         if (r.getWidth() > 34.0f)
         {
             const int cents = juce::roundToInt ((n.target - (float) juce::roundToInt (n.target)) * 100.0f);
+            auto text = Tuning::noteName (n.target) + (cents != 0 ? juce::String (" ") + (cents > 0 ? "+" : "") + juce::String (cents) : juce::String());
+
+            if (std::abs (n.gainDb) > 0.01f && r.getWidth() > 90.0f)
+                text << "  " << (n.gainDb > 0.0f ? "+" : "") << juce::String (n.gainDb, 1) << " dB";
+
             g.setColour (juce::Colours::black);
             g.setFont (Theme::font (10.5f, true));
-            g.drawText (Tuning::noteName (n.target) + (cents != 0 ? juce::String (" ") + (cents > 0 ? "+" : "") + juce::String (cents) : juce::String()),
-                        r.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            g.drawText (text, r.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
         }
     }
 
@@ -1176,10 +1649,16 @@ void NoteEditor::paint (juce::Graphics& g)
 
 void NoteEditor::resized()
 {
+    statusLabel.setBounds (getWidth() - 14 - 420, 6, 420, 22);
+
     auto row1 = getLocalBounds().withTrimmedTop (52).removeFromTop (32).reduced (14, 2);
     quantiseButton.setBounds (row1.removeFromLeft (150));
     row1.removeFromLeft (8);
     resetButton.setBounds (row1.removeFromLeft (120));
+    row1.removeFromLeft (16);
+    splitButton.setBounds (row1.removeFromLeft (80));
+    row1.removeFromLeft (8);
+    glueButton.setBounds (row1.removeFromLeft (90));
     applyButton.setBounds (row1.removeFromRight (170));
     row1.removeFromRight (8);
     listenButton.setBounds (row1.removeFromRight (90));
@@ -1187,13 +1666,19 @@ void NoteEditor::resized()
     revertButton.setBounds (row1.removeFromRight (130));
 
     auto row2 = getLocalBounds().withTrimmedTop (88).removeFromTop (30).reduced (14, 3);
-    amountLabel.setBounds (row2.removeFromLeft (120));
-    amountSlider.setBounds (row2.removeFromLeft (190));
-    row2.removeFromLeft (20);
-    straightenLabel.setBounds (row2.removeFromLeft (110));
-    straightenSlider.setBounds (row2.removeFromLeft (190));
-    row2.removeFromLeft (10);
-    statusLabel.setBounds (row2);
+    const int block = row2.getWidth() / 4;
+
+    auto place = [&row2, block] (juce::Label& label, juce::Slider& slider, int labelWidth)
+    {
+        auto b = row2.removeFromLeft (block);
+        label.setBounds (b.removeFromLeft (labelWidth));
+        slider.setBounds (b.withTrimmedRight (14));
+    };
+
+    place (amountLabel, amountSlider, 118);
+    place (straightenLabel, straightenSlider, 108);
+    place (gainLabel, gainSlider, 56);
+    place (glideLabel, glideSlider, 76);
 
     auto area = getNotesArea();
     scrollBar.setBounds (area.getX(), area.getBottom() + 6, area.getWidth(), 12);
@@ -1214,9 +1699,9 @@ void NoteEditor::selectNote (int index, bool add)
             selection.addIfNotAlreadyThere (index);
     }
 
-    if (! selection.isEmpty())
-        straightenSlider.setValue (notes[(size_t) selection.getFirst()].straighten * 100.0f, juce::dontSendNotification);
-
+    selection.sort();
+    updateSlidersFromSelection();
+    updateButtons();
     repaint();
 }
 
@@ -1227,12 +1712,15 @@ void NoteEditor::selectAll()
     for (int i = 0; i < (int) notes.size(); ++i)
         selection.add (i);
 
+    updateSlidersFromSelection();
+    updateButtons();
     repaint();
 }
 
 void NoteEditor::clearSelection()
 {
     selection.clear();
+    updateButtons();
     repaint();
 }
 
@@ -1240,15 +1728,16 @@ void NoteEditor::quantiseSelection()
 {
     auto& edit = clip->edit;
     const float amount = (float) amountSlider.getValue() * 0.01f;
+    const auto targets = getTargets();
 
-    for (int i : getTargets())
+    for (int i : targets)
     {
         auto& n = notes[(size_t) i];
         n.target = Tuning::quantisedTarget (n.detected, VocalSession::getKeyRoot (edit), VocalSession::isMinor (edit), amount);
     }
 
     markChanged();
-    message (juce::String (getTargets().size()) + (getTargets().size() > 1 ? " notes calées"_fr : " note calée"_fr)
+    message (juce::String (targets.size()) + (targets.size() > 1 ? " notes calées"_fr : " note calée"_fr)
              + " sur la gamme " + VocalSession::getKeyName (edit) + ".");
 }
 
@@ -1258,6 +1747,22 @@ void NoteEditor::straightenSelection (float amount01)
         notes[(size_t) i].straighten = juce::jlimit (0.0f, 1.0f, amount01);
 
     straightenSlider.setValue (amount01 * 100.0f, juce::dontSendNotification);
+    markChanged();
+}
+
+void NoteEditor::setSelectionGain (float db)
+{
+    for (int i : getTargets())
+        notes[(size_t) i].gainDb = juce::jlimit (-24.0f, 12.0f, db);
+
+    gainSlider.setValue (db, juce::dontSendNotification);
+    markChanged();
+}
+
+void NoteEditor::setGlide (float ms)
+{
+    glideMs = juce::jlimit (Tuning::minGlideMs, Tuning::maxGlideMs, ms);
+    glideSlider.setValue (glideMs, juce::dontSendNotification);
     markChanged();
 }
 
@@ -1276,12 +1781,81 @@ void NoteEditor::resetSelection()
 {
     for (int i : getTargets())
     {
-        notes[(size_t) i].target = notes[(size_t) i].detected;
-        notes[(size_t) i].straighten = 0.0f;
+        auto& n = notes[(size_t) i];
+        n.target = n.detected;
+        n.straighten = 0.0f;
+        n.gainDb = 0.0f;
     }
 
     straightenSlider.setValue (0.0, juce::dontSendNotification);
+    gainSlider.setValue (0.0, juce::dontSendNotification);
     markChanged();
+}
+
+bool NoteEditor::splitAt (int index, double fileTime)
+{
+    if (! Tuning::splitNote (analysis, notes, index, fileTime))
+        return false;
+
+    // Les index après la note coupée avancent d'un cran ; les deux moitiés sont choisies
+    juce::Array<int> moved;
+
+    for (int i : selection)
+        moved.add (i > index ? i + 1 : i);
+
+    selection = moved;
+    selection.addIfNotAlreadyThere (index);
+    selection.addIfNotAlreadyThere (index + 1);
+    selection.sort();
+    markChanged();
+    return true;
+}
+
+void NoteEditor::splitSelection()
+{
+    if (selection.isEmpty())
+    {
+        message ("Choisis d'abord la note à couper (clic dessus), ou Alt + clic sur la note à l'endroit voulu."_fr);
+        return;
+    }
+
+    const double playhead = editTimeToFileTime (clip->edit.getTransport().getPosition().inSeconds());
+    auto targets = selection;
+    targets.sort();
+    int done = 0;
+
+    // De la dernière à la première : les index des notes pas encore coupées ne bougent pas
+    for (int k = targets.size(); --k >= 0;)
+    {
+        const int i = targets[k];
+        const auto n = notes[(size_t) i];
+        const double at = (playhead > n.start + Tuning::minNoteSeconds && playhead < n.end - Tuning::minNoteSeconds)
+                            ? playhead : 0.5 * (n.start + n.end);
+
+        if (splitAt (i, at))
+            ++done;
+    }
+
+    message (done > 0 ? juce::String (done) + (done > 1 ? " notes coupées en deux."_fr : " note coupée en deux."_fr)
+                      : "Cette note est trop courte pour être coupée."_fr);
+}
+
+bool NoteEditor::glueSelection()
+{
+    const int first = Tuning::glueNotes (analysis, notes, selection);
+
+    if (first < 0)
+    {
+        message ("Choisis au moins deux notes qui se suivent (Maj + clic), puis « Recoller » (G)."_fr);
+        return false;
+    }
+
+    selection.clear();
+    selection.add (first);
+    updateSlidersFromSelection();
+    markChanged();
+    message ("Notes recollées en une seule."_fr);
+    return true;
 }
 
 bool NoteEditor::apply()
@@ -1292,7 +1866,7 @@ bool NoteEditor::apply()
         return false;
 
     wc->edit.getUndoManager().beginNewTransaction ("Accorder la prise");
-    const bool ok = Tuning::applyToClip (*wc, analysis, notes);
+    const bool ok = Tuning::applyToClip (*wc, analysis, notes, glideMs);
 
     if (ok)
         changed = false;
@@ -1316,17 +1890,15 @@ bool NoteEditor::revert()
     wc->edit.getUndoManager().beginNewTransaction ("Revenir à la prise d'origine"_fr);
     Tuning::revertToOriginal (*wc);
 
-    for (auto& n : notes)
-    {
-        n.target = n.detected;
-        n.straighten = 0.0f;
-    }
-
     if (ready && analysis.ok)
         notes = analysis.notes;
 
+    selection.clear();
     changed = false;
+    glideMs = Tuning::defaultGlideMs;
+    glideSlider.setValue (glideMs, juce::dontSendNotification);
     straightenSlider.setValue (0.0, juce::dontSendNotification);
+    gainSlider.setValue (0.0, juce::dontSendNotification);
     updateButtons();
     repaint();
     message ("Le clip rejoue la prise d'origine."_fr);
@@ -1348,7 +1920,7 @@ void NoteEditor::listen()
 
     double from = viewStart;
 
-    if (! selection.isEmpty())
+    if (! selection.isEmpty() && juce::isPositiveAndBelow (selection.getFirst(), (int) notes.size()))
         from = notes[(size_t) selection.getFirst()].start;
 
     transport.setPosition (te::TimePosition::fromSeconds (juce::jmax (0.0, fileTimeToEditTime (from) - 0.5)));
@@ -1356,10 +1928,36 @@ void NoteEditor::listen()
 }
 
 //==============================================================================
+void NoteEditor::updateCursor (juce::Point<float> p, juce::ModifierKeys mods)
+{
+    int index = -1;
+    const auto zone = ready ? zoneAt (p, index) : Zone::none;
+
+    if (zone == Zone::start || zone == Zone::end)
+        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    else if (zone == Zone::body)
+        setMouseCursor (mods.isAltDown() ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::UpDownResizeCursor);
+    else
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+void NoteEditor::mouseMove (const juce::MouseEvent& e)
+{
+    updateCursor (e.position, e.mods);
+}
+
+void NoteEditor::modifierKeysChanged (const juce::ModifierKeys& mods)
+{
+    if (isMouseOver())
+        updateCursor (getMouseXYRelative().toFloat(), mods);
+}
+
 void NoteEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     dragging = false;
+    dragMode = DragMode::none;
+    dragNote = -1;
 
     if (! ready)
         return;
@@ -1372,13 +1970,25 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    const int i = noteAt (e.position);
+    int i = -1;
+    const auto zone = zoneAt (e.position, i);
 
-    if (i < 0)
+    if (zone == Zone::none)
     {
         if (! e.mods.isShiftDown())
             clearSelection();
 
+        return;
+    }
+
+    dragNote = i;
+    dragStartY = e.position.y;
+    dragStartTime = xToTime (e.position.x);
+
+    if (zone == Zone::start || zone == Zone::end)
+    {
+        selectNote (i, false);
+        dragMode = zone == Zone::start ? DragMode::start : DragMode::end;
         return;
     }
 
@@ -1387,7 +1997,7 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
     else if (! selection.contains (i))
         selectNote (i, false);
 
-    dragStartY = e.position.y;
+    dragMode = DragMode::pitch;
     dragStartTargets.clear();
 
     for (auto& n : notes)
@@ -1396,13 +2006,31 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
 
 void NoteEditor::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! ready || selection.isEmpty() || dragStartTargets.size() != notes.size())
+    if (! ready || dragMode == DragMode::none || ! juce::isPositiveAndBelow (dragNote, (int) notes.size()))
         return;
 
     if (! dragging && e.getDistanceFromDragStart() < 4)
         return;
 
     dragging = true;
+
+    if (dragMode == DragMode::start || dragMode == DragMode::end)
+    {
+        const auto n = notes[(size_t) dragNote];
+        const double t = xToTime (e.position.x);
+
+        if (dragMode == DragMode::start)
+            Tuning::setNoteBounds (analysis, notes, dragNote, t, n.end);
+        else
+            Tuning::setNoteBounds (analysis, notes, dragNote, n.start, t);
+
+        markChanged();
+        return;
+    }
+
+    if (selection.isEmpty() || dragStartTargets.size() != notes.size())
+        return;
+
     const float semis = yToMidi (e.position.y) - yToMidi (dragStartY);
 
     for (int i : selection)
@@ -1414,24 +2042,37 @@ void NoteEditor::mouseDrag (const juce::MouseEvent& e)
     markChanged();
 }
 
-void NoteEditor::mouseUp (const juce::MouseEvent&)
+void NoteEditor::mouseUp (const juce::MouseEvent& e)
 {
-    if (dragging && ! selection.isEmpty())
+    // Alt + clic (sans glisser) sur une note : la couper là
+    if (! dragging && dragMode == DragMode::pitch && e.mods.isAltDown() && juce::isPositiveAndBelow (dragNote, (int) notes.size()))
+    {
+        if (splitAt (dragNote, dragStartTime))
+            message ("Note coupée en deux. « Recoller » (G) pour la remettre d'un seul morceau."_fr);
+        else
+            message ("Trop près du bord de la note pour la couper."_fr);
+    }
+    else if (dragging && dragMode == DragMode::pitch && ! selection.isEmpty())
     {
         auto& n = notes[(size_t) selection.getFirst()];
         message ((selection.size() > 1 ? juce::String (selection.size()) + " notes déplacées. "_fr : juce::String())
                  + Tuning::noteName (n.detected) + " chanté devient "_fr + Tuning::noteName (n.target)
                  + ". « Appliquer à la prise » ou « Écouter » pour l'entendre."_fr);
     }
+    else if (dragging && (dragMode == DragMode::start || dragMode == DragMode::end))
+    {
+        message ("Début et fin de la note changés : la correction s'applique sur cette nouvelle durée."_fr);
+    }
 
     dragging = false;
+    dragMode = DragMode::none;
 }
 
 void NoteEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    const int i = noteAt (e.position);
+    int i = -1;
 
-    if (i < 0)
+    if (zoneAt (e.position, i) != Zone::body || e.mods.isAltDown())
         return;
 
     auto& edit = clip->edit;
@@ -1472,15 +2113,16 @@ bool NoteEditor::keyPressed (const juce::KeyPress& key)
 {
     if (ready)
     {
-        const bool alt = key.getModifiers().isAltDown();
+        const auto mods = key.getModifiers();
+        const bool alt = mods.isAltDown();
 
-        if (key.isKeyCode (juce::KeyPress::upKey) && ! key.getModifiers().isCommandDown())
+        if (key.isKeyCode (juce::KeyPress::upKey) && ! mods.isCommandDown())
         {
             transposeSelection (alt ? 0.1f : 1.0f, ! alt);
             return true;
         }
 
-        if (key.isKeyCode (juce::KeyPress::downKey) && ! key.getModifiers().isCommandDown())
+        if (key.isKeyCode (juce::KeyPress::downKey) && ! mods.isCommandDown())
         {
             transposeSelection (alt ? -0.1f : -1.0f, ! alt);
             return true;
@@ -1489,6 +2131,12 @@ bool NoteEditor::keyPressed (const juce::KeyPress& key)
         if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0))
         {
             selectAll();
+            return true;
+        }
+
+        if (key == juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 0))
+        {
+            glueSelection();
             return true;
         }
 
