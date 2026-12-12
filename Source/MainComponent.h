@@ -7,6 +7,7 @@
 #include "StartScreen.h"
 #include "Tuning.h"
 #include "Align.h"
+#include "Clean.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -191,6 +192,7 @@ private:
     juce::Component::SafePointer<NoteEditor> noteEditor;     // la fenêtre « Accorder » (Alt+A, double-clic sur un clip)
     void tuneSelectedClip();
     void alignSelectedOnLead();                              // Aligner sur le lead (Alt+L)
+    void reduceSelectedBreaths (float gainDb);               // Baisser les respirations (Alt+B : -12 dB)
 
     TransportBar transportBar { commandManager };
     StatusBar statusBar { engine };

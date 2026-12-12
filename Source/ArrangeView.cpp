@@ -3,6 +3,7 @@
 #include "Commands.h"
 #include "Tuning.h"
 #include "Align.h"
+#include "Clean.h"
 
 //==============================================================================
 // Outils de dessin de la grille (mesures et temps)
@@ -2556,6 +2557,41 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
                                true, strength == pct, [pct] { Align::setStrength ((float) pct * 0.01f); });
 
         m.addSubMenu ("Aligner sur une autre piste", alignMenu);
+
+        // Nettoyer (V4) : les respirations des clips choisis
+        juce::PopupMenu breathMenu;
+
+        for (float db : { -6.0f, -12.0f, -18.0f, Clean::removeGainDb })
+        {
+            const auto label = db <= Clean::removeGainDb ? juce::String ("Les enlever (presque coupées)")
+                                                         : "Les baisser de " + juce::String (juce::roundToInt (-db)) + " dB" + (db == -12.0f ? "   (Alt+B)" : "");
+
+            breathMenu.addItem (label, [sp, db]
+            {
+                if (sp == nullptr)
+                    return;
+
+                juce::Array<te::WaveAudioClip*> clips;
+
+                for (auto c : ClipEdit::getSelected (sp->viewState.selectionManager))
+                    if (auto wc = dynamic_cast<te::WaveAudioClip*> (c))
+                        clips.add (wc);
+
+                juce::MouseCursor::showWaitCursor();
+                auto r = Clean::reduceBreaths (sp->viewState.edit, clips, db);
+                juce::MouseCursor::hideWaitCursor();
+
+                sp->viewState.selectionManager.deselectAll();
+
+                for (auto c : r.breathClips)
+                    sp->viewState.selectionManager.addToSelection (c);
+
+                if (sp->viewState.showMessage)
+                    sp->viewState.showMessage (r.message);
+            });
+        }
+
+        m.addSubMenu ("Respirations", breathMenu);
 
         if (Align::isAligned (clicked))
         {

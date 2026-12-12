@@ -236,6 +236,35 @@ void MainComponent::alignSelectedOnLead()
     juce::MouseCursor::hideWaitCursor();
 }
 
+void MainComponent::reduceSelectedBreaths (float gainDb)
+{
+    if (edit == nullptr)
+        return;
+
+    juce::Array<te::WaveAudioClip*> clips;
+
+    for (auto c : ClipEdit::getSelected (selectionManager))
+        if (auto wc = dynamic_cast<te::WaveAudioClip*> (c))
+            clips.add (wc);
+
+    if (clips.isEmpty())
+    {
+        showMessage ("Choisis d'abord les clips de voix dont il faut baisser les respirations, puis Alt+B."_fr);
+        return;
+    }
+
+    juce::MouseCursor::showWaitCursor();
+    auto r = Clean::reduceBreaths (*edit, clips, gainDb);
+    juce::MouseCursor::hideWaitCursor();
+
+    selectionManager.deselectAll();
+
+    for (auto c : r.breathClips)
+        selectionManager.addToSelection (c);
+
+    showMessage (r.message);
+}
+
 void MainComponent::tuneSelectedClip()
 {
     if (edit == nullptr)
@@ -1959,7 +1988,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     setTempo, setKey,
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
-                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips,
+                                    toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2031,6 +2060,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress ('a', juce::ModifierKeys::altModifier); info.setActive (working); break;
         case alignClips:        info.setInfo ("Aligner sur le lead", "Cale les clips choisis (doublures, chœurs, backs) sur le lead, comme VocAlign"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('l', juce::ModifierKeys::altModifier); info.setActive (working); break;
+        case reduceBreaths:     info.setInfo ("Baisser les respirations", "Trouve les respirations des clips choisis et les baisse de 12 dB"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('b', juce::ModifierKeys::altModifier); info.setActive (working); break;
 
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
@@ -2153,6 +2184,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case addSection:        addSectionAtPlayhead(); break;
         case tuneClip:          tuneSelectedClip(); break;
         case alignClips:        alignSelectedOnLead(); break;
+        case reduceBreaths:     reduceSelectedBreaths (-12.0f); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
 
         case playStop:
@@ -2277,6 +2309,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, normaliseClips);
             m.addCommandItem (cm, tuneClip);
             m.addCommandItem (cm, alignClips);
+            m.addCommandItem (cm, reduceBreaths);
             m.addSeparator();
             m.addCommandItem (cm, selectAllClips);
             m.addCommandItem (cm, toggleSnap);

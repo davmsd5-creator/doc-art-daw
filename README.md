@@ -35,8 +35,8 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 
 **V4 - Aligner et nettoyer**, en 3 étapes :
 
-1. **Aligner les doublures** *(en test)* : clic droit sur un clip > « Aligner sur une autre piste » (ou Alt+L pour le lead), façon VocAlign : les clips choisis (doublures, chœurs, backs) sont comparés au lead toutes les 10 ms, puis chaque passage avance ou recule pour tomber en même temps que lui (jusqu'à ±300 ms), sans changer de hauteur ni de timbre ; force 100 %, 70 % ou 50 % ; le fichier d'origine n'est jamais touché, « Annuler l'alignement » pour revenir.
-2. **Les respirations** : les respirations sont trouvées toutes seules dans une prise, puis baissées (de combien on veut) ou enlevées.
+1. **Aligner les doublures** *(terminée)* : clic droit sur un clip > « Aligner sur une autre piste » (ou Alt+L pour le lead), façon VocAlign : les clips choisis (doublures, chœurs, backs) sont comparés au lead toutes les 10 ms, puis chaque passage avance ou recule pour tomber en même temps que lui (jusqu'à ±300 ms), sans changer de hauteur ni de timbre ; force 100 %, 70 % ou 50 % ; le fichier d'origine n'est jamais touché, « Annuler l'alignement » pour revenir.
+2. **Les respirations** *(en test)* : clic droit sur un clip > Respirations (ou Alt+B pour -12 dB) : les respirations sont trouvées toutes seules (un souffle assez fort, large et doux, entre les notes ; pas les « s » ni le bruit de fond), puis chacune devient un petit clip « respiration » baissé de 6, 12 ou 18 dB, ou presque coupé, avec des fondus de 5 ms ; elles restent choisies pour régler leur volume à la main ; Cmd+Z pour tout remettre.
 3. **Le bruit** : nettoyer le souffle et le bruit de fond d'une prise (réduction de bruit apprise sur les silences), et le silence entre les phrases.
 
 Ensuite : **V5 - Outils intelligents** (tempo et tonalité du beat trouvés tout seuls, mix des voix proposé).

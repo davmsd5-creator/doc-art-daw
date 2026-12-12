@@ -1,22 +1,21 @@
-## DOC ART STUDIO - studio voix - V4 « Aligner et nettoyer », étape 1 : aligner les doublures
+## DOC ART STUDIO - studio voix - V4 « Aligner et nettoyer », étape 2 : les respirations
 
-Tes doublures, tes chœurs et tes backs calés sur le lead, comme avec VocAlign.
+Les respirations de tes prises, trouvées et baissées toutes seules.
 
-### Aligner
-- **Clic droit sur un clip** de doublure (ou de chœurs) > **Aligner sur une autre piste** > **Sur « Lead »** (ou une autre piste).
-- Ou : choisis les clips (Maj + clic pour en prendre plusieurs) puis **Alt+L** : ils sont calés sur la piste Lead.
-- DOC ART STUDIO compare le clip et le lead toutes les 10 ms (l'énergie et la couleur du son), trouve le meilleur chemin entre les deux, puis chaque passage avance ou recule pour tomber en même temps que le lead (jusqu'à 300 ms d'écart).
-- **La hauteur et le timbre ne changent pas** (même moteur que la fenêtre Accorder).
+### Baisser les respirations
+- Choisis les clips de voix (Maj + clic pour en prendre plusieurs), puis **Alt+B** : les respirations sont baissées de 12 dB.
+- Ou **clic droit sur un clip > Respirations** : **les baisser de 6, 12 ou 18 dB**, ou **les enlever** (presque coupées).
+- DOC ART STUDIO cherche les passages sans note chantée où il y a un souffle assez fort, au son large et doux : les respirations. Les « s », les « ch » et le bruit de fond ne sont pas touchés.
 
-### La force
-- Dans le même menu : **100 %** (exactement sur le lead), **70 %**, ou **50 %** (plus naturel : la doublure garde un peu de son propre placement, ça sonne plus large).
+### Après
+- Chaque respiration devient un **petit clip « respiration »**, avec des fondus de 5 ms (pas de clic).
+- Elles restent **choisies** : tu peux régler leur volume ensemble (clic droit > Volume du clip), ou une par une avec la poignée de volume du clip.
+- Une respiration que tu veux garder ? Remonte son volume, ou Cmd+Z pour tout remettre comme avant.
 
-### Revenir en arrière
-- Le fichier d'origine n'est jamais touché : une version « alignée » est fabriquée dans le dossier Audio de la session (le clip porte la marque « alignée »).
-- **Cmd+Z**, ou clic droit > **Annuler l'alignement**.
-- Le bon ordre : **aligne d'abord, puis accorde** (un clip déjà accordé n'est pas aligné : le logiciel te le dit).
+### Toujours là (étape 1)
+Aligner les doublures sur le lead : clic droit > Aligner sur une autre piste, ou Alt+L.
 
-Tout ce qu'il y avait avant est toujours là : la V1 (enregistrer, prises, pistes, éditer, console, exporter), la V2 (DOC ART Voix, DOC ART Justesse, mes réglages) et la V3 (Accorder : notes, retouches, harmonies, MIDI).
+Et tout ce qu'il y avait avant : la V1 (enregistrer, prises, pistes, éditer, console, exporter), la V2 (DOC ART Voix, DOC ART Justesse, mes réglages) et la V3 (Accorder : notes, retouches, harmonies, MIDI).
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

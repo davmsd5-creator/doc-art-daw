@@ -69,6 +69,7 @@ namespace CommandIDs
         tuneClip,
 
         // Aligner et nettoyer (V4)
-        alignClips
+        alignClips,
+        reduceBreaths
     };
 }
