@@ -1,26 +1,24 @@
-## DOC ART STUDIO V6 - étape 7 : la sécurité des projets (sauvegarde automatique, récupération, historique, fichiers manquants)
+## DOC ART STUDIO V6 - étape 8 : l'export pro (groupes, retours d'effet, WAV / AIFF / FLAC, 96 kHz, rapport)
 
 La V6 transforme DOC ART STUDIO en studio pro. Chaque étape a sa page ; celle-ci est la plus récente.
 
-### Sauvegarde automatique
-- Toutes les 2 minutes, si la session a changé, le studio en garde une copie dans le dossier **Sauvegardes automatiques** à côté de ta session (les 10 dernières). Ton fichier de session, lui, ne change que quand tu enregistres.
-- **Fichier > Revenir à une sauvegarde automatique** : la liste des copies avec leur heure ; un clic rouvre la session telle qu'elle était, avec ses sons.
-- Si tu fermes en choisissant « Ne pas enregistrer », les copies plus récentes sont mises de côté : on ne te les reproposera pas.
+### Exporter séparément les groupes et les effets
+- Dans la fenêtre **Exporter** (Cmd+E), la liste « Séparément » montre maintenant les pistes, **les groupes** (par exemple « Bus Voix (groupe) » : toutes les voix qui y sortent, passées par ses effets et son volume) et **les retours d'effet** (« Reverb (retour d'effet) » : seulement le son de la réverbe, sans le son direct des voix).
+- **Tout** coche tout d'un clic (export multipiste), **Aucune** décoche tout. Tous les fichiers commencent au même instant.
 
-### Récupération après un incident
-- Si le studio s'arrête (panne, coupure de courant, plantage) avec une session ouverte, au démarrage suivant il te propose de **récupérer la dernière sauvegarde automatique**, ou d'ouvrir la session telle qu'elle était enregistrée.
-- À l'ouverture d'une session, si une sauvegarde automatique est plus récente que ton fichier, le studio te le dit.
+### Le mix pour le mastering
+- Le mix peut sortir **sans les effets du Master** (DOC ART Master, limiteur...) : c'est ce qu'on envoie à un ingénieur de mastering. Le volume du Master reste.
 
-### Historique des modifications
-- **Édition > Historique** (Cmd+Maj+H) : toutes les actions de la session, de la plus ancienne à la plus récente. Un clic sur une ligne revient à ce moment-là ; ce qui suit passe en gris et se refait d'un clic.
+### Formats et zones
+- **WAV, AIFF ou FLAC** (le FLAC est deux fois plus léger, sans perte), en **16 bits** (avec dither), **24 bits** ou **32 bits flottant** (WAV), à **44,1, 48, 88,2 ou 96 kHz**.
+- Nouvelle zone : **d'un repère au suivant** (ou du dernier repère à la fin du morceau).
 
-### Les fichiers audio
-- À l'ouverture, le studio dit quels sons sont **introuvables** (session déplacée, disque débranché) et propose de les **rechercher dans un dossier** (Fichier > Rechercher les fichiers audio manquants) : ils sont recopiés dans le dossier Audio de la session et rebranchés, y compris ceux des prises supprimées.
-- **Fichier > Rassembler les fichiers audio** : les sons rangés ailleurs sur l'ordinateur sont copiés dans le dossier Audio de la session, pour qu'elle soit complète (à emporter, à sauvegarder).
-- **Fichier > Enregistrer une nouvelle version** (Cmd+Alt+S) : « Ma chanson-02 », « Ma chanson-03 »... dans le même dossier ; la précédente reste intacte.
+### Ranger et vérifier
+- Option **dossier à part** : chaque export dans son propre dossier « Ma chanson - 2026-12-13 22h40 ».
+- Après l'export, chaque fichier est **mesuré** (LUFS, crête vraie) : le résultat du mix s'affiche, et un **Rapport d'export.txt** est écrit à côté des fichiers (réglages, zone, format, ce que contient chaque fichier, ses niveaux, et un avertissement si ça risque de saturer).
 
 ### Tests
-527 tests automatiques, dont 13 pour cette étape : sauvegarde automatique (et rien de nouveau si rien n'a changé), limite de 10 copies, récupération après un arrêt simulé, copies mises de côté après « Ne pas enregistrer », sons introuvables repérés puis retrouvés dans un dossier (y compris dans les prises supprimées), session qui se rejoue ensuite, sons rassemblés, historique (retour en arrière puis en avant), nouvelle version.
+554 tests automatiques, dont 27 pour cette étape : piste, groupe et retour d'effet exportés seuls (le bon son, au bon niveau, sans le son direct pour l'effet), les mêmes en « sèches », la session jamais modifiée, AIFF, FLAC et WAV 96 kHz (vrai rendu à 96 kHz, même son dans les trois formats), mix sans les effets du Master (-12 dB d'écart mesuré), export entre deux repères (1,5 s), dossier à part, mesure du mix et rapport, fenêtre Exporter.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

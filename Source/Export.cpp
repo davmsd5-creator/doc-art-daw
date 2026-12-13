@@ -1,11 +1,90 @@
 #include "Export.h"
 #include "Master.h"
 #include "Dialogs.h"
+#include "Markers.h"
+#include "Mixer.h"
 
 namespace Export
 {
 
 static te::TimePosition at (double s)      { return te::TimePosition::fromSeconds (juce::jmax (0.0, s)); }
+
+//==============================================================================
+juce::String getFileTypeName (FileType t)
+{
+    switch (t)
+    {
+        case FileType::aiff:    return "AIFF";
+        case FileType::flac:    return "FLAC";
+        case FileType::wav:
+        default:                return "WAV";
+    }
+}
+
+juce::String getExtension (FileType t)
+{
+    switch (t)
+    {
+        case FileType::aiff:    return ".aif";
+        case FileType::flac:    return ".flac";
+        case FileType::wav:
+        default:                return ".wav";
+    }
+}
+
+juce::Array<int> getBitDepths (FileType t)
+{
+    if (t == FileType::wav)
+        return { 16, 24, 32 };
+
+    return { 16, 24 };      // l'AIFF et le FLAC n'ont pas de 32 bits flottant
+}
+
+juce::Array<int> getSampleRates()
+{
+    return { 44100, 48000, 88200, 96000 };
+}
+
+static juce::String rateText (double rate)
+{
+    const auto khz = rate / 1000.0;
+    return (std::abs (khz - std::round (khz)) < 0.01 ? juce::String ((int) std::round (khz)) : juce::String (khz, 1).replace (".", ",")) + " kHz";
+}
+
+static juce::String bitsText (int bits)
+{
+    return bits >= 32 ? juce::String ("32 bits flottant") : juce::String (bits) + " bits";
+}
+
+juce::String describeFormat (const Options& o)
+{
+    return getFileTypeName (o.fileType) + " " + bitsText (o.bitDepth) + ", " + rateText (o.sampleRate);
+}
+
+static double getSongEnd (te::Edit& edit)
+{
+    // Jusqu'à la fin du dernier son joué (les prises non gardées ne comptent pas)
+    double end = 0.0;
+
+    for (auto t : te::getAudioTracks (edit))
+        for (auto c : t->getClips())
+            if (! c->isMuted())
+                end = juce::jmax (end, c->getPosition().getEnd().inSeconds());
+
+    return end;
+}
+
+static te::MarkerClip* findMarker (te::Edit& edit, te::EditItemID id)
+{
+    if (! id.isValid())
+        return nullptr;
+
+    for (auto m : Markers::getAll (edit))
+        if (m->itemID == id)
+            return m;
+
+    return nullptr;
+}
 
 te::TimeRange getRange (te::Edit& edit, const Options& o)
 {
@@ -26,16 +105,29 @@ te::TimeRange getRange (te::Edit& edit, const Options& o)
             return {};
         }
 
+        case Range::markers:
+        {
+            // D'un repère au suivant choisi (ou jusqu'à la fin du morceau, queue des effets comprise)
+            auto from = findMarker (edit, o.markerFrom);
+
+            if (from == nullptr)
+                return {};
+
+            const double start = Markers::getTime (*from).inSeconds();
+            double end = 0.0;
+
+            if (auto to = findMarker (edit, o.markerTo))
+                end = Markers::getTime (*to).inSeconds();
+            else if (getSongEnd (edit) > 0.0)
+                end = getSongEnd (edit) + juce::jmax (0.0, o.tailSeconds);
+
+            return end - start >= 0.05 ? te::TimeRange (at (start), at (end)) : te::TimeRange();
+        }
+
         case Range::wholeSong:
         default:
         {
-            // Jusqu'à la fin du dernier son joué (les prises non gardées ne comptent pas), plus la queue des effets
-            double end = 0.0;
-
-            for (auto t : te::getAudioTracks (edit))
-                for (auto c : t->getClips())
-                    if (! c->isMuted())
-                        end = juce::jmax (end, c->getPosition().getEnd().inSeconds());
+            const double end = getSongEnd (edit);
 
             if (end <= 0.0)
                 return {};
@@ -57,6 +149,76 @@ juce::String describeRange (te::Edit& edit, const Options& o)
     return "mesures "_fr + juce::String (b1) + " à "_fr + juce::String (b2) + " (" + EditHelpers::formatTime (r.getLength().inSeconds(), false) + ")";
 }
 
+//==============================================================================
+static bool sendsToBus (te::AudioTrack& t, int bus)
+{
+    for (auto p : t.pluginList)
+        if (auto send = dynamic_cast<te::AuxSendPlugin*> (p))
+            if (send->isEnabled() && send->getBusNumber() == bus)
+                return true;
+
+    return false;
+}
+
+static juce::Array<te::AudioTrack*> getDirectInputs (te::AudioTrack& t)
+{
+    juce::Array<te::AudioTrack*> list;
+
+    for (auto other : te::getAudioTracks (t.edit))
+        if (other != &t && other->getOutput().getDestinationTrack() == &t)
+            list.add (other);
+
+    return list;
+}
+
+/** Vrai si la piste fait du son : ses clips, ce qui sort dedans, ou (retour d'effet) ce qu'on lui envoie. */
+static bool makesSound (te::AudioTrack& t, int depth = 0)
+{
+    if (depth > 8)
+        return false;
+
+    for (auto c : t.getClips())
+        if (! c->isMuted())
+            return true;
+
+    for (auto in : getDirectInputs (t))
+        if (makesSound (*in, depth + 1))
+            return true;
+
+    const int bus = Tracks::getFxBus (t);
+
+    if (bus >= 0)
+        for (auto other : te::getAudioTracks (t.edit))
+            if (other != &t && sendsToBus (*other, bus) && makesSound (*other, depth + 1))
+                return true;
+
+    return false;
+}
+
+StemKind getStemKind (const te::AudioTrack& t)
+{
+    auto& at = const_cast<te::AudioTrack&> (t);
+
+    if (Tracks::getFxBus (at) >= 0)
+        return StemKind::fxReturn;
+
+    if (Tracks::isGroupTrack (at) || ! getDirectInputs (at).isEmpty())
+        return StemKind::group;
+
+    return StemKind::track;
+}
+
+juce::String getStemLabel (const te::AudioTrack& t)
+{
+    switch (getStemKind (t))
+    {
+        case StemKind::group:       return t.getName() + " (groupe)";
+        case StemKind::fxReturn:    return t.getName() + " (retour d'effet)";
+        case StemKind::track:
+        default:                    return t.getName();
+    }
+}
+
 juce::Array<te::AudioTrack*> getStemCandidates (te::Edit& edit)
 {
     juce::Array<te::AudioTrack*> list;
@@ -65,16 +227,23 @@ juce::Array<te::AudioTrack*> getStemCandidates (te::Edit& edit)
     {
         auto at = dynamic_cast<te::AudioTrack*> (item.track);
 
-        if (at == nullptr || ! Tracks::canHoldClips (*at))
+        if (at == nullptr)
             continue;
 
-        for (auto c : at->getClips())
+        if (Tracks::canHoldClips (*at) && getStemKind (*at) == StemKind::track)
         {
-            if (! c->isMuted())
+            for (auto c : at->getClips())
             {
-                list.add (at);
-                break;
+                if (! c->isMuted())
+                {
+                    list.add (at);
+                    break;
+                }
             }
+        }
+        else if (makesSound (*at))
+        {
+            list.add (at);      // un groupe ou un retour d'effet qui reçoit du son
         }
     }
 
@@ -86,10 +255,63 @@ juce::Array<te::AudioTrack*> getDefaultStemTracks (te::Edit& edit)
     juce::Array<te::AudioTrack*> list;
 
     for (auto t : getStemCandidates (edit))
-        if (VocalSession::isVocal (VocalSession::getRole (*t)))
+        if (getStemKind (*t) == StemKind::track && VocalSession::isVocal (VocalSession::getRole (*t)))
             list.add (t);
 
     return list;
+}
+
+StemPlan planStem (te::AudioTrack& stem)
+{
+    auto& edit = stem.edit;
+    StemPlan plan;
+    plan.tracksToDo.add (&stem);    // les pistes qui sortent dedans (un groupe) sont rendues avec elle
+
+    // Un retour d'effet : il lui faut les pistes qui lui envoient du son. On rend le haut de leur chemin
+    // (la piste qui va au Master) en coupant sa sortie : ses envois passent, son son direct non.
+    juce::Array<int> buses;
+
+    if (const int bus = Tracks::getFxBus (stem); bus >= 0)
+        buses.add (bus);
+
+    for (int i = 0; i < buses.size(); ++i)
+    {
+        for (auto t : te::getAudioTracks (edit))
+        {
+            if (t == &stem || ! sendsToBus (*t, buses[i]))
+                continue;
+
+            te::AudioTrack* top = t;
+            bool intoStem = false;
+
+            for (int guard = 0; guard < 64; ++guard)
+            {
+                if (const int b = Tracks::getFxBus (*top); b >= 0)
+                    buses.addIfNotAlreadyThere (b);     // une piste d'effet sur le chemin : elle aussi doit recevoir
+
+                auto dest = top->getOutput().getDestinationTrack();
+
+                if (dest == nullptr)
+                    break;
+
+                if (dest == &stem)
+                {
+                    intoStem = true;
+                    break;
+                }
+
+                top = dest;
+            }
+
+            if (intoStem || plan.tracksToDo.contains (top))
+                continue;
+
+            plan.tracksToDo.add (top);
+            plan.silenced.add (top);
+        }
+    }
+
+    return plan;
 }
 
 juce::File getDefaultFolder (const juce::File& sessionFile)
@@ -97,13 +319,13 @@ juce::File getDefaultFolder (const juce::File& sessionFile)
     return sessionFile.getParentDirectory().getChildFile ("Exports");
 }
 
-juce::File getUniqueFile (const juce::File& folder, const juce::String& name)
+juce::File getUniqueFile (const juce::File& folder, const juce::String& name, const juce::String& extension)
 {
     const auto legal = juce::File::createLegalFileName (name).trim();
-    auto f = folder.getChildFile (legal + ".wav");
+    auto f = folder.getChildFile (legal + extension);
 
     for (int i = 2; f.exists() && i < 1000; ++i)
-        f = folder.getChildFile (legal + " " + juce::String (i) + ".wav");
+        f = folder.getChildFile (legal + " " + juce::String (i) + extension);
 
     return f;
 }
@@ -153,7 +375,29 @@ void Job::start (std::function<void (const Result&)> onDone)
         return;
     }
 
+    if (! getBitDepths (options.fileType).contains (options.bitDepth))
+        options.bitDepth = 24;      // le 32 bits flottant n'existe qu'en WAV
+
+    if (! getSampleRates().contains (juce::roundToInt (options.sampleRate)))
+        options.sampleRate = 48000.0;
+
+    if (options.baseName.trim().isEmpty())
+        options.baseName = sessionFile.getFileNameWithoutExtension();
+
     folder = options.folder != juce::File() ? options.folder : getDefaultFolder (sessionFile);
+
+    if (options.ownFolder)
+    {
+        // Un dossier à part pour cet export : « Ma chanson - 2026-12-13 22h40 » (puis « ... 2 » s'il existe déjà)
+        const auto name = juce::File::createLegalFileName (options.baseName.trim() + " - "
+                                                             + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %Hh%M"));
+        auto sub = folder.getChildFile (name);
+
+        for (int i = 2; sub.exists() && i < 1000; ++i)
+            sub = folder.getChildFile (name + " " + juce::String (i));
+
+        folder = sub;
+    }
 
     if (! folder.createDirectory() || ! folder.hasWriteAccess())
     {
@@ -161,18 +405,17 @@ void Job::start (std::function<void (const Result&)> onDone)
         return;
     }
 
-    if (options.baseName.trim().isEmpty())
-        options.baseName = sessionFile.getFileNameWithoutExtension();
-
+    result.folder = folder;
     tasks.clear();
+    fileLabels.clear();
 
     if (options.mix)
-        tasks.push_back ({ options.mixName.isNotEmpty() ? options.mixName : juce::String ("Mix"), {} });
+        tasks.push_back ({ options.mixName.isNotEmpty() ? options.mixName : juce::String ("Mix"), {}, StemKind::track });
 
     if (options.stems)
         for (auto id : options.stemTracks)
             if (auto t = te::findAudioTrackForID (edit, id))
-                tasks.push_back ({ t->getName(), id });
+                tasks.push_back ({ t->getName(), id, getStemKind (*t) });
 
     if (tasks.empty())
     {
@@ -201,9 +444,96 @@ void Job::start (std::function<void (const Result&)> onDone)
     if (options.prepareCopy)
         options.prepareCopy (*copy);
 
+    // Le mix sans les effets du Master (pour un mastering) : ses inserts sont éteints, son volume reste
+    if (options.mix && ! options.mixMasterEffects)
+        for (auto p : Mixer::getInserts (copy->getMasterPluginList()))
+            p->setEnabled (false);
+
     taskIndex = 0;
     stemsPrepared = false;
     runNext();
+}
+
+StemPlan Job::prepareStem (te::AudioTrack& stem)
+{
+    auto plan = planStem (stem);
+    savedStates.clear();
+
+    auto save = [this] (te::Track& t)
+    {
+        SavedState s;
+        s.track = t.itemID;
+        s.muted = t.isMuted (false);
+
+        if (auto at = dynamic_cast<te::AudioTrack*> (&t))
+        {
+            if (auto d = at->getOutput().getDestinationTrack())
+                s.dest = d->itemID;
+            else
+                s.device = at->getOutput().getOutputDeviceID();
+        }
+
+        savedStates.push_back (s);
+    };
+
+    // Elle sort directement (sans son groupe), et on l'entend même si elle était coupée
+    save (stem);
+    stem.getOutput().setOutputToDefaultDevice (false);
+    stem.setMute (false);
+
+    for (auto f = stem.getParentFolderTrack(); f != nullptr; f = f->getParentFolderTrack())
+    {
+        save (*f);
+        f->setMute (false);
+    }
+
+    // Un retour d'effet : les pistes qui lui envoient du son passent, mais leur son direct est coupé.
+    // Le rendu additionne toutes les pistes rendues qui ne sortent pas dans une autre : on ajoute donc, tout au bout
+    // de leurs effets (après les envois), un volume à -100 dB, retiré après le rendu.
+    for (auto t : plan.silenced)
+    {
+        auto plugin = copy->getPluginCache().createNewPlugin (te::VolumeAndPanPlugin::xmlTypeName, {});
+
+        if (auto vol = dynamic_cast<te::VolumeAndPanPlugin*> (plugin.get()))
+        {
+            vol->setVolumeDb (-100.0f);
+            t->pluginList.insertPlugin (plugin, -1, nullptr);
+            silencers.push_back (plugin);
+        }
+    }
+
+    return plan;
+}
+
+void Job::restoreStem()
+{
+    if (copy == nullptr)
+        return;
+
+    for (auto& p : silencers)
+        p->deleteFromParent();
+
+    silencers.clear();
+
+    for (auto it = savedStates.rbegin(); it != savedStates.rend(); ++it)
+    {
+        auto t = te::findTrackForID (*copy, it->track);
+
+        if (t == nullptr)
+            continue;
+
+        if (auto at = dynamic_cast<te::AudioTrack*> (t))
+        {
+            if (it->dest.isValid())
+                at->getOutput().setOutputToTrack (te::findAudioTrackForID (*copy, it->dest));
+            else
+                at->getOutput().setOutputToDeviceID (it->device);
+        }
+
+        t->setMute (it->muted);
+    }
+
+    savedStates.clear();
 }
 
 void Job::runNext()
@@ -213,35 +543,24 @@ void Job::runNext()
 
     if (taskIndex >= tasks.size())
     {
-        finish (true, {});
+        measureAndReport();
         return;
     }
 
     auto task = tasks[taskIndex];
     currentTask = task.name;
     te::AudioTrack* stemTrack = nullptr;
+    StemPlan plan;
 
     if (task.track.isValid())
     {
-        // Les pistes séparées : chacune sort directement (sans son groupe), et on l'entend même si elle était coupée
+        // Les pistes séparées sont rendues sans solo (chacune est rendue seule de toute façon)
         if (! stemsPrepared)
         {
             stemsPrepared = true;
 
             for (auto t : te::getAllTracks (*copy))
                 t->setSolo (false);
-
-            for (auto& tk : tasks)
-            {
-                if (auto t = te::findAudioTrackForID (*copy, tk.track))
-                {
-                    t->getOutput().setOutputToDefaultDevice (false);
-                    t->setMute (false);
-
-                    for (auto f = t->getParentFolderTrack(); f != nullptr; f = f->getParentFolderTrack())
-                        f->setMute (false);
-                }
-            }
         }
 
         stemTrack = te::findAudioTrackForID (*copy, task.track);
@@ -252,17 +571,32 @@ void Job::runNext()
             runNext();
             return;
         }
+
+        plan = prepareStem (*stemTrack);
+    }
+
+    auto& formats = copy->engine.getAudioFileFormatManager();
+    auto* format = options.fileType == FileType::aiff ? formats.getAiffFormat()
+                 : options.fileType == FileType::flac ? formats.getFlacFormat()
+                                                      : formats.getWavFormat();
+
+    if (format == nullptr)
+    {
+        finish (false, "Le format "_fr + getFileTypeName (options.fileType) + " n'est pas disponible sur cet ordinateur."_fr);
+        return;
     }
 
     te::Renderer::Parameters p (*copy);
-    p.destFile = getUniqueFile (folder, options.baseName + " - " + task.name);
-    p.audioFormat = copy->engine.getAudioFileFormatManager().getWavFormat();
+    p.destFile = getUniqueFile (folder, options.baseName + " - " + task.name, getExtension (options.fileType));
+    p.audioFormat = format;
     p.bitDepth = options.bitDepth;
     p.sampleRateForAudio = options.sampleRate;
     p.blockSizeForAudio = 512;
     p.time = range;
     p.checkNodesForAudio = false;
     p.ditheringEnabled = options.bitDepth == 16;
+
+    juce::String label;
 
     if (stemTrack == nullptr)
     {
@@ -272,21 +606,29 @@ void Job::runNext()
         // Avec DOC ART Master allumé, c'est lui qui règle le volume final (-14 LUFS) : on ne normalise pas
         p.shouldNormalise = options.normaliseMix && ! hasActiveMasterPlugin (*copy);
         p.normaliseToLevelDb = -1.0f;
+        label = options.mixMasterEffects ? "le mix, avec les effets du Master"
+                                         : "le mix, sans les effets du Master (pour le mastering)";
     }
     else
     {
-        p.tracksToDo = te::toBitSet (juce::Array<te::Track*> { stemTrack });
-        p.usePlugins = options.stemMode == StemMode::withEffects;
+        // Un retour d'effet n'a pas de version sèche : c'est le son de l'effet
+        const bool withEffects = options.stemMode == StemMode::withEffects || task.kind == StemKind::fxReturn;
+        p.tracksToDo = te::toBitSet (plan.tracksToDo);
+        p.usePlugins = withEffects;
         p.useMasterPlugins = false;
-        p.canRenderInMono = options.stemMode == StemMode::dry;
+        p.canRenderInMono = ! withEffects;
+
+        label = task.kind == StemKind::fxReturn ? "retour d'effet (le son de l'effet seul)"_fr
+              : task.kind == StemKind::group    ? (withEffects ? "groupe, avec ses effets" : "groupe, sec (le son des clips)")
+                                                : (withEffects ? "piste, avec ses effets" : "piste, sèche (le son des clips)"_fr);
     }
 
     auto file = p.destFile;
     std::weak_ptr<bool> weakAlive = alive;
 
-    handle = te::EditRenderer::render (p, [this, weakAlive, file] (tl::expected<juce::File, std::string> r)
+    handle = te::EditRenderer::render (p, [this, weakAlive, file, label] (tl::expected<juce::File, std::string> r)
     {
-        juce::MessageManager::callAsync ([this, weakAlive, file, r]
+        juce::MessageManager::callAsync ([this, weakAlive, file, label, r]
         {
             auto a = weakAlive.lock();
 
@@ -294,6 +636,7 @@ void Job::runNext()
                 return;
 
             handle.reset();
+            restoreStem();
 
             if (! r.has_value())
             {
@@ -302,8 +645,108 @@ void Job::runNext()
             }
 
             result.files.add (file);
+            fileLabels.add (label);
             ++taskIndex;
             runNext();
+        });
+    });
+}
+
+//==============================================================================
+static juce::String levelLine (const Loudness::Analysis& a, bool isMix)
+{
+    if (! a.ok)
+        return "pas de mesure";
+
+    juce::String s = Loudness::lufsText (a.integrated) + " (intégré), crête vraie "_fr + Loudness::dbtpText (a.truePeak)
+                     + ", crête "_fr + (a.samplePeak > -99.0f ? juce::String (a.samplePeak, 1).replace (".", ",") + " dBFS" : juce::String ("-"))
+                     + ", durée "_fr + EditHelpers::formatTime (a.seconds, false);
+
+    if (a.truePeak > 0.0f)
+        s << "  - attention : au-dessus de 0 dBTP, le son peut saturer (surtout une fois converti en MP3 / AAC)";
+    else if (isMix && a.truePeak > -1.0f)
+        s << "  - pour le streaming, vise -1 dBTP au plus";
+
+    return s;
+}
+
+void Job::measureAndReport()
+{
+    // Les niveaux des fichiers écrits (LUFS, True Peak), mesurés en arrière-plan, puis le rapport
+    measuring = true;
+    currentTask = "mesure des niveaux";
+
+    const auto files = result.files;
+    std::weak_ptr<bool> weakAlive = alive;
+
+    juce::Thread::launch ([this, weakAlive, files]
+    {
+        std::vector<Loudness::Analysis> levels;
+
+        for (auto& f : files)
+        {
+            if (auto a = weakAlive.lock(); a == nullptr || ! *a)
+                return;
+
+            levels.push_back (Loudness::analyseFile (f));
+        }
+
+        juce::MessageManager::callAsync ([this, weakAlive, levels]
+        {
+            auto a = weakAlive.lock();
+
+            if (a == nullptr || ! *a)
+                return;
+
+            measuring = false;
+            const bool hasMix = options.mix && ! levels.empty();
+
+            if (hasMix)
+            {
+                result.mixLevel = levels.front();
+                result.summary = "Mix : "_fr + Loudness::lufsText (result.mixLevel.integrated) + ", crête vraie "_fr
+                                 + Loudness::dbtpText (result.mixLevel.truePeak);
+            }
+
+            if (options.writeReport)
+            {
+                juce::String r;
+                r << "DOC ART STUDIO - rapport d'export" << juce::newLine << juce::newLine
+                  << "Session : " << sessionFile.getFileNameWithoutExtension() << juce::newLine
+                  << "Date : " << juce::Time::getCurrentTime().formatted ("%d/%m/%Y %H:%M") << juce::newLine;
+
+                const juce::String zone = options.range == Range::loop ? "la boucle"
+                                        : options.range == Range::section ? "une section"
+                                        : options.range == Range::markers ? "entre deux repères"_fr
+                                                                          : "tout le morceau";
+                r << "Zone : " << zone << ", de " << EditHelpers::formatTime (range.getStart().inSeconds(), false)
+                  << " à "_fr << EditHelpers::formatTime (range.getEnd().inSeconds(), false)
+                  << " (" << EditHelpers::formatTime (range.getLength().inSeconds(), false) << ")" << juce::newLine
+                  << "Format : " << describeFormat (options) << (options.bitDepth == 16 ? " (avec dither)" : "") << juce::newLine;
+
+                if (options.mix && options.normaliseMix)
+                    r << "Mix normalisé : crête à -1 dB (sauf avec DOC ART Master allumé)"_fr << juce::newLine;
+
+                r << juce::newLine << "Fichiers (" << result.files.size() << ") :" << juce::newLine;
+
+                for (int i = 0; i < result.files.size(); ++i)
+                {
+                    r << "- " << result.files[i].getFileName() << " : " << fileLabels[i] << juce::newLine;
+
+                    if (i < (int) levels.size())
+                        r << "    " << levelLine (levels[(size_t) i], hasMix && i == 0) << juce::newLine;
+                }
+
+                r << juce::newLine << "Les fichiers séparés commencent tous au même instant : ils se recalent tels quels dans n'importe quel logiciel."_fr
+                  << juce::newLine;
+
+                auto report = getUniqueFile (folder, "Rapport d'export", ".txt");
+
+                if (report.replaceWithText (r, false, false, "\n"))
+                    result.report = report;
+            }
+
+            finish (true, {});
         });
     });
 }
@@ -314,6 +757,7 @@ void Job::finish (bool ok, const juce::String& error)
         return;
 
     running = false;
+    measuring = false;
     result.ok = ok;
     result.error = error;
     handle.reset();
@@ -354,34 +798,51 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
 {
     auto* settings = AppSettings::get();
 
-    mixToggle.setButtonText ("Le mix : toutes les pistes, comme tu l'entends (effets, groupes, Master)");
+    mixToggle.setButtonText ("Le mix : toutes les pistes, comme tu l'entends");
     mixToggle.setToggleState (settings == nullptr || settings->getBool ("exportMix", true), juce::dontSendNotification);
-    stemsToggle.setButtonText ("Les pistes séparées :"_fr);
+    stemsToggle.setButtonText ("Séparément :"_fr);
     stemsToggle.setToggleState (settings != nullptr && settings->getBool ("exportStems", false), juce::dontSendNotification);
     normaliseToggle.setButtonText (hasActiveMasterPlugin (edit) ? "Normaliser le mix : non, DOC ART Master règle le volume (-14 LUFS)"_fr
                                                                 : "Normaliser le mix (crête à -1 dB)"_fr);
     normaliseToggle.setToggleState (settings != nullptr && settings->getBool ("exportNormalise", false), juce::dontSendNotification);
+    ownFolderToggle.setButtonText ("Ranger cet export dans un dossier à part (nom et date)"_fr);
+    ownFolderToggle.setToggleState (settings != nullptr && settings->getBool ("exportOwnFolder", false), juce::dontSendNotification);
+    reportToggle.setButtonText ("Écrire le rapport d'export : réglages, fichiers, niveaux mesurés (LUFS, crêtes)"_fr);
+    reportToggle.setToggleState (settings == nullptr || settings->getBool ("exportReport", true), juce::dontSendNotification);
 
-    for (auto* t : { &mixToggle, &stemsToggle, &normaliseToggle })
+    for (auto* t : { &mixToggle, &stemsToggle, &normaliseToggle, &ownFolderToggle, &reportToggle })
     {
         styleToggle (*t);
         t->onClick = [this] { updateEnablement(); };
         addAndMakeVisible (*t);
     }
 
+    // Le mix avec ou sans les effets du Master (pour l'envoyer à un ingénieur de mastering)
+    mixMasterBox.addItem ("avec les effets du Master", 1);
+    mixMasterBox.addItem ("sans les effets du Master (pour le mastering)", 2);
+    mixMasterBox.setSelectedId (settings != nullptr && settings->getInt ("exportMixMaster", 1) == 2 ? 2 : 1, juce::dontSendNotification);
+    mixMasterBox.setTooltip ("Sans les effets du Master : DOC ART Master, le limiteur et les autres effets du Master sont retirés du fichier ; le volume du Master reste."_fr);
+
     stemModeBox.addItem ("avec leurs effets (inserts, volume, panoramique)", 1);
     stemModeBox.addItem ("sèches (le son des clips seulement)"_fr, 2);
     stemModeBox.setSelectedId (settings != nullptr ? juce::jlimit (1, 2, settings->getInt ("exportStemMode", 1)) : 1, juce::dontSendNotification);
 
-    // Les pistes : les voix cochées au départ
+    // Les pistes, les groupes et les retours d'effet : les voix cochées au départ
     const auto defaults = Export::getDefaultStemTracks (edit);
 
     for (auto t : Export::getStemCandidates (edit))
     {
-        auto* tb = stemToggles.add (new juce::ToggleButton (t->getName()));
+        auto* tb = stemToggles.add (new juce::ToggleButton (Export::getStemLabel (*t)));
         styleToggle (*tb);
         tb->setColour (juce::ToggleButton::tickColourId, EditHelpers::getTrackColour (*t));
         tb->setToggleState (defaults.contains (t), juce::dontSendNotification);
+        tb->onClick = [this] { updateEnablement(); };
+
+        if (Export::getStemKind (*t) == Export::StemKind::group)
+            tb->setTooltip ("Le groupe : les pistes qui y sortent, passées par ses effets"_fr);
+        else if (Export::getStemKind (*t) == Export::StemKind::fxReturn)
+            tb->setTooltip ("Le son de l'effet seul (sa réverbe, son delay...), sans le son direct des pistes qui lui envoient du son"_fr);
+
         stemsHolder.addAndMakeVisible (tb);
         stemIDs.add (t->itemID);
     }
@@ -389,6 +850,26 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     stemsViewport.setViewedComponent (&stemsHolder, false);
     stemsViewport.setScrollBarsShown (true, false);
     addAndMakeVisible (stemsViewport);
+
+    allStemsButton.setButtonText ("Tout");
+    allStemsButton.setTooltip ("Cocher toutes les pistes, tous les groupes et tous les retours d'effet (export multipiste)");
+    allStemsButton.onClick = [this]
+    {
+        for (auto* tb : stemToggles)
+            tb->setToggleState (true, juce::dontSendNotification);
+
+        stemsToggle.setToggleState (true, juce::dontSendNotification);
+        updateEnablement();
+    };
+    noStemsButton.setButtonText ("Aucune");
+    noStemsButton.setTooltip ("Tout décocher"_fr);
+    noStemsButton.onClick = [this]
+    {
+        for (auto* tb : stemToggles)
+            tb->setToggleState (false, juce::dontSendNotification);
+
+        updateEnablement();
+    };
 
     // La zone
     Export::Options o;
@@ -408,23 +889,46 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
         sectionIDs.add (s->itemID);
     }
 
+    // D'un repère au suivant, et du dernier à la fin
+    const auto markers = Markers::getAll (edit);
+
+    for (int i = 0; i < markers.size(); ++i)
+    {
+        o.range = Export::Range::markers;
+        o.markerFrom = markers[i]->itemID;
+        o.markerTo = i + 1 < markers.size() ? markers[i + 1]->itemID : te::EditItemID();
+
+        if (Export::getRange (edit, o).getLength().inSeconds() <= 0.0)
+            continue;
+
+        const auto from = "« "_fr + Markers::getName (*markers[i]) + " »"_fr;
+        const auto text = i + 1 < markers.size() ? "Du repère "_fr + from + " au repère « "_fr + Markers::getName (*markers[i + 1]) + " » : "_fr
+                                                 : "Du repère "_fr + from + " à la fin : "_fr;
+        rangeBox.addItem (text + Export::describeRange (edit, o), 1000 + markerRanges.size());
+        markerRanges.add ({ o.markerFrom, o.markerTo });
+    }
+
     rangeBox.setSelectedId (1, juce::dontSendNotification);
 
-    formatBox.addItem ("WAV 16 bits (CD)", 16);
-    formatBox.addItem ("WAV 24 bits (conseillé)"_fr, 24);
-    formatBox.addItem ("WAV 32 bits flottant", 32);
-    formatBox.setSelectedId (settings != nullptr ? settings->getInt ("exportBitDepth", 24) : 24, juce::dontSendNotification);
+    // Le format
+    for (auto t : { Export::FileType::wav, Export::FileType::aiff, Export::FileType::flac })
+        typeBox.addItem (Export::getFileTypeName (t), (int) t + 1);
 
-    if (formatBox.getSelectedId() == 0)
-        formatBox.setSelectedId (24, juce::dontSendNotification);
+    typeBox.setSelectedId (settings != nullptr ? juce::jlimit (1, 3, settings->getInt ("exportType", 1)) : 1, juce::dontSendNotification);
+    typeBox.setTooltip ("WAV : le plus courant. AIFF : la même qualité, format Apple. FLAC : la même qualité en fichiers deux fois plus légers (sans perte)."_fr);
+    typeBox.onChange = [this] { updateBitDepths(); updateEnablement(); };
 
-    rateBox.addItem ("44,1 kHz", 44100);
-    rateBox.addItem ("48 kHz", 48000);
+    formatBox.setTooltip ("16 bits : CD (avec dither). 24 bits : conseillé pour tout le reste. 32 bits flottant : pour continuer à travailler les fichiers."_fr);
+    updateBitDepths();
+
+    for (auto rate : Export::getSampleRates())
+        rateBox.addItem (rate % 1000 == 0 ? juce::String (rate / 1000) + " kHz" : juce::String (rate / 1000.0, 1).replace (".", ",") + " kHz", rate);
+
     const int deviceRate = juce::roundToInt (edit.engine.getDeviceManager().getSampleRate());
     const int savedRate = settings != nullptr ? settings->getInt ("exportSampleRate", 0) : 0;
-    rateBox.setSelectedId (savedRate == 44100 || savedRate == 48000 ? savedRate : (deviceRate == 44100 ? 44100 : 48000), juce::dontSendNotification);
+    rateBox.setSelectedId (Export::getSampleRates().contains (savedRate) ? savedRate : (deviceRate == 44100 ? 44100 : 48000), juce::dontSendNotification);
 
-    for (auto* c : { &stemModeBox, &rangeBox, &formatBox, &rateBox })
+    for (auto* c : { &stemModeBox, &rangeBox, &formatBox, &rateBox, &typeBox, &mixMasterBox })
     {
         styleCombo (*c);
         addAndMakeVisible (*c);
@@ -486,8 +990,10 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     styleButton (exportButton, true);
     styleButton (closeButton);
     styleButton (revealButton);
+    styleButton (allStemsButton);
+    styleButton (noStemsButton);
 
-    for (auto* b : { &folderButton, &exportButton, &closeButton })
+    for (auto* b : { &folderButton, &exportButton, &closeButton, &allStemsButton, &noStemsButton })
         addAndMakeVisible (*b);
 
     addChildComponent (revealButton);
@@ -496,9 +1002,10 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     progressBar.setColour (juce::ProgressBar::backgroundColourId, Theme::surface2);
     statusLabel.setColour (juce::Label::textColourId, Theme::text);
     statusLabel.setFont (Theme::font (12.5f));
+    statusLabel.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (statusLabel);
 
-    setSize (640, 650);
+    setSize (680, 720);
     updateEnablement();
 }
 
@@ -525,10 +1032,26 @@ void ExportPanel::setStemChecked (te::AudioTrack& t, bool checked)
     updateEnablement();
 }
 
+void ExportPanel::updateBitDepths()
+{
+    const auto type = (Export::FileType) juce::jlimit (0, 2, typeBox.getSelectedId() - 1);
+    const int wanted = formatBox.getSelectedId() > 0 ? formatBox.getSelectedId()
+                                                     : (AppSettings::get() != nullptr ? AppSettings::get()->getInt ("exportBitDepth", 24) : 24);
+    formatBox.clear (juce::dontSendNotification);
+
+    for (auto bits : Export::getBitDepths (type))
+        formatBox.addItem (bits == 16 ? juce::String ("16 bits (CD, avec dither)")
+                         : bits == 24 ? "24 bits (conseillé)"_fr
+                                      : juce::String ("32 bits flottant"), bits);
+
+    formatBox.setSelectedId (Export::getBitDepths (type).contains (wanted) ? wanted : 24, juce::dontSendNotification);
+}
+
 Export::Options ExportPanel::getOptions() const
 {
     Export::Options o;
     o.mix = mixToggle.getToggleState();
+    o.mixMasterEffects = mixMasterBox.getSelectedId() != 2;
     o.stems = stemsToggle.getToggleState();
     o.stemMode = stemModeBox.getSelectedId() == 2 ? Export::StemMode::dry : Export::StemMode::withEffects;
 
@@ -537,15 +1060,28 @@ Export::Options ExportPanel::getOptions() const
             o.stemTracks.add (stemIDs[i]);
 
     const int r = rangeBox.getSelectedId();
-    o.range = r == 2 ? Export::Range::loop : (r >= 3 ? Export::Range::section : Export::Range::wholeSong);
 
-    if (r >= 3)
-        o.section = sectionIDs[r - 3];
+    if (r >= 1000 && r - 1000 < markerRanges.size())
+    {
+        o.range = Export::Range::markers;
+        o.markerFrom = markerRanges[r - 1000].first;
+        o.markerTo = markerRanges[r - 1000].second;
+    }
+    else
+    {
+        o.range = r == 2 ? Export::Range::loop : (r >= 3 && r - 3 < sectionIDs.size() ? Export::Range::section : Export::Range::wholeSong);
 
+        if (o.range == Export::Range::section)
+            o.section = sectionIDs[r - 3];
+    }
+
+    o.fileType = (Export::FileType) juce::jlimit (0, 2, typeBox.getSelectedId() - 1);
     o.bitDepth = formatBox.getSelectedId() > 0 ? formatBox.getSelectedId() : 24;
     o.sampleRate = rateBox.getSelectedId() > 0 ? (double) rateBox.getSelectedId() : 48000.0;
     o.normaliseMix = normaliseToggle.getToggleState();
     o.folder = folder;
+    o.ownFolder = ownFolderToggle.getToggleState();
+    o.writeReport = reportToggle.getToggleState();
     o.baseName = nameEditor.getText().trim();
     return o;
 }
@@ -559,11 +1095,15 @@ void ExportPanel::updateEnablement()
         tb->setEnabled (stems && ! busy);
 
     stemModeBox.setEnabled (stems && ! busy);
+    allStemsButton.setEnabled (! busy && ! stemToggles.isEmpty());
+    noStemsButton.setEnabled (stems && ! busy);
     normaliseToggle.setEnabled (mixToggle.getToggleState() && ! busy && ! hasActiveMasterPlugin (edit));
+    mixMasterBox.setEnabled (mixToggle.getToggleState() && ! busy && ! Mixer::getInserts (edit.getMasterPluginList()).isEmpty());
 
     for (juce::Component* c : { (juce::Component*) &mixToggle, (juce::Component*) &stemsToggle, (juce::Component*) &rangeBox,
-                                (juce::Component*) &formatBox, (juce::Component*) &rateBox, (juce::Component*) &nameEditor,
-                                (juce::Component*) &folderButton })
+                                (juce::Component*) &formatBox, (juce::Component*) &rateBox, (juce::Component*) &typeBox,
+                                (juce::Component*) &nameEditor, (juce::Component*) &folderButton,
+                                (juce::Component*) &ownFolderToggle, (juce::Component*) &reportToggle })
         c->setEnabled (! busy);
 
     const auto o = getOptions();
@@ -582,11 +1122,15 @@ void ExportPanel::startExport()
     if (auto* settings = AppSettings::get())
     {
         settings->setBool ("exportMix", o.mix);
+        settings->setInt ("exportMixMaster", o.mixMasterEffects ? 1 : 2);
         settings->setBool ("exportStems", o.stems);
         settings->setBool ("exportNormalise", o.normaliseMix);
         settings->setInt ("exportStemMode", o.stemMode == Export::StemMode::dry ? 2 : 1);
+        settings->setInt ("exportType", (int) o.fileType + 1);
         settings->setInt ("exportBitDepth", o.bitDepth);
         settings->setInt ("exportSampleRate", juce::roundToInt (o.sampleRate));
+        settings->setBool ("exportOwnFolder", o.ownFolder);
+        settings->setBool ("exportReport", o.writeReport);
     }
 
     lastResult = {};
@@ -634,8 +1178,18 @@ void ExportPanel::showDone (const Export::Result& r)
         for (auto& f : r.files)
             names.add (f.getFileName());
 
-        statusLabel.setText ("Export terminé : "_fr + juce::String (r.files.size()) + (r.files.size() > 1 ? " fichiers" : " fichier")
-                               + " dans " + folder.getFileName() + " (" + names.joinIntoString (", ") + ")", juce::dontSendNotification);
+        juce::String text = "Export terminé : "_fr + juce::String (r.files.size()) + (r.files.size() > 1 ? " fichiers" : " fichier")
+                            + " dans « "_fr + r.folder.getFileName() + " »"_fr;
+
+        if (r.summary.isNotEmpty())
+            text << ". " << r.summary;
+
+        if (r.report.existsAsFile())
+            text << ". Rapport : " << r.report.getFileName();
+
+        text << juce::newLine << names.joinIntoString (", ");
+        statusLabel.setText (text, juce::dontSendNotification);
+        statusLabel.setTooltip (names.joinIntoString ("\n"));
         revealButton.setVisible (true);
     }
     else
@@ -654,28 +1208,33 @@ void ExportPanel::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::surface1);
 
-    auto caption = [&g] (const juce::String& text, int y)
+    const char* captions[] = { "QUOI", "ZONE", "FORMAT", "NOM DES FICHIERS ET DOSSIER" };
+
+    for (int i = 0; i < 4; ++i)
     {
         g.setColour (Theme::textFaint);
         g.setFont (Theme::captionFont());
-        g.drawText (text, 20, y, 300, 14, juce::Justification::centredLeft, false);
-    };
-
-    caption ("QUOI", 16);
-    caption ("ZONE", 302);
-    caption ("FORMAT", 360);
-    caption ("NOM DES FICHIERS ET DOSSIER", 446);
+        g.drawText (captions[i], 20, captionY[i], 300, 14, juce::Justification::centredLeft, false);
+    }
 }
 
 void ExportPanel::resized()
 {
     auto r = getLocalBounds().reduced (20, 0);
+    captionY[0] = 16;
     r.removeFromTop (34);
-    mixToggle.setBounds (r.removeFromTop (26));
+
+    auto mixRow = r.removeFromTop (26);
+    mixMasterBox.setBounds (mixRow.removeFromRight (290).reduced (0, 1));
+    mixToggle.setBounds (mixRow);
     r.removeFromTop (4);
 
     auto stemsRow = r.removeFromTop (26);
-    stemsToggle.setBounds (stemsRow.removeFromLeft (190));
+    stemsToggle.setBounds (stemsRow.removeFromLeft (130));
+    noStemsButton.setBounds (stemsRow.removeFromRight (70).reduced (0, 1));
+    stemsRow.removeFromRight (6);
+    allStemsButton.setBounds (stemsRow.removeFromRight (54).reduced (0, 1));
+    stemsRow.removeFromRight (10);
     stemModeBox.setBounds (stemsRow.reduced (0, 1));
     r.removeFromTop (6);
 
@@ -695,18 +1254,23 @@ void ExportPanel::resized()
     stemsHolder.setSize (stemsViewport.getWidth() - 12, y + 24);
 
     r.removeFromTop (8);
+    captionY[1] = r.getY() + 2;
     r.removeFromTop (18);
     rangeBox.setBounds (r.removeFromTop (28));
     r.removeFromTop (12);
+    captionY[2] = r.getY() + 2;
     r.removeFromTop (18);
 
     auto fmt = r.removeFromTop (28);
+    typeBox.setBounds (fmt.removeFromLeft (110));
+    fmt.removeFromLeft (10);
     formatBox.setBounds (fmt.removeFromLeft (230));
     fmt.removeFromLeft (10);
-    rateBox.setBounds (fmt.removeFromLeft (120));
+    rateBox.setBounds (fmt.removeFromLeft (110));
     r.removeFromTop (6);
     normaliseToggle.setBounds (r.removeFromTop (24));
     r.removeFromTop (10);
+    captionY[3] = r.getY() + 2;
     r.removeFromTop (18);
 
     nameEditor.setBounds (r.removeFromTop (28));
@@ -714,6 +1278,9 @@ void ExportPanel::resized()
     auto folderRow = r.removeFromTop (26);
     folderButton.setBounds (folderRow.removeFromRight (100));
     folderLabel.setBounds (folderRow);
+    r.removeFromTop (4);
+    ownFolderToggle.setBounds (r.removeFromTop (24));
+    reportToggle.setBounds (r.removeFromTop (24));
 
     auto bottom = getLocalBounds().reduced (20, 14).removeFromBottom (32);
     exportButton.setBounds (bottom.removeFromRight (130));
@@ -722,7 +1289,7 @@ void ExportPanel::resized()
     bottom.removeFromRight (8);
     revealButton.setBounds (bottom.removeFromRight (150));
 
-    auto status = getLocalBounds().reduced (20, 14).withTrimmedBottom (40).removeFromBottom (36);
+    auto status = getLocalBounds().reduced (20, 14).withTrimmedBottom (40).removeFromBottom (50);
     progressBar.setBounds (status.removeFromTop (10));
     statusLabel.setBounds (status);
 }

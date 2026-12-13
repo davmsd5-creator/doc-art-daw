@@ -125,8 +125,9 @@ void MainComponent::showExportDialog()
     exportPanel = panel;
     panel->onFinished = [this] (const Export::Result& r)
     {
-        showMessage (r.ok ? "Export terminé : "_fr + juce::String (r.files.size()) + (r.files.size() > 1 ? " fichiers WAV" : " fichier WAV")
-                     : r.error);
+        showMessage (r.ok ? "Export terminé : "_fr + juce::String (r.files.size()) + (r.files.size() > 1 ? " fichiers" : " fichier")
+                                + (r.summary.isNotEmpty() ? " - " + r.summary : juce::String())
+                          : r.error);
     };
 
     juce::DialogWindow::LaunchOptions o;
