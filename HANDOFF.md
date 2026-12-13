@@ -133,9 +133,9 @@ Détail complet pour l'utilisateur dans `README.md`. Résumé :
 | Commit | Contenu | État CI |
 |---|---|---|
 | `fb88bdf` | Correctif Mac (barre de menus qui retenait une piste) | V6.5 : Windows ✔, Mac ✔ (page `voix-v6-etape-5`) |
-| `2ee9b54` | V6, étape 6 : plugins externes | poussé ; fabrication V6.6 en cours au moment de la rédaction |
-| `fd012c1` | V6, étape 7 : sécurité des projets | poussé avec ce document |
-| (dernier) | V6, étape 8 : export pro + ce HANDOFF.md | poussé avec ce document |
+| `2ee9b54` | V6, étape 6 : plugins externes | Windows ✔, Mac ✔ (page `voix-v6-etape-6`, 34 fichiers) |
+| `fd012c1` | V6, étape 7 : sécurité des projets | poussé avec l'étape 8 (sa page n'est pas fabriquée à part : l'étape 8 la contient) |
+| `1d308e8` | V6, étape 8 : export pro + ce HANDOFF.md | fabrication lancée le 13/12/2026 à 21:50 UTC (page `voix-v6-etape-8`) |
 
 ### Étape 8 (export pro) — ce qui a été fait
 
@@ -161,7 +161,7 @@ Si la page de version de l'étape 8 n'existe pas encore sur GitHub, vérifier la
 2. **Barre de menus macOS** : elle garde les `PopupMenu` (et leurs lambdas) en vie. Une lambda de menu ne doit **jamais capturer un `te::Track::Ptr` ni un pointeur brut vers l'Edit** (plantage à la réouverture d'une session). Capturer `juce::Component::SafePointer<MainComponent>` + `te::EditItemID`, et retrouver la piste au clic. Un test garde-fou existe (« pl0 »).
 3. **Textes non ASCII** : tout littéral avec accents, « », etc. doit porter le suffixe **`_fr`** (`"Écrire"_fr`), sinon il s'affiche en mojibake (« Ã  »). Vérifier les captures du test.
 4. **CI et `build.yml`** : GitHub refuse (403) de créer la page de version d'un commit qui modifie `build.yml` si un commit plus récent est poussé pendant sa fabrication → après un commit qui touche `build.yml`, attendre la fin de sa fabrication avant de pousser à nouveau. La concurrence est `cancel-in-progress: false` : un push pendant une fabrication met le suivant en attente (un troisième push remplace celui en attente).
-5. **Runner Apple Silicon** : `macos-15` n'obtenait jamais de machine → passé sur `macos-14`. À surveiller.
+5. **Test sur Mac Apple Silicon (job « Test sur Mac Apple Silicon », `needs: mac`)** : `macos-15` n'obtenait jamais de machine → passé sur `macos-14`, mais en V6.5 et V6.6 GitHub l'a encore **annulé une seconde après la fin du job Mac** (aucun pas exécuté). La version Mac **universelle** (arm64 + x86_64) est fabriquée et testée sur `macos-15-intel` ; elle n'est donc **pas encore testée automatiquement sur une puce M**. Piste : vérifier la disponibilité des runners arm64 pour ce dépôt (`macos-14` / `macos-latest`) ou rendre ce job facultatif.
 6. **Rendu Tracktion** : voir section 3 (sortie « none » ignorée au rendu ; entrées des groupes ajoutées automatiquement même si non autorisées).
 7. **Automation** : pendant la lecture, les valeurs automatisées sont écrites dans l'état des plugins de façon asynchrone ; `ArrangeView` ignore les changements de propriétés des plugins sauf `busNum` / `enabled` (sinon redessin permanent). En mode Écriture, Tracktion passe la piste en Latch à la fin.
 8. **Couloirs de prises** : les fondus enchaînés sont de petits clips cachés (« crossfade clips ») ; `Lanes::audioClips()` et `ClipEdit::isEditable` les excluent ; toute opération de montage commence par `removeCrossfades` et finit par `tidy` (qui les recrée).
