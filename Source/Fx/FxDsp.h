@@ -153,6 +153,59 @@ namespace Fx::Dsp
         return seconds <= 0.0 ? 0.0f : (float) std::exp (-1.0 / (seconds * sampleRate));
     }
 
+
+    //==============================================================================
+    /** La courbe d'un compresseur (genou doux) : la baisse de gain en dB (négative ou nulle). */
+    inline float compressorGainDb (float levelDb, float threshold, float ratio, float knee) noexcept
+    {
+        const float over = levelDb - threshold, slope = 1.0f / juce::jmax (1.0f, ratio) - 1.0f;
+
+        if (knee > 0.0f && 2.0f * std::abs (over) <= knee)
+        {
+            const float t = over + knee * 0.5f;
+            return slope * t * t / (2.0f * knee);
+        }
+
+        return over > 0.0f ? slope * over : 0.0f;
+    }
+
+    /** La courbe d'un expandeur vers le bas (gate quand le ratio est grand) : baisse en dB, limitée à `range`. */
+    inline float expanderGainDb (float levelDb, float threshold, float ratio, float knee, float range) noexcept
+    {
+        const float under = threshold - levelDb;
+        float g = 0.0f;
+
+        if (knee > 0.0f && 2.0f * std::abs (under) <= knee)
+        {
+            const float t = under + knee * 0.5f;
+            g = -(juce::jmax (1.0f, ratio) - 1.0f) * t * t / (2.0f * knee);
+        }
+        else if (under > 0.0f)
+        {
+            g = -(juce::jmax (1.0f, ratio) - 1.0f) * under;
+        }
+
+        return juce::jmax (-range, g);
+    }
+
+    /** Suiveur d'enveloppe : attaque et relâchement séparés (sur une valeur positive : crête ou carré). */
+    struct Envelope
+    {
+        float value = 0.0f, attack = 0.0f, release = 0.0f;
+
+        void setTimes (double sampleRate, double attackSeconds, double releaseSeconds)
+        {
+            attack = timeCoef (sampleRate, attackSeconds);
+            release = timeCoef (sampleRate, releaseSeconds);
+        }
+
+        inline float process (float x) noexcept
+        {
+            value = x + (value - x) * (x > value ? attack : release);
+            return value;
+        }
+    };
+
     //==============================================================================
     /** Une ligne de retard fractionnaire (interpolation cubique), longueur fixée dans prepare(). */
     class DelayLine

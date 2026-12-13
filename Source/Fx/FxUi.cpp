@@ -57,7 +57,7 @@ void Knob::paint (juce::Graphics& g)
 
     g.setColour (Theme::textDim);
     g.setFont (Theme::captionFont());
-    g.drawText (spec.label, labelArea, juce::Justification::centred, false);
+    g.drawFittedText (spec.label, labelArea.toNearestInt(), juce::Justification::centred, 1, 0.6f);
 
     g.setColour (isMouseOverOrDragging() ? Theme::goldBright : Theme::text);
     g.setFont (Theme::font (11.5f, true));
@@ -176,7 +176,7 @@ void ChoiceBox::paint (juce::Graphics& g)
     {
         g.setColour (Theme::textDim);
         g.setFont (Theme::captionFont());
-        g.drawText (param.getSpec().label, b.removeFromTop (15.0f), juce::Justification::centred, false);
+        g.drawFittedText (param.getSpec().label, b.removeFromTop (15.0f).toNearestInt(), juce::Justification::centred, 1, 0.6f);
         b.removeFromTop (2.0f);
     }
 

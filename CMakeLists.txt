@@ -88,6 +88,8 @@ set(DOCART_SOURCES
     Source/Fx/FxPlugin.cpp
     Source/Fx/FxEffects.cpp
     Source/Fx/FxEq.cpp
+    Source/Fx/FxDisplays.cpp
+    Source/Fx/FxDynamics.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp

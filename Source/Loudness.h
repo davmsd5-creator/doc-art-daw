@@ -1,6 +1,7 @@
 #pragma once
 
-#include "DocArtCommon.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+#include "FrenchText.h"
 
 //==============================================================================
 /** Mesurer le volume comme les plateformes de streaming (V5, étape 3).

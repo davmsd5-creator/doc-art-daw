@@ -1,18 +1,22 @@
-## DOC ART STUDIO V6 - étape 1 : l'architecture des effets et DOC ART EQ
+## DOC ART STUDIO V6 - étape 2 : la dynamique (compresseur, gate, de-esser, transient, limiteur)
 
-La V6 transforme DOC ART STUDIO en studio pro. Cette page est mise à jour à chaque étape de la V6.
+La V6 transforme DOC ART STUDIO en studio pro. Chaque étape a sa page ; celle-ci est la plus récente.
 
-### Étape 1 : une base commune pour tous les effets DOC ART
-- Chaque nouvel effet DOC ART a la **même fenêtre** : son nom, le menu **Réglages** (réglages d'usine et « mes réglages »), le bouton **ACTIF / CONTOURNÉ** pour comparer avec et sans, un gain d'**Entrée** et de **Sortie** avec leurs vumètres.
-- Tous les boutons sont **automatisables** et **enregistrés dans le projet**. Glisser = régler, **Maj** = réglage fin, **double-clic** = valeur par défaut, molette, clic droit = menu.
-- Les réglages **glissent** (20 ms) : pas de clic quand on tourne un bouton pendant la lecture.
-- Console > case d'effet > **Effets intégrés** : rangés par catégorie (EQ, Dynamique, Espace, Couleur, Stéréo, Voix, Restauration, Master). Les effets simples du moteur restent là pour les anciens projets.
+### 5 nouveaux effets DOC ART (Console > case d'effet > Effets intégrés > Dynamique)
+- **DOC ART Compresseur** : seuil, ratio, genou, attaque, relâchement (fixe, ou **automatique** : court après un coup isolé, long quand ça compresse sans arrêt), détection **crête** ou **RMS**, coupe-bas du détecteur (pour que les basses ne fassent pas pomper), **compensation automatique**, **mélange** (compression parallèle, façon « New York »). Réglages d'usine : Voix naturelle, Voix devant (rap, afro), Voix douce (kizomba, zouk), Bus voix : colle, Parallèle (New York), Beat : punch.
+- **DOC ART Gate** : **gate** (coupe franche) ou **expander** (en douceur), profondeur, hystérésis (pas de claquements quand le son hésite autour du seuil), attaque, **maintien**, relâchement, filtres du détecteur. Pour enlever le bruit entre les phrases.
+- **DOC ART De-Esser** : baisse les « s », « ch » et « t » seulement quand ils dépassent. Détection **relative** (le seuil suit le volume de la voix) ou absolue ; baisse **les aigus seulement** (le reste de la voix n'est pas touché) ou tout le signal ; **ÉCOUTER LES S** pour trouver la bonne fréquence.
+- **DOC ART Transient** : plus ou moins d'**attaque** (le claquant du début) et de **maintien** (la queue du son), sans seuil, rapide / moyen / doux, écrêtage doux, mélange.
+- **DOC ART Limiteur** : limiteur / maximiseur à **crête réelle** (le même que DOC ART Master), Gain pour pousser le son, plafond, relâchement, loudness de sortie affichée.
 
-### DOC ART EQ (catégorie EQ)
-- **8 bandes** : coupe-bas et coupe-haut (6, 12, 18, 24, 36 ou 48 dB/oct), grave et aigu (plateau ou cloche), 4 cloches (bas-médium, médium, haut-médium, présence).
-- Sur la courbe : **glisser une poignée** (fréquence et gain), **molette** = largeur (Q) ou pente, **double-clic** sur une poignée = allumer / éteindre, **double-clic dans le vide** = ajouter une bande à cet endroit.
-- **Analyseur de spectre** après l'EQ, avant l'EQ, ou éteint.
-- Réglages d'usine : Neutre, Voix : nettoyer le bas, Voix : présence et air, Voix : moins nasale, Voix douce (kizomba, zouk), Beat : de la place pour la voix, Téléphone, Bus : air et clarté.
+Chaque fenêtre montre la **courbe entrée / sortie** (avec le niveau qui arrive) et l'**historique** des 4 dernières secondes. Tout est automatisable, enregistré dans le projet, avec réglages d'usine et « mes réglages ».
+
+### Toujours là (étape 1)
+- **DOC ART EQ** : 8 bandes, coupe-bas / coupe-haut jusqu'à 48 dB/oct, analyseur de spectre.
+- La même fenêtre pour tous : Réglages, ACTIF / CONTOURNÉ, Entrée et Sortie avec vumètres.
+
+### Tests
+452 tests automatiques, dont les mesures de chaque effet (niveaux, temps, « s » baissés de 6 dB sans toucher la voix, crête réelle sous le plafond), 91 réglages au hasard sans aucun son qui part à l'infini, et chaque effet au moins 300 fois plus rapide que le temps réel.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

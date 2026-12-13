@@ -3,6 +3,7 @@
 #include "DocArtCommon.h"
 #include "Theme.h"
 #include "Loudness.h"
+#include "Fx/FxLimiter.h"
 
 //==============================================================================
 /** Le traitement de « DOC ART Master » (V5, étape 3), sans le moteur audio : utilisé par l'effet pendant
@@ -77,19 +78,8 @@ private:
     float compGrDb = 0.0f, compAttack = 0.0f, compRelease = 0.0f, compThreshold = -9.0f, compRatio = 1.5f;
 
     // Le limiteur
-    int lookahead = 88, latency = 95;
-    float ceilingLin = 0.89f, internalCeiling = 0.88f, releaseStep = 0.0f, releasedGain = 1.0f;
-    Loudness::TruePeakDetector detectors[2];
-    float lastInterval[2] {};
-    std::vector<float> minValues;
-    std::vector<juce::int64> minIndexes;
-    int minHead = 0, minSize = 0;
-    juce::int64 sampleIndex = 0;
-    std::vector<float> averageRing;
-    double averageSum = 0.0;
-    int averagePos = 0;
-    std::vector<float> delayLines[2];
-    int delayPos = 0;
+    int latency = 95;
+    Fx::Dsp::TruePeakLimiter limiter;       // partagé avec « DOC ART Limiteur »
 
     std::atomic<float> compressionDb { 0.0f }, limitingDb { 0.0f }, maxLimitingDb { 0.0f };
 };

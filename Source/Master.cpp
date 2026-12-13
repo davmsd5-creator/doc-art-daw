@@ -9,11 +9,6 @@ namespace
     constexpr float ln10Over20 = 0.11512925464970229f;
     constexpr float glueKneeDb = 6.0f;
 
-    int lookaheadFor (double sampleRate)
-    {
-        return juce::jmax (8, juce::roundToInt (0.002 * sampleRate));
-    }
-
     void setHighPass (double& b0, double& b1, double& b2, double& a1, double& a2, double fs, double f0)
     {
         const double w0 = juce::MathConstants<double>::twoPi * juce::jmin (f0, 0.45 * fs) / fs;
@@ -64,25 +59,18 @@ namespace
 
 int MasterDsp::latencyFor (double sampleRate)
 {
-    return Loudness::TruePeakDetector::halfTaps + lookaheadFor (sampleRate) - 1;
+    return Fx::Dsp::TruePeakLimiter::latencyFor (sampleRate);
 }
 
 void MasterDsp::prepare (double sr)
 {
     sampleRate = sr;
-    lookahead = lookaheadFor (sr);
     latency = latencyFor (sr);
-
-    minValues.assign ((size_t) lookahead + 1, 1.0f);
-    minIndexes.assign ((size_t) lookahead + 1, 0);
-    averageRing.assign ((size_t) lookahead, 1.0f);
-
-    for (auto& d : delayLines)
-        d.assign ((size_t) latency, 0.0f);
+    limiter.prepare (sr);
+    limiter.setReleaseSeconds (0.120);
 
     compAttack = (float) std::exp (-1.0 / (0.030 * sr));
     compRelease = (float) std::exp (-1.0 / (0.250 * sr));
-    releaseStep = (float) (1.0 - std::exp (-1.0 / (0.120 * sr)));
     gainSmoothing = (float) std::exp (-1.0 / (0.010 * sr));
 
     const auto s = settings;
@@ -99,21 +87,7 @@ void MasterDsp::reset()
     air.reset();
     compGrDb = 0.0f;
 
-    for (auto& d : detectors)
-        d.reset();
-
-    lastInterval[0] = lastInterval[1] = 0.0f;
-    minHead = minSize = 0;
-    sampleIndex = 0;
-    std::fill (averageRing.begin(), averageRing.end(), 1.0f);
-    averageSum = (double) lookahead;
-    averagePos = 0;
-    releasedGain = 1.0f;
-
-    for (auto& d : delayLines)
-        std::fill (d.begin(), d.end(), 0.0f);
-
-    delayPos = 0;
+    limiter.reset();
     gainLin = targetGainLin;
     compressionDb = limitingDb = maxLimitingDb = 0.0f;
 }
@@ -128,8 +102,7 @@ void MasterDsp::setSettings (const Settings& s)
     targetGainLin = juce::Decibels::decibelsToGain (s.gainDb);
     compThreshold = -6.0f - 12.0f * juce::jlimit (0.0f, 1.0f, s.glue);
     compRatio = 1.0f + 2.0f * juce::jlimit (0.0f, 1.0f, s.glue);
-    ceilingLin = juce::Decibels::decibelsToGain (juce::jlimit (-12.0f, 0.0f, s.ceilingDb));
-    internalCeiling = ceilingLin * juce::Decibels::decibelsToGain (-0.1f);     // une petite marge de sécurité
+    limiter.setCeilingDb (juce::jlimit (-12.0f, 0.0f, s.ceilingDb));     // marge de sécurité de 0,1 dB comprise
 
     if (toneChanged || lowCut.b0 == 1.0)
         updateFilters();
@@ -146,13 +119,12 @@ void MasterDsp::process (float* const* channels, int numChannels, int numSamples
 {
     const int nc = juce::jmin (2, numChannels);
 
-    if (nc <= 0 || numSamples <= 0 || averageRing.empty())
+    if (nc <= 0 || numSamples <= 0)
         return;
 
     const bool useGlue = settings.glue > 0.001f;
     const float slope = 1.0f / compRatio - 1.0f;
-    const int capacity = (int) minValues.size();
-    float maxCompression = 0.0f, minGain = 1.0f;
+    float maxCompression = 0.0f;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -192,54 +164,14 @@ void MasterDsp::process (float* const* channels, int numChannels, int numSamples
             maxCompression = juce::jmax (maxCompression, -compGrDb);
         }
 
-        // 4) Le limiteur : la crête réelle autour de l'échantillon, liée entre les canaux
-        float peak = 0.0f;
+        // 4) Le limiteur à crête réelle (retard compensé par le studio)
+        limiter.processFrame (s, nc);
 
         for (int c = 0; c < nc; ++c)
-        {
-            const float interval = detectors[c].push (s[c]);
-            peak = juce::jmax (peak, interval, lastInterval[c]);
-            lastInterval[c] = interval;
-        }
-
-        const float required = peak > internalCeiling ? internalCeiling / peak : 1.0f;
-
-        // Le plus petit gain demandé sur les `lookahead` derniers échantillons (file monotone)
-        while (minSize > 0 && minValues[(size_t) ((minHead + minSize - 1) % capacity)] >= required)
-            --minSize;
-
-        const int tail = (minHead + minSize) % capacity;
-        minValues[(size_t) tail] = required;
-        minIndexes[(size_t) tail] = sampleIndex;
-        ++minSize;
-
-        while (minIndexes[(size_t) minHead] <= sampleIndex - lookahead)
-        {
-            minHead = (minHead + 1) % capacity;
-            --minSize;
-        }
-
-        ++sampleIndex;
-
-        // Remontée douce (120 ms), puis moyenne sur la fenêtre : le gain est déjà bas quand la crête arrive
-        releasedGain = juce::jmin (minValues[(size_t) minHead], releasedGain + (1.0f - releasedGain) * releaseStep);
-        averageSum += (double) releasedGain - (double) averageRing[(size_t) averagePos];
-        averageRing[(size_t) averagePos] = releasedGain;
-        averagePos = (averagePos + 1) % lookahead;
-        const float g = (float) (averageSum / (double) lookahead);
-        minGain = juce::jmin (minGain, g);
-
-        for (int c = 0; c < nc; ++c)
-        {
-            auto& line = delayLines[c];
-            const float delayed = line[(size_t) delayPos];
-            line[(size_t) delayPos] = s[c];
-            channels[c][i] = juce::jlimit (-ceilingLin, ceilingLin, delayed * g);
-        }
-
-        delayPos = (delayPos + 1) % latency;
+            channels[c][i] = s[c];
     }
 
+    const float minGain = limiter.takeMinGain();
     const float limiting = minGain < 1.0f ? -juce::Decibels::gainToDecibels (minGain, -100.0f) : 0.0f;
     compressionDb = maxCompression;
     limitingDb = limiting;
