@@ -8,6 +8,7 @@
 #include "Commands.h"
 #include "AddTrackDialog.h"
 #include "SelfTestKit.h"
+#include "ProjectSafety.h"
 #include <tracktion_graph/tracktion_graph.h>
 
 namespace
@@ -456,6 +457,9 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     outDir.createDirectory();
     report->progressFile = outDir.getChildFile ("report-en-cours.txt");
     report->progressFile.replaceWithText ({});
+
+    // Le témoin « session ouverte » du test ne touche pas à celui du vrai studio
+    ProjectSafety::setMarkerFolderForTests (outDir.getChildFile ("Témoin"_fr));
     report->info ("DOC ART STUDIO " JUCE_APPLICATION_VERSION_STRING " - " + VocalSession::getStageText()
                     + " - " + juce::SystemStats::getOperatingSystemName());
 
@@ -2195,6 +2199,12 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         SelfTestKit::addPluginTests (*this, steps->list,
                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                      [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V6, étape 7 : sécurité des projets
+    if (wantGroup ("Projet"))
+        SelfTestKit::addProjectTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)

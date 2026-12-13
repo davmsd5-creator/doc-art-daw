@@ -71,6 +71,9 @@ namespace SelfTestKit
     /** V6, étape 6 : plugins externes et chaînes d'effets (catégories, chaînes, plugins introuvables). */
     void addPluginTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V6, étape 7 : sécurité des projets (sauvegarde automatique, récupération, fichiers manquants, historique, versions). */
+    void addProjectTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

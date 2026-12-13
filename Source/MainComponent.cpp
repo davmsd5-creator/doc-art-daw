@@ -3,6 +3,8 @@
 #include "Markers.h"
 #include "Shortcuts.h"
 #include "EffectChains.h"
+#include "ProjectSafety.h"
+#include "HistoryPanel.h"
 
 #ifndef DOCART_BUILD_NUMBER
  #define DOCART_BUILD_NUMBER 0
@@ -306,6 +308,8 @@ void MainComponent::closeEdit()
     closeNoteEditor (false);
     closeMasterPanel();
     automationWriter.reset();
+    autosaveTimer.stopTimer();
+    ProjectSafety::markClosed();
     edit->getTransport().removeChangeListener (this);
     edit->getTransport().stop (false, true);
 
@@ -336,6 +340,12 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
     edit->alwaysUseRelativePaths = true;
     Automation::prepareEdit (*edit);   // l'automation peut s'écrire (chaque piste choisit par son mode)
     automationWriter = std::make_unique<Automation::Writer> (*edit);
+
+    // Sécurité : le témoin « session ouverte » et la sauvegarde automatique toutes les 2 minutes
+    ProjectSafety::markOpen (projectFile);
+
+    if (! selfTestMode)
+        autosaveTimer.startTimer (ProjectSafety::autosaveMinutes * 60 * 1000);
 
     // Les prises sont enregistrées en WAV 24 bits
     for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
@@ -399,11 +409,235 @@ void MainComponent::openStartupProject (const juce::String& commandLine)
 {
     auto arg = commandLine.unquoted().trim();
 
+    // Le studio s'est arrêté la dernière fois avec une session ouverte : on propose de la récupérer
+    const auto unclosed = ProjectSafety::getUnclosedProject();
+    ProjectSafety::markClosed();
+
     if (arg.endsWithIgnoreCase (".docart") && juce::File::isAbsolutePath (arg) && juce::File (arg).existsAsFile())
         if (openProjectFile (juce::File (arg)))
             return;
 
     showStartScreen();
+
+    if (unclosed != juce::File())
+    {
+        const auto autosave = ProjectSafety::findNewerAutosave (unclosed);
+
+        juce::Timer::callAfterDelay (400, [sp = juce::Component::SafePointer<MainComponent> (this), unclosed, autosave]
+        {
+            if (sp != nullptr)
+                sp->offerRecovery (unclosed, autosave, true);
+        });
+    }
+}
+
+//==============================================================================
+// Sécurité des projets (V6, étape 7)
+void MainComponent::autosaveNow()
+{
+    if (edit == nullptr || projectFile == juce::File() || ! edit->hasChangedSinceSaved())
+        return;
+
+    // Pas pendant un enregistrement (on réessaie au prochain tour)
+    if (edit->getTransport().isRecording())
+        return;
+
+    if (auto f = ProjectSafety::writeAutosave (*edit, projectFile); f != juce::File())
+        DBG ("Sauvegarde automatique : " + f.getFullPathName());
+}
+
+void MainComponent::offerRecovery (const juce::File& file, const juce::File& autosave, bool afterCrash)
+{
+    const auto name = file.getFileNameWithoutExtension();
+
+    if (autosave == juce::File())
+    {
+        // Pas de sauvegarde plus récente : la session enregistrée contient tout
+        if (afterCrash)
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                            .withIconType (juce::MessageBoxIconType::InfoIcon)
+                                            .withTitle ("DOC ART STUDIO s'est arrêté"_fr)
+                                            .withMessage ("La dernière fois, le studio s'est arrêté pendant que « "_fr + name + " » était ouverte.\n"
+                                                          "Rien n'a été perdu depuis le dernier enregistrement. La rouvrir ?"_fr)
+                                            .withButton ("Rouvrir « "_fr + name + " »", 1)
+                                            .withButton ("Plus tard", 0)
+                                            .withAssociatedComponent (this),
+                                          [sp = juce::Component::SafePointer<MainComponent> (this), file] (int result)
+                                          {
+                                              if (sp != nullptr && result == 1)
+                                                  sp->openProjectFile (file);
+                                          });
+        return;
+    }
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                    .withTitle (afterCrash ? "Récupérer la session ?"_fr : "Une sauvegarde automatique plus récente"_fr)
+                                    .withMessage ((afterCrash ? "La dernière fois, le studio s'est arrêté pendant que « "_fr + name + " » était ouverte.\n\n"
+                                                              : "« "_fr + name + " » a une sauvegarde automatique plus récente que la version enregistrée.\n\n")
+                                                  + "La sauvegarde automatique de "_fr + ProjectSafety::describeTime (autosave)
+                                                  + " contient tes dernières modifications (la version enregistrée date de "_fr
+                                                  + ProjectSafety::describeTime (file) + ").")
+                                    .withButton ("Récupérer (sauvegarde de "_fr + ProjectSafety::describeTime (autosave) + ")", 1)
+                                    .withButton ("Ouvrir la version enregistrée"_fr, 2)
+                                    .withButton (afterCrash ? "Plus tard" : "Annuler", 0)
+                                    .withAssociatedComponent (this),
+                                  [sp = juce::Component::SafePointer<MainComponent> (this), file, autosave] (int result)
+                                  {
+                                      if (sp == nullptr)
+                                          return;
+
+                                      if (result == 1)
+                                          sp->recoverFromAutosave (file, autosave);
+                                      else if (result == 2)
+                                      {
+                                          ProjectSafety::discardNewerAutosaves (file);
+                                          sp->openProjectFile (file);
+                                      }
+                                  });
+}
+
+bool MainComponent::recoverFromAutosave (const juce::File& file, const juce::File& autosave)
+{
+    auto recovered = ProjectSafety::loadAutosave (engine, autosave, file);
+
+    if (recovered == nullptr)
+    {
+        showInfo ("Récupérer"_fr, "Cette sauvegarde automatique n'a pas pu être ouverte :\n"_fr + autosave.getFullPathName(), juce::MessageBoxIconType::WarningIcon);
+        return false;
+    }
+
+    setEdit (std::move (recovered), file);
+    Lanes::prepareEdit (*edit);
+    edit->markAsChanged();   // à enregistrer : la session sur le disque est encore l'ancienne
+    updateTitle();
+    showMessage ("Session récupérée (sauvegarde automatique de "_fr + ProjectSafety::describeTime (autosave)
+                   + "). Enregistre-la (Cmd+S) pour la garder."_fr);
+    reportProblemsAfterOpen();
+    return true;
+}
+
+void MainComponent::reportProblemsAfterOpen()
+{
+    if (edit == nullptr)
+        return;
+
+    juce::StringArray problems;
+
+    // Des plugins VST3 / AU du projet introuvables sur cet ordinateur (leurs réglages restent dans le projet)
+    if (const auto missing = EffectChains::findMissing (*edit); ! missing.isEmpty())
+        problems.add ((missing.size() == 1 ? "Plugin introuvable sur cet ordinateur : "_fr : juce::String (missing.size()) + " plugins introuvables sur cet ordinateur : "_fr)
+                        + EffectChains::describeMissing (missing)
+                        + ". Leurs réglages restent dans le projet : installe-les puis lance Studio > Rechercher mes plugins, ils reviendront tout seuls."_fr);
+
+    // Des fichiers audio introuvables (session copiée sans son dossier Audio, disque débranché...)
+    const auto missingFiles = ProjectSafety::findMissingFiles (*edit);
+
+    if (! missingFiles.isEmpty())
+        problems.add ((missingFiles.size() == 1 ? "Un fichier audio est introuvable : "_fr : juce::String (missingFiles.size()) + " fichiers audio sont introuvables : "_fr)
+                        + ProjectSafety::describeMissingFiles (missingFiles) + ". Fichier > Rechercher les fichiers audio manquants..."_fr);
+
+    if (problems.isEmpty())
+        return;
+
+    showMessage (problems.joinIntoString ("  "));
+
+    if (! missingFiles.isEmpty() && ! selfTestMode)
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                        .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                        .withTitle ("Fichiers audio introuvables"_fr)
+                                        .withMessage (juce::String (missingFiles.size()) + " fichier(s) audio de la session sont introuvables :\n\n"_fr
+                                                      + ProjectSafety::describeMissingFiles (missingFiles).replace (", ", "\n")
+                                                      + "\n\nCes clips restent muets tant qu'ils ne sont pas retrouvés. Chercher dans un dossier ?"_fr)
+                                        .withButton ("Rechercher...", 1)
+                                        .withButton ("Plus tard", 0)
+                                        .withAssociatedComponent (this),
+                                      [sp = juce::Component::SafePointer<MainComponent> (this)] (int result)
+                                      {
+                                          if (sp != nullptr && result == 1)
+                                              sp->askForMissingFilesFolder();
+                                      });
+}
+
+void MainComponent::askForMissingFilesFolder()
+{
+    if (edit == nullptr)
+        return;
+
+    fileChooser = std::make_unique<juce::FileChooser> ("Où chercher les fichiers audio manquants ?"_fr,
+                                                       juce::File::getSpecialLocation (juce::File::userHomeDirectory));
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [sp = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
+    {
+        if (sp == nullptr || sp->edit == nullptr || ! fc.getResult().isDirectory())
+            return;
+
+        const int before = ProjectSafety::findMissingFiles (*sp->edit).size();
+        sp->edit->getUndoManager().beginNewTransaction ("Retrouver les fichiers audio"_fr);
+        const int found = ProjectSafety::relinkMissingFiles (*sp->edit, fc.getResult(), sp->getProjectFolder());
+        const int still = ProjectSafety::findMissingFiles (*sp->edit).size();
+
+        sp->showMessage (found > 0 ? juce::String (found) + " fichier(s) retrouvé(s) sur " + juce::String (before)
+                                       + " et copiés dans le dossier Audio de la session."
+                                       + (still > 0 ? " Encore introuvables : " + juce::String (still) + "." : juce::String (" Tout est là."))
+                                   : "Aucun des fichiers manquants n'est dans ce dossier."_fr);
+    });
+}
+
+void MainComponent::gatherProjectAudioFiles()
+{
+    if (edit == nullptr)
+        return;
+
+    const auto external = ProjectSafety::findExternalFiles (*edit, getProjectFolder());
+
+    if (external.isEmpty())
+    {
+        showMessage ("Tous les sons de la session sont déjà dans son dossier Audio."_fr);
+        return;
+    }
+
+    edit->getUndoManager().beginNewTransaction ("Rassembler les fichiers audio"_fr);
+    const int copied = ProjectSafety::gatherFiles (*edit, getProjectFolder());
+    showMessage (juce::String (copied) + " son(s) copiés dans le dossier Audio de la session : elle se copie et s'envoie maintenant sans rien perdre."_fr);
+}
+
+void MainComponent::saveNewProjectVersion()
+{
+    if (edit == nullptr || projectFile == juce::File())
+        return;
+
+    // « Ma chanson » -> « Ma chanson-02 », « Ma chanson-02 » -> « Ma chanson-03 »..., dans le même dossier
+    auto base = projectFile.getFileNameWithoutExtension();
+    int number = 1;
+
+    if (const auto dash = base.lastIndexOfChar ('-'); dash > 0 && base.substring (dash + 1).containsOnly ("0123456789") && base.substring (dash + 1).isNotEmpty())
+    {
+        number = base.substring (dash + 1).getIntValue();
+        base = base.substring (0, dash);
+    }
+
+    juce::File newFile;
+
+    do
+    {
+        ++number;
+        newFile = projectFile.getSiblingFile (base + "-" + juce::String (number).paddedLeft ('0', 2) + ".docart");
+    }
+    while (newFile.exists());
+
+    edit->flushState();
+
+    if (! te::EditFileOperations (*edit).writeToFile (newFile, false))
+    {
+        showInfo ("Nouvelle version"_fr, "La nouvelle version n'a pas pu être enregistrée."_fr, juce::MessageBoxIconType::WarningIcon);
+        return;
+    }
+
+    edit->resetChangedStatus();
+    openProjectFile (newFile);
+    showMessage ("Nouvelle version enregistrée : « "_fr + newFile.getFileNameWithoutExtension()
+                   + " » (la précédente reste dans le dossier de la session, intacte)."_fr);
 }
 
 bool MainComponent::createSession (const VocalSession::Settings& settings, juce::File parentFolder)
@@ -467,11 +701,17 @@ bool MainComponent::openProjectFile (const juce::File& file)
     Lanes::prepareEdit (*edit);
     showMessage ("Session ouverte : " + getProjectName());
 
-    // Des plugins VST3 / AU du projet introuvables sur cet ordinateur : on le dit (leurs réglages restent dans le projet)
-    if (const auto missing = EffectChains::findMissing (*edit); ! missing.isEmpty())
-        showMessage ((missing.size() == 1 ? "Plugin introuvable sur cet ordinateur : "_fr : juce::String (missing.size()) + " plugins introuvables sur cet ordinateur : "_fr)
-                       + EffectChains::describeMissing (missing)
-                       + ". Leurs réglages restent dans le projet : installe-les puis lance Studio > Rechercher mes plugins, ils reviendront tout seuls."_fr);
+    // Plugins ou fichiers audio introuvables : on le dit (et on propose de chercher les fichiers)
+    reportProblemsAfterOpen();
+
+    // Une sauvegarde automatique plus récente que la session enregistrée (le studio a été fermé sans enregistrer) : on la propose
+    if (! selfTestMode)
+        if (const auto newer = ProjectSafety::findNewerAutosave (file); newer != juce::File())
+            juce::Timer::callAfterDelay (300, [sp = juce::Component::SafePointer<MainComponent> (this), file, newer]
+            {
+                if (sp != nullptr)
+                    sp->offerRecovery (file, newer, false);
+            });
 
     juce::Timer::callAfterDelay (60, [sp = juce::Component::SafePointer<MainComponent> (this)]
     {
@@ -606,6 +846,10 @@ void MainComponent::maybeSaveChanges (std::function<void (bool)> callback)
                                       }
                                       else
                                       {
+                                          // « Ne pas enregistrer » : les sauvegardes automatiques de ces changements ne seront pas proposées
+                                          if (result == 2)
+                                              ProjectSafety::discardNewerAutosaves (sp->projectFile);
+
                                           callback (result == 2);
                                       }
                                   });
@@ -2316,6 +2560,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix, prepareMaster,
                                     showAutomation, toggleAutomationRead,
                                     addMarker, nextMarker, previousMarker, nudgeLeft, nudgeRight, nudgeLeftGrid, nudgeRightGrid, editShortcuts,
+                                    saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2340,6 +2585,14 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case saveSessionAs:     info.setInfo ("Enregistrer sous...", "Enregistrer une copie de la session", "Fichier", 0);
                                 info.addDefaultKeypress ('s', cmd | shift); info.setActive (hasEdit); break;
         case showSessionFolder: info.setInfo ("Afficher le dossier de la session", "Ouvrir le dossier de la session", "Fichier", 0);
+                                info.setActive (hasEdit); break;
+        case saveNewVersion:    info.setInfo ("Enregistrer une nouvelle version", "Enregistre la session sous « nom-02 », « nom-03 »... dans le même dossier"_fr, "Fichier", 0);
+                                info.addDefaultKeypress ('s', cmd | juce::ModifierKeys::altModifier); info.setActive (hasEdit); break;
+        case showHistory:       info.setInfo ("Historique des modifications...", "Toutes les modifications de la session : revenir à n'importe quel moment"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('h', cmd | shift); info.setActive (hasEdit); break;
+        case findMissingFiles:  info.setInfo ("Rechercher les fichiers audio manquants...", "Retrouver dans un dossier les sons introuvables de la session"_fr, "Fichier", 0);
+                                info.setActive (hasEdit && ! ProjectSafety::findMissingFiles (*edit).isEmpty()); break;
+        case gatherAudioFiles:  info.setInfo ("Rassembler les fichiers audio dans la session", "Copie dans le dossier Audio de la session les sons rangés ailleurs"_fr, "Fichier", 0);
                                 info.setActive (hasEdit); break;
         case goHome:            info.setInfo ("Accueil", "Écran d'accueil : nouvelle session, sessions récentes"_fr, "Fichier", 0); break;
         case importBeat:        info.setInfo ("Importer le beat...", "WAV, MP3, AIFF, M4A, FLAC...", "Fichier", 0);
@@ -2520,6 +2773,10 @@ bool MainComponent::perform (const InvocationInfo& info)
     {
         case saveSession:       saveCurrentProject(); break;
         case saveSessionAs:     saveCurrentProjectAs(); break;
+        case saveNewVersion:    saveNewProjectVersion(); break;
+        case showHistory:       if (edit != nullptr) showHistoryWindow (*edit, this); break;
+        case findMissingFiles:  askForMissingFilesFolder(); break;
+        case gatherAudioFiles:  gatherProjectAudioFiles(); break;
         case showSessionFolder: getProjectFolder().revealToUser(); break;
         case importBeat:        importBeatWithChooser(); break;
         case exportAudio:       showExportDialog(); break;
@@ -2664,7 +2921,32 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (cm, saveSession);
             m.addCommandItem (cm, saveSessionAs);
+            m.addCommandItem (cm, saveNewVersion);
+
+            // Les sauvegardes automatiques de la session (rien n'y tient la session : la barre de menus du Mac garde ses menus)
+            if (edit != nullptr && projectFile != juce::File())
+            {
+                juce::PopupMenu autosaves;
+                auto sp = juce::Component::SafePointer<MainComponent> (this);
+                const auto file = projectFile;
+
+                for (auto& f : ProjectSafety::getAutosaves (projectFile))
+                    autosaves.addItem ("Sauvegarde de "_fr + ProjectSafety::describeTime (f), [sp, file, f]
+                    {
+                        if (sp != nullptr)
+                            sp->maybeSaveChanges ([sp, file, f] (bool proceed) { if (sp != nullptr && proceed) sp->recoverFromAutosave (file, f); });
+                    });
+
+                if (autosaves.getNumItems() == 0)
+                    autosaves.addItem ("(aucune pour l'instant : une toutes les 2 minutes quand la session change)"_fr, false, false, [] {});
+
+                m.addSubMenu ("Revenir à une sauvegarde automatique"_fr, autosaves);
+            }
+
             m.addCommandItem (cm, showSessionFolder);
+            m.addSeparator();
+            m.addCommandItem (cm, findMissingFiles);
+            m.addCommandItem (cm, gatherAudioFiles);
             m.addSeparator();
             m.addCommandItem (cm, importBeat);
             m.addCommandItem (cm, exportAudio);
@@ -2678,6 +2960,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 1:
             m.addCommandItem (cm, undo);
             m.addCommandItem (cm, redo);
+            m.addCommandItem (cm, showHistory);
             m.addSeparator();
             m.addCommandItem (cm, cutClips);
             m.addCommandItem (cm, copyClips);

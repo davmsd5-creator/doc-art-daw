@@ -89,6 +89,12 @@ namespace CommandIDs
         nudgeRight,
         nudgeLeftGrid,
         nudgeRightGrid,
-        editShortcuts
+        editShortcuts,
+
+        // Projet (V6, étape 7)
+        saveNewVersion,
+        showHistory,
+        findMissingFiles,
+        gatherAudioFiles
     };
 }

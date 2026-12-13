@@ -1,26 +1,26 @@
-## DOC ART STUDIO V6 - étape 6 : tes plugins VST3 / AU (catégories, chaînes d'effets, réglages, plugins introuvables)
+## DOC ART STUDIO V6 - étape 7 : la sécurité des projets (sauvegarde automatique, récupération, historique, fichiers manquants)
 
 La V6 transforme DOC ART STUDIO en studio pro. Chaque étape a sa page ; celle-ci est la plus récente.
 
-### Tes plugins rangés
-- Dans le menu des effets (clic sur une case vide de la console), tes plugins VST3 / AU sont rangés **par catégorie**, comme les effets DOC ART : EQ, Dynamique, Espace, Couleur, Stéréo, Voix, Restauration, Master, Modulation, Outils (d'après la catégorie donnée par le fabricant, sinon d'après le nom du plugin), et toujours **par marque**.
+### Sauvegarde automatique
+- Toutes les 2 minutes, si la session a changé, le studio en garde une copie dans le dossier **Sauvegardes automatiques** à côté de ta session (les 10 dernières). Ton fichier de session, lui, ne change que quand tu enregistres.
+- **Fichier > Revenir à une sauvegarde automatique** : la liste des copies avec leur heure ; un clic rouvre la session telle qu'elle était, avec ses sons.
+- Si tu fermes en choisissant « Ne pas enregistrer », les copies plus récentes sont mises de côté : on ne te les reproposera pas.
 
-### Les chaînes d'effets
-- Les effets d'une piste (DOC ART, VST3, AU, dans l'ordre, avec tous leurs réglages) s'enregistrent sous un nom : clic sur une case d'effet > **Chaînes d'effets** > Enregistrer.
-- On les recharge sur n'importe quelle piste de n'importe quel projet : en **remplaçant** les effets en place, ou **à la suite**. L'automation n'en fait pas partie. Un seul Cmd+Z annule.
-- Vérifié : la chaîne rechargée sonne exactement comme l'originale.
+### Récupération après un incident
+- Si le studio s'arrête (panne, coupure de courant, plantage) avec une session ouverte, au démarrage suivant il te propose de **récupérer la dernière sauvegarde automatique**, ou d'ouvrir la session telle qu'elle était enregistrée.
+- À l'ouverture d'une session, si une sauvegarde automatique est plus récente que ton fichier, le studio te le dit.
 
-### Les réglages des plugins VST3 / AU
-- Clic droit sur un effet > **Réglages** : enregistrer le réglage actuel (tout l'état du plugin, pas seulement ses boutons) et le retrouver dans tous tes projets, les **réglages d'usine** du plugin, et pour les VST3 les fichiers **.vstpreset** des fabricants. Chaque changement s'annule.
+### Historique des modifications
+- **Édition > Historique** (Cmd+Maj+H) : toutes les actions de la session, de la plus ancienne à la plus récente. Un clic sur une ligne revient à ce moment-là ; ce qui suit passe en gris et se refait d'un clic.
 
-### Les plugins introuvables
-- Un projet fait sur un autre ordinateur (ou un plugin désinstallé) : à l'ouverture, le studio dit quels plugins manquent et sur quelles pistes ; ils apparaissent **en rouge** dans la console ; **le son passe quand même** ; leurs réglages **restent dans le projet**. Dès qu'une recherche de plugins (Studio > Rechercher mes plugins) les retrouve, ils reviennent tout seuls avec leurs réglages.
-
-### Correctif Mac (étape 4)
-- Sur Mac, rouvrir une session après avoir choisi une piste pouvait arrêter le studio (la barre de menus du Mac retenait la piste). Corrigé et vérifié par un test.
+### Les fichiers audio
+- À l'ouverture, le studio dit quels sons sont **introuvables** (session déplacée, disque débranché) et propose de les **rechercher dans un dossier** (Fichier > Rechercher les fichiers audio manquants) : ils sont recopiés dans le dossier Audio de la session et rebranchés, y compris ceux des prises supprimées.
+- **Fichier > Rassembler les fichiers audio** : les sons rangés ailleurs sur l'ordinateur sont copiés dans le dossier Audio de la session, pour qu'elle soit complète (à emporter, à sauvegarder).
+- **Fichier > Enregistrer une nouvelle version** (Cmd+Alt+S) : « Ma chanson-02 », « Ma chanson-03 »... dans le même dossier ; la précédente reste intacte.
 
 ### Tests
-514 tests automatiques, dont 13 pour cette étape : catégories de 11 plugins connus, menu rangé par catégorie et par marque, chaîne enregistrée, rechargée en remplaçant ou à la suite, limitée à 8 cases, annulée, son identique (écart -175 dB), plugin introuvable repéré, son qui passe, réglages gardés à la réouverture, barre de menus qui ne retient aucune piste.
+527 tests automatiques, dont 13 pour cette étape : sauvegarde automatique (et rien de nouveau si rien n'a changé), limite de 10 copies, récupération après un arrêt simulé, copies mises de côté après « Ne pas enregistrer », sons introuvables repérés puis retrouvés dans un dossier (y compris dans les prises supprimées), session qui se rejoue ensuite, sons rassemblés, historique (retour en arrière puis en avant), nouvelle version.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

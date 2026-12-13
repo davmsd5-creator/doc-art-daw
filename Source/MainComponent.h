@@ -138,6 +138,15 @@ private:
     void goToMarker (bool next);
     void nudgeSelectedClips (int direction, bool byGrid);
     void showShortcutsEditor();
+
+    // Sécurité des projets (V6, étape 7)
+    void autosaveNow();
+    void offerRecovery (const juce::File& projectFile, const juce::File& autosave, bool afterCrash);
+    bool recoverFromAutosave (const juce::File& projectFile, const juce::File& autosave);
+    void saveNewProjectVersion();
+    void askForMissingFilesFolder();
+    void gatherProjectAudioFiles();
+    void reportProblemsAfterOpen();
     void normaliseSelectedClips();
     void addSectionAtPlayhead();
 
@@ -209,6 +218,7 @@ private:
 
     std::unique_ptr<te::Edit> edit;
     std::unique_ptr<Automation::Writer> automationWriter;   // le retour à la courbe d'avant (Touch, Latch)
+    juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };   // sauvegarde automatique (V6, étape 7)
     juce::File projectFile;
     std::unique_ptr<ArrangeView> arrangeView;
     std::unique_ptr<MixerView> mixerView;      // la console (F3)
