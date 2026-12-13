@@ -150,7 +150,9 @@ jobs:
     needs: mac
     # Seulement si l'appli Mac est bien sur la page de l'étape (c'est là que ce Mac la récupère)
     if: needs.mac.outputs.page == 'ok'
-    runs-on: macos-15
+    # macos-14 = Mac M1 (Apple Silicon). Depuis le 12/12, aucune machine « macos-15 » Apple Silicon n'était
+    # attribuée à ce test (annulé au bout de 15 minutes d'attente, sans démarrer) : on passe sur macos-14.
+    runs-on: macos-14
     timeout-minutes: 25
     continue-on-error: true
     env:
