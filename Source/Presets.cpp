@@ -40,6 +40,80 @@ juce::StringArray getNames (const juce::String& pluginType)
     return names;
 }
 
+juce::String getKey (te::Plugin& plugin)
+{
+    if (auto* e = dynamic_cast<te::ExternalPlugin*> (&plugin))
+        return (e->getVendor().isNotEmpty() ? e->getVendor() + " - " : juce::String()) + e->getName();
+
+    return plugin.getPluginType();
+}
+
+//==============================================================================
+// L'état complet d'un plugin VST3 / AU, changé avec « Annuler »
+namespace
+{
+    juce::AudioPluginInstance* instanceOf (te::Plugin& p)
+    {
+        auto* e = dynamic_cast<te::ExternalPlugin*> (&p);
+        return e != nullptr ? e->getAudioPluginInstance() : nullptr;
+    }
+
+    juce::MemoryBlock getState (te::Plugin& p)
+    {
+        juce::MemoryBlock mb;
+
+        if (auto* i = instanceOf (p))
+            i->getStateInformation (mb);
+
+        return mb;
+    }
+
+    struct ExternalStateAction  : public juce::UndoableAction
+    {
+        ExternalStateAction (te::Plugin& p, juce::MemoryBlock b, juce::MemoryBlock a)
+            : plugin (&p), before (std::move (b)), after (std::move (a)) {}
+
+        bool perform() override     { return apply (after); }
+        bool undo() override        { return apply (before); }
+        int getSizeInUnits() override { return (int) (before.getSize() + after.getSize()) / 64 + 1; }
+
+        bool apply (const juce::MemoryBlock& mb)
+        {
+            auto* i = instanceOf (*plugin);
+
+            if (i == nullptr || mb.isEmpty())
+                return false;
+
+            i->setStateInformation (mb.getData(), (int) mb.getSize());
+            plugin->flushPluginStateToValueTree();   // le projet garde le nouvel état
+            return true;
+        }
+
+        te::Plugin::Ptr plugin;
+        juce::MemoryBlock before, after;
+    };
+
+    /** Change l'état du plugin (une action à annuler). `change` le modifie ; on garde avant / après. */
+    bool changeState (te::Plugin& p, const juce::String& undoName, std::function<bool (juce::AudioPluginInstance&)> change)
+    {
+        auto* i = instanceOf (p);
+
+        if (i == nullptr)
+            return false;
+
+        auto before = getState (p);
+
+        if (! change (*i))
+            return false;
+
+        auto after = getState (p);
+        auto& um = p.edit.getUndoManager();
+        um.beginNewTransaction (undoName);
+        um.perform (new ExternalStateAction (p, std::move (before), std::move (after)));
+        return true;
+    }
+}
+
 bool save (te::Plugin& plugin, const juce::String& name)
 {
     if (name.trim().isEmpty())
@@ -47,25 +121,52 @@ bool save (te::Plugin& plugin, const juce::String& name)
 
     juce::XmlElement xml ("DOCART_REGLAGE");
     xml.setAttribute ("name", name.trim());
-    xml.setAttribute ("type", plugin.getPluginType());
+    xml.setAttribute ("type", getKey (plugin));
 
-    for (auto* p : plugin.getAutomatableParameters())
+    if (dynamic_cast<te::ExternalPlugin*> (&plugin) != nullptr)
     {
-        auto* e = xml.createNewChildElement ("PARAM");
-        e->setAttribute ("id", p->paramID);
-        e->setAttribute ("value", (double) p->getCurrentValue());
+        // Un plugin VST3 / AU : tout son état (certains réglages ne sont pas des paramètres)
+        auto state = getState (plugin);
+
+        if (state.isEmpty())
+            return false;
+
+        xml.setAttribute ("state", state.toBase64Encoding());
+    }
+    else
+    {
+        for (auto* p : plugin.getAutomatableParameters())
+        {
+            auto* e = xml.createNewChildElement ("PARAM");
+            e->setAttribute ("id", p->paramID);
+            e->setAttribute ("value", (double) p->getCurrentValue());
+        }
     }
 
-    auto f = fileFor (plugin.getPluginType(), name);
+    auto f = fileFor (getKey (plugin), name);
     return f.getParentDirectory().createDirectory() && xml.writeTo (f);
 }
 
 bool load (te::Plugin& plugin, const juce::String& name)
 {
-    auto xml = juce::XmlDocument::parse (fileFor (plugin.getPluginType(), name));
+    auto xml = juce::XmlDocument::parse (fileFor (getKey (plugin), name));
 
-    if (xml == nullptr || xml->getStringAttribute ("type") != plugin.getPluginType())
+    if (xml == nullptr || xml->getStringAttribute ("type") != getKey (plugin))
         return false;
+
+    if (xml->hasAttribute ("state"))
+    {
+        juce::MemoryBlock mb;
+
+        if (! mb.fromBase64Encoding (xml->getStringAttribute ("state")))
+            return false;
+
+        return changeState (plugin, "Mes réglages : "_fr + name, [&mb] (juce::AudioPluginInstance& i)
+        {
+            i.setStateInformation (mb.getData(), (int) mb.getSize());
+            return true;
+        });
+    }
 
     plugin.edit.getUndoManager().beginNewTransaction ("Mes réglages : "_fr + name);
 
@@ -75,6 +176,59 @@ bool load (te::Plugin& plugin, const juce::String& name)
                 p->setParameter ((float) e->getDoubleAttribute ("value"), juce::sendNotification);
 
     return true;
+}
+
+juce::StringArray getProgramNames (te::Plugin& plugin)
+{
+    juce::StringArray names;
+
+    if (auto* i = instanceOf (plugin); i != nullptr && i->getNumPrograms() > 1)
+        for (int n = 0; n < i->getNumPrograms(); ++n)
+            names.add (i->getProgramName (n).trim().isNotEmpty() ? i->getProgramName (n).trim() : "Réglage "_fr + juce::String (n + 1));
+
+    return names;
+}
+
+int getCurrentProgram (te::Plugin& plugin)
+{
+    auto* i = instanceOf (plugin);
+    return i != nullptr ? i->getCurrentProgram() : -1;
+}
+
+bool setProgram (te::Plugin& plugin, int index)
+{
+    return changeState (plugin, "Réglage d'usine"_fr, [index] (juce::AudioPluginInstance& i)
+    {
+        if (! juce::isPositiveAndBelow (index, i.getNumPrograms()))
+            return false;
+
+        i.setCurrentProgram (index);
+        return true;
+    });
+}
+
+bool loadVstPresetFile (te::Plugin& plugin, const juce::File& file)
+{
+   #if JUCE_PLUGINHOST_VST3
+    auto* e = dynamic_cast<te::ExternalPlugin*> (&plugin);
+
+    if (e == nullptr || ! e->isVST3())
+        return false;
+
+    juce::MemoryBlock data;
+
+    if (! file.loadFileAsData (data) || data.isEmpty())
+        return false;
+
+    return changeState (plugin, "Réglage : "_fr + file.getFileNameWithoutExtension(), [&data] (juce::AudioPluginInstance& i) -> bool
+    {
+        auto* vst3 = i.getVST3Client();
+        return vst3 != nullptr && vst3->setPreset (data);
+    });
+   #else
+    juce::ignoreUnused (plugin, file);
+    return false;
+   #endif
 }
 
 bool remove (const juce::String& pluginType, const juce::String& name)
@@ -114,7 +268,7 @@ void PresetBar::rebuildMenu()
             box.addItem (factory[i], 1 + i);
     }
 
-    mine = Presets::getNames (plugin.getPluginType());
+    mine = Presets::getNames (Presets::getKey (plugin));
     menu->addSectionHeader ("Mes réglages"_fr);
 
     if (mine.isEmpty())
@@ -183,7 +337,7 @@ void PresetBar::askDelete()
     juce::PopupMenu m;
     m.addSectionHeader ("Supprimer :");
     juce::Component::SafePointer<PresetBar> sp (this);
-    const auto type = plugin.getPluginType();
+    const auto type = Presets::getKey (plugin);
 
     for (auto& n : mine)
         m.addItem (n, [sp, type, n]

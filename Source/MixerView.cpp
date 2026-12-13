@@ -1,4 +1,6 @@
 #include "MixerView.h"
+#include "EffectChains.h"
+#include "Presets.h"
 #include "Dialogs.h"
 #include "Commands.h"
 
@@ -136,6 +138,21 @@ void InsertList::paint (juce::Graphics& g)
         {
             auto* p = inserts[i];
             const bool on = p->isEnabled();
+            auto* ext = dynamic_cast<te::ExternalPlugin*> (p);
+
+            // Un plugin introuvable sur cet ordinateur : en rouge, ses réglages restent dans le projet
+            if (ext != nullptr && ext->isMissing())
+            {
+                g.setColour (Theme::record.withAlpha (0.22f));
+                g.fillRoundedRectangle (r, 3.0f);
+                g.setColour (Theme::record.withAlpha (0.8f));
+                g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+                g.setColour (Theme::text);
+                g.setFont (Theme::font (11.0f));
+                g.drawText (ext->getName() + " (introuvable)", r.reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+                continue;
+            }
+
             g.setColour (on ? Theme::surface4 : Theme::surface2);
             g.fillRoundedRectangle (r, 3.0f);
 
@@ -189,6 +206,13 @@ void InsertList::mouseDown (const juce::MouseEvent& e)
             if (showMessage)
                 showMessage (EditHelpers::getPluginDisplayName (*p) + (p->isEnabled() ? " : allumé"_fr : " : contourné (bypass), le son passe sans lui"_fr));
         }
+        else if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p); ext != nullptr && ext->isMissing())
+        {
+            if (showMessage)
+                showMessage ("« "_fr + ext->getName() + " »" + (ext->getVendor().isNotEmpty() ? " (" + ext->getVendor() + ")" : juce::String())
+                               + " est introuvable sur cet ordinateur. Ses réglages restent dans le projet : installe-le puis lance "
+                                 "Studio > Rechercher mes plugins, il reviendra tout seul."_fr);
+        }
         else
         {
             p->showWindowExplicitly();
@@ -201,9 +225,92 @@ void InsertList::mouseDown (const juce::MouseEvent& e)
     chooseEffectForSlot (juce::jmin (slot, inserts.size()));
 }
 
+void InsertList::addChainItems (juce::PopupMenu& m)
+{
+    juce::Component::SafePointer<InsertList> sp (this);
+    auto list = getList();
+
+    if (list == nullptr)
+        return;
+
+    juce::PopupMenu chains;
+    const auto names = EffectChains::getNames();
+    const bool hasInserts = ! Mixer::getInserts (*list).isEmpty();
+
+    for (auto& n : names)
+    {
+        juce::PopupMenu one;
+        one.addItem ("Remplacer les effets de la piste", [sp, n] { if (sp != nullptr) sp->loadChain (n, true); });
+        one.addItem ("Ajouter à la suite"_fr, hasInserts, false, [sp, n] { if (sp != nullptr) sp->loadChain (n, false); });
+        one.addSeparator();
+        one.addItem ("Supprimer cette chaîne"_fr, [sp, n]
+        {
+            EffectChains::remove (n);
+
+            if (sp != nullptr && sp->showMessage)
+                sp->showMessage ("Chaîne « "_fr + n + " » supprimée."_fr);
+        });
+
+        if (hasInserts)
+            chains.addSubMenu (n, one);
+        else
+            chains.addItem (n, [sp, n] { if (sp != nullptr) sp->loadChain (n, true); });
+    }
+
+    if (names.isEmpty())
+        chains.addItem ("(aucune pour l'instant)", false, false, [] {});
+
+    chains.addSeparator();
+    chains.addItem ("Enregistrer les effets de cette piste comme chaîne..."_fr, hasInserts, false, [sp]
+    {
+        if (sp == nullptr)
+            return;
+
+        askForText ("Enregistrer la chaîne d'effets"_fr, "Nom de la chaîne (elle se retrouve dans tous tes projets) :"_fr,
+                    "Ma chaîne voix"_fr, "Enregistrer", [sp] (juce::String name)
+        {
+            if (sp == nullptr || name.trim().isEmpty())
+                return;
+
+            if (auto l = sp->getList(); l != nullptr && EffectChains::save (*l, name))
+            {
+                if (sp->showMessage)
+                    sp->showMessage ("Chaîne « "_fr + name.trim() + " » enregistrée : " + EffectChains::describe (*l)
+                                       + ". Clic sur une case vide d'une autre piste > Chaînes d'effets pour la recharger."_fr);
+            }
+        });
+    });
+
+    m.addSubMenu ("Chaînes d'effets"_fr, chains);
+}
+
+void InsertList::loadChain (const juce::String& name, bool replace)
+{
+    auto list = getList();
+
+    if (list == nullptr)
+        return;
+
+    edit.getUndoManager().beginNewTransaction ("Chaîne d'effets : "_fr + name);
+    const int added = EffectChains::load (*list, name, replace);
+    repaint();
+
+    if (showMessage)
+        showMessage (added > 0 ? "Chaîne « "_fr + name + " » chargée : " + EffectChains::describe (*list) + ". "
+                                   #if JUCE_MAC
+                                     + juce::String ("Cmd+Z")
+                                   #else
+                                     + juce::String ("Ctrl+Z")
+                                   #endif
+                                     + " pour annuler."
+                               : "La chaîne « "_fr + name + " » n'a pas pu être chargée (cases pleines ?)."_fr);
+}
+
 void InsertList::chooseEffectForSlot (int slot)
 {
     juce::PopupMenu m;
+    addChainItems (m);
+    m.addSeparator();
     m.addSectionHeader ("Ajouter un effet (case " + juce::String (slot + 1) + ")");
     juce::Component::SafePointer<InsertList> sp (this);
 
@@ -300,6 +407,78 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
     [sp] { if (sp != nullptr && sp->onScanRequested) sp->onScanRequested(); });
 
     m.addSubMenu ("Remplacer par", replace);
+
+    // Ses réglages : les miens, ceux d'usine du plugin, un fichier .vstpreset
+    {
+        juce::PopupMenu presets;
+        const auto mine = Presets::getNames (Presets::getKey (plugin));
+        auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin);
+        const bool canSave = ext == nullptr || ! ext->isMissing();
+
+        presets.addSectionHeader ("Mes réglages"_fr);
+
+        for (auto& n : mine)
+            presets.addItem (n, [p, sp, n]
+            {
+                if (Presets::load (*p, n) && sp != nullptr && sp->showMessage)
+                    sp->showMessage ("Réglage « "_fr + n + " » chargé sur " + EditHelpers::getPluginDisplayName (*p) + ".");
+            });
+
+        if (mine.isEmpty())
+            presets.addItem ("(aucun pour l'instant)", false, false, [] {});
+
+        presets.addItem ("Enregistrer le réglage actuel..."_fr, canSave, false, [p, sp]
+        {
+            askForText ("Enregistrer le réglage"_fr, "Nom du réglage (il se retrouve dans tous tes projets) :"_fr, "Mon réglage"_fr, "Enregistrer",
+                        [p, sp] (juce::String name)
+            {
+                if (name.trim().isNotEmpty() && Presets::save (*p, name) && sp != nullptr && sp->showMessage)
+                    sp->showMessage ("Réglage « "_fr + name.trim() + " » enregistré pour " + EditHelpers::getPluginDisplayName (*p) + ".");
+            });
+        });
+
+        if (const auto programs = Presets::getProgramNames (plugin); ! programs.isEmpty())
+        {
+            juce::PopupMenu factory;
+            const int current = Presets::getCurrentProgram (plugin);
+
+            for (int i = 0; i < programs.size(); ++i)
+                factory.addItem (programs[i], true, i == current, [p, sp, i, name = programs[i]]
+                {
+                    if (Presets::setProgram (*p, i) && sp != nullptr && sp->showMessage)
+                        sp->showMessage ("Réglage d'usine « "_fr + name + " ».");
+                });
+
+            presets.addSubMenu ("Réglages d'usine du plugin"_fr, factory);
+        }
+
+        if (ext != nullptr && ext->isVST3() && ! ext->isMissing())
+        {
+            presets.addItem ("Charger un fichier de réglage VST3 (.vstpreset)..."_fr, [p, sp]
+            {
+                auto chooser = std::make_shared<juce::FileChooser> ("Choisir un réglage VST3"_fr,
+                                                                    juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.vstpreset");
+
+                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [p, sp, chooser] (const juce::FileChooser& fc)
+                {
+                    const auto f = fc.getResult();
+
+                    if (f == juce::File())
+                        return;
+
+                    const bool ok = Presets::loadVstPresetFile (*p, f);
+
+                    if (sp != nullptr && sp->showMessage)
+                        sp->showMessage (ok ? "Réglage « "_fr + f.getFileNameWithoutExtension() + " » chargé."
+                                            : "Ce fichier de réglage n'a pas pu être chargé sur ce plugin."_fr);
+                });
+            });
+        }
+
+        m.addSubMenu ("Réglages", presets);
+    }
+
+    addChainItems (m);
     m.addSeparator();
     m.addItem (juce::PopupMenu::Item ("Monter").setEnabled (slot > 0).setAction ([p, sp]
     {

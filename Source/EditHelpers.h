@@ -715,7 +715,18 @@ namespace EditHelpers
         return d.pluginFormatName;
     }
 
-    /** Construit le menu des effets : effets intégrés puis tes plugins, rangés par fabricant. */
+}
+
+// Les catégories des plugins externes (EffectChains.cpp)
+namespace EffectChains
+{
+    juce::String getCategory (const juce::PluginDescription&);
+    juce::StringArray getCategoryOrder();
+}
+
+namespace EditHelpers
+{
+    /** Construit le menu des effets : effets intégrés puis tes plugins, rangés par catégorie et par fabricant. */
     inline void addPluginItemsToMenu (juce::PopupMenu& menu, te::Engine& engine,
                                       std::function<void (std::function<te::Plugin::Ptr (te::Edit&)>)> onChosen,
                                       std::function<void()> onScanRequested)
@@ -760,48 +771,75 @@ namespace EditHelpers
         auto& known = engine.getPluginManager().knownPluginList;
         auto types = known.getTypes();
 
-        juce::StringArray manufacturers;
+        juce::Array<juce::PluginDescription> externals;
 
         for (auto& d : types)
             if (! d.isInstrument)
-                manufacturers.addIfNotAlreadyThere (d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres"));
+                externals.add (d);
 
-        manufacturers.sortNatural();
+        std::sort (externals.begin(), externals.end(), [] (const juce::PluginDescription& a, const juce::PluginDescription& b)
+                   { return a.name.compareNatural (b.name) < 0; });
 
-        if (manufacturers.isEmpty())
+        auto addItem = [onChosen] (juce::PopupMenu& target, const juce::PluginDescription& d, const juce::String& text)
         {
-            menu.addSectionHeader ("Tes plugins");
+            target.addItem (text, [onChosen, d]
+            {
+                onChosen ([d] (te::Edit& edit) -> te::Plugin::Ptr
+                {
+                    return edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, d);
+                });
+            });
+        };
+
+        menu.addSectionHeader ("Tes plugins");
+
+        if (externals.isEmpty())
+        {
             menu.addItem ("Aucun plugin trouvé pour l'instant"_fr, false, false, [] {});
         }
         else
         {
-            menu.addSectionHeader ("Tes plugins");
+            // Par catégorie (EQ, Dynamique, Espace...), comme les effets DOC ART
+            for (auto& category : EffectChains::getCategoryOrder())
+            {
+                juce::PopupMenu sub;
+                int n = 0;
+
+                for (auto& d : externals)
+                {
+                    if (EffectChains::getCategory (d) != category)
+                        continue;
+
+                    addItem (sub, d, d.name + (d.manufacturerName.isNotEmpty() ? "  -  " + d.manufacturerName : juce::String())
+                                       + "  (" + getPluginFormatLabel (d) + ")");
+                    ++n;
+                }
+
+                if (n > 0)
+                    menu.addSubMenu (category + "  (" + juce::String (n) + ")", sub);
+            }
+
+            // Par marque
+            juce::StringArray manufacturers;
+
+            for (auto& d : externals)
+                manufacturers.addIfNotAlreadyThere (d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres"));
+
+            manufacturers.sortNatural();
+            juce::PopupMenu byMaker;
 
             for (auto& m : manufacturers)
             {
                 juce::PopupMenu sub;
-                juce::Array<juce::PluginDescription> list;
 
-                for (auto& d : types)
-                    if (! d.isInstrument && (d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres")) == m)
-                        list.add (d);
+                for (auto& d : externals)
+                    if ((d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres")) == m)
+                        addItem (sub, d, d.name + "  (" + getPluginFormatLabel (d) + ")");
 
-                std::sort (list.begin(), list.end(), [] (const juce::PluginDescription& a, const juce::PluginDescription& b)
-                           { return a.name.compareNatural (b.name) < 0; });
-
-                for (auto& d : list)
-                {
-                    sub.addItem (d.name + "  (" + getPluginFormatLabel (d) + ")", [onChosen, d]
-                    {
-                        onChosen ([d] (te::Edit& edit) -> te::Plugin::Ptr
-                        {
-                            return edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, d);
-                        });
-                    });
-                }
-
-                menu.addSubMenu (m, sub);
+                byMaker.addSubMenu (m, sub);
             }
+
+            menu.addSubMenu ("Par marque", byMaker);
         }
 
         menu.addSeparator();

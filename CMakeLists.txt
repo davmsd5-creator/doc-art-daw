@@ -67,6 +67,7 @@ set(DOCART_SOURCES
     Source/Automation.cpp
     Source/Markers.cpp
     Source/Shortcuts.cpp
+    Source/EffectChains.cpp
     Source/VocalSession.cpp
     Source/Lanes.cpp
     Source/Tracks.cpp
@@ -110,7 +111,8 @@ set(DOCART_SOURCES
     Source/SelfTestMaster.cpp
     Source/SelfTestFx.cpp
     Source/SelfTestAutomation.cpp
-    Source/SelfTestEditPro.cpp)
+    Source/SelfTestEditPro.cpp
+    Source/SelfTestPlugins.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

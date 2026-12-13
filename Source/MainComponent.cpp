@@ -2,6 +2,7 @@
 #include "AddTrackDialog.h"
 #include "Markers.h"
 #include "Shortcuts.h"
+#include "EffectChains.h"
 
 #ifndef DOCART_BUILD_NUMBER
  #define DOCART_BUILD_NUMBER 0
@@ -48,6 +49,7 @@ MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm
     // Entrées : pas d'écoute automatique, prises en WAV 24 bits qui remplacent l'ancien son dessous
     EditHelpers::prepareWaveInputs (engine);
     engine.getDeviceManager().addChangeListener (this);
+    engine.getPluginManager().knownPluginList.addChangeListener (this);
 
     // Premier lancement : décompte d'une mesure avant d'enregistrer
     if (AppSettings::get() != nullptr && ! AppSettings::get()->getBool ("countInDefaultSet", false))
@@ -65,6 +67,7 @@ MainComponent::~MainComponent()
     uiBehaviour.onMessage = nullptr;
     stopTimer();
     engine.getDeviceManager().removeChangeListener (this);
+    engine.getPluginManager().knownPluginList.removeChangeListener (this);
     closeEdit();
 }
 
@@ -463,6 +466,12 @@ bool MainComponent::openProjectFile (const juce::File& file)
     setEdit (std::move (newEdit), file);
     Lanes::prepareEdit (*edit);
     showMessage ("Session ouverte : " + getProjectName());
+
+    // Des plugins VST3 / AU du projet introuvables sur cet ordinateur : on le dit (leurs réglages restent dans le projet)
+    if (const auto missing = EffectChains::findMissing (*edit); ! missing.isEmpty())
+        showMessage ((missing.size() == 1 ? "Plugin introuvable sur cet ordinateur : "_fr : juce::String (missing.size()) + " plugins introuvables sur cet ordinateur : "_fr)
+                       + EffectChains::describeMissing (missing)
+                       + ". Leurs réglages restent dans le projet : installe-les puis lance Studio > Rechercher mes plugins, ils reviendront tout seuls."_fr);
 
     juce::Timer::callAfterDelay (60, [sp = juce::Component::SafePointer<MainComponent> (this)]
     {
@@ -1180,6 +1189,12 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
     if (source == &engine.getDeviceManager())
         EditHelpers::prepareWaveInputs (engine);
+
+    // Une recherche de plugins vient d'en trouver : ceux qui manquaient dans le projet reviennent avec leurs réglages
+    if (source == &engine.getPluginManager().knownPluginList && edit != nullptr && ! EffectChains::findMissing (*edit).isEmpty())
+        if (const int back = EffectChains::reloadMissing (*edit); back > 0)
+            showMessage (juce::String (back) + (back == 1 ? " plugin retrouvé : il est de retour avec ses réglages."_fr
+                                                           : " plugins retrouvés : ils sont de retour avec leurs réglages."_fr));
 
     commandManager.commandStatusChanged();
 }

@@ -13,6 +13,20 @@ namespace Presets
     juce::File getFolder (const juce::String& pluginType);
     juce::StringArray getNames (const juce::String& pluginType);
 
+    /** Le nom du dossier des réglages d'un effet : son type pour les effets DOC ART et du moteur,
+        « fabricant - nom » pour un plugin VST3 / AU (V6, étape 6). */
+    juce::String getKey (te::Plugin&);
+
+    //==============================================================================
+    // Plugins VST3 / AU (V6, étape 6) : leurs réglages complets (tout l'état du plugin), leurs réglages d'usine
+    /** Les réglages d'usine du plugin (ses « programmes »), s'il en a plusieurs. */
+    juce::StringArray getProgramNames (te::Plugin&);
+    int getCurrentProgram (te::Plugin&);
+    bool setProgram (te::Plugin&, int index);
+
+    /** Charge un fichier de réglage VST3 (.vstpreset), comme ceux fournis par les fabricants. */
+    bool loadVstPresetFile (te::Plugin&, const juce::File&);
+
     /** Enregistre les réglages de l'effet sous ce nom (remplace un réglage du même nom). */
     bool save (te::Plugin&, const juce::String& name);
 
