@@ -86,6 +86,14 @@ namespace Fx::Dsp
         return { alpha / a0, 0.0, -alpha / a0, -2.0 * c / a0, (1.0 - alpha) / a0 };
     }
 
+    /** Passe-tout du 2e ordre (la phase tourne, le niveau ne change pas). */
+    inline Coeffs allPass (double sr, double f, double q)
+    {
+        const double w = 2.0 * pi * clampFreq (f, sr) / sr, c = std::cos (w), alpha = std::sin (w) / (2.0 * q), a0 = 1.0 + alpha;
+        return { (1.0 - alpha) / a0, -2.0 * c / a0, (1.0 + alpha) / a0, -2.0 * c / a0, (1.0 - alpha) / a0 };
+    }
+
+
     /** Filtres du 1er ordre (6 dB par octave). */
     inline Coeffs highPass1 (double sr, double f)
     {
@@ -127,6 +135,20 @@ namespace Fx::Dsp
             s2[ch] = c.b2 * in - c.a2 * y;
             return (float) y;
         }
+    };
+
+    /** Un filtre de Linkwitz-Riley 4e ordre (deux Butterworth du 2e ordre) : bas + haut = passe-tout. */
+    struct LinkwitzRiley
+    {
+        Biquad a, b;
+
+        void set (double sr, double f, bool high)
+        {
+            a.c = b.c = high ? highPass (sr, f, 0.7071067811865476) : lowPass (sr, f, 0.7071067811865476);
+        }
+
+        void reset() noexcept                           { a.reset(); b.reset(); }
+        inline float process (float x, int ch) noexcept { return b.process (a.process (x, ch), ch); }
     };
 
     //==============================================================================

@@ -43,6 +43,7 @@ namespace Fx
     ParamSpec percent (const juce::String& id, const juce::String& name, const juce::String& label, float min, float max, float def);
     ParamSpec ratio (const juce::String& id, const juce::String& name, const juce::String& label, float min, float max, float def, float centre = 0.0f);
     ParamSpec plain (const juce::String& id, const juce::String& name, const juce::String& label, float min, float max, float def, int decimals = 1, float centre = 0.0f);
+    ParamSpec seconds (const juce::String& id, const juce::String& name, const juce::String& label, float min, float max, float def, float centre = 0.0f);
     ParamSpec choice (const juce::String& id, const juce::String& name, const juce::String& label, juce::StringArray choices, int def);
     ParamSpec toggle (const juce::String& id, const juce::String& name, const juce::String& label, bool def);
 

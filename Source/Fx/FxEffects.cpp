@@ -6,13 +6,17 @@ const char* FxGatePlugin::xmlTypeName = "docartGate";
 const char* FxDeEsserPlugin::xmlTypeName = "docartDeEsser";
 const char* FxTransientPlugin::xmlTypeName = "docartTransient";
 const char* FxLimiterPlugin::xmlTypeName = "docartLimiter";
+const char* FxReverbPlugin::xmlTypeName = "docartReverb";
+const char* FxDelayPlugin::xmlTypeName = "docartDelay";
+const char* FxSaturationPlugin::xmlTypeName = "docartSaturation";
+const char* FxImagerPlugin::xmlTypeName = "docartImager";
 
 namespace Fx
 {
     std::vector<const Descriptor*> getAllDescriptors()
     {
         return { &eqDescriptor(), &compDescriptor(), &gateDescriptor(), &deEsserDescriptor(), &transientDescriptor(),
-                 &limiterDescriptor() };
+                 &limiterDescriptor(), &reverbDescriptor(), &delayDescriptor(), &saturationDescriptor(), &imagerDescriptor() };
     }
 
     void registerNativePlugins (te::Engine& engine)
@@ -24,5 +28,9 @@ namespace Fx
         pm.createBuiltInType<FxDeEsserPlugin>();
         pm.createBuiltInType<FxTransientPlugin>();
         pm.createBuiltInType<FxLimiterPlugin>();
+        pm.createBuiltInType<FxReverbPlugin>();
+        pm.createBuiltInType<FxDelayPlugin>();
+        pm.createBuiltInType<FxSaturationPlugin>();
+        pm.createBuiltInType<FxImagerPlugin>();
     }
 }

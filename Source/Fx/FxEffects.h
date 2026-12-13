@@ -14,6 +14,10 @@ namespace Fx
     const Descriptor& deEsserDescriptor();
     const Descriptor& transientDescriptor();
     const Descriptor& limiterDescriptor();
+    const Descriptor& reverbDescriptor();
+    const Descriptor& delayDescriptor();
+    const Descriptor& saturationDescriptor();
+    const Descriptor& imagerDescriptor();
 
     std::vector<const Descriptor*> getAllDescriptors();
 }
@@ -24,3 +28,7 @@ DOCART_NATIVE_PLUGIN (FxGatePlugin, Fx::gateDescriptor)
 DOCART_NATIVE_PLUGIN (FxDeEsserPlugin, Fx::deEsserDescriptor)
 DOCART_NATIVE_PLUGIN (FxTransientPlugin, Fx::transientDescriptor)
 DOCART_NATIVE_PLUGIN (FxLimiterPlugin, Fx::limiterDescriptor)
+DOCART_NATIVE_PLUGIN (FxReverbPlugin, Fx::reverbDescriptor)
+DOCART_NATIVE_PLUGIN (FxDelayPlugin, Fx::delayDescriptor)
+DOCART_NATIVE_PLUGIN (FxSaturationPlugin, Fx::saturationDescriptor)
+DOCART_NATIVE_PLUGIN (FxImagerPlugin, Fx::imagerDescriptor)

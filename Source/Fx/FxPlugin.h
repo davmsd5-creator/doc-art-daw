@@ -46,6 +46,10 @@ public:
     void applyFactoryPreset (int index);
 
     te::AutomatableParameter* getParameterById (const juce::String& id) const;
+
+    /** Le nom sous lequel un paramètre est enregistré dans le projet (« fx_<id> »). */
+    static juce::Identifier propertyFor (const Fx::ParamSpec&);
+    static bool isLegacyProperty (const juce::String& id);
     float getValue (const juce::String& id) const;
     void setValue (const juce::String& id, float value);
 

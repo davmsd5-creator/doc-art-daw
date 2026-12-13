@@ -33,6 +33,17 @@ struct NativePlugin::Handle  : public Fx::ParamHandle
     te::AutomatableParameter& param;
 };
 
+juce::Identifier NativePlugin::propertyFor (const Fx::ParamSpec& spec)
+{
+    return juce::Identifier ("fx_" + spec.id);
+}
+
+bool NativePlugin::isLegacyProperty (const juce::String& id)
+{
+    // Ces noms appartiennent au moteur : une ancienne valeur rangée dessous n'en est pas une
+    return id != "type" && id != "id" && id != "enabled" && id != "name";
+}
+
 namespace
 {
     struct NativeEditorComponent  : public te::Plugin::EditorComponent
@@ -90,8 +101,18 @@ NativePlugin::NativePlugin (te::PluginCreationInfo info, const Fx::Descriptor& d
 
     for (auto* s : specs)
     {
+        // Les valeurs sont rangées sous « fx_<id> » : jamais de collision avec les propriétés du moteur
+        // (« type », « id », « enabled »...). Les projets de la V6, étapes 1 et 2, sont repris.
+        const auto property = propertyFor (*s);
+
+        if (! state.hasProperty (property) && state.hasProperty (juce::Identifier (s->id)) && isLegacyProperty (s->id))
+        {
+            state.setProperty (property, state.getProperty (juce::Identifier (s->id)), nullptr);
+            state.removeProperty (juce::Identifier (s->id), nullptr);
+        }
+
         auto cv = std::make_unique<juce::CachedValue<float>>();
-        cv->referTo (state, juce::Identifier (s->id), um, s->def);
+        cv->referTo (state, property, um, s->def);
 
         auto p = addParam (s->id, s->name, s->getRange(),
                            [s] (float v) { return s->toText (v); },
@@ -220,10 +241,10 @@ void NativePlugin::restorePluginStateFromValueTree (const juce::ValueTree& v)
 {
     for (size_t i = 0; i < specs.size(); ++i)
     {
-        const juce::Identifier id (specs[i]->id);
+        const auto property = propertyFor (*specs[i]);
 
-        if (v.hasProperty (id))
-            *values[i] = (float) v.getProperty (id);
+        if (v.hasProperty (property))
+            *values[i] = (float) v.getProperty (property);
     }
 
     for (auto& p : params)

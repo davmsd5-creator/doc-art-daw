@@ -142,6 +142,11 @@ ParamSpec plain (const juce::String& id, const juce::String& name, const juce::S
     return makeSpec (id, name, label, min, max, def, Unit::plain, decimals, centre);
 }
 
+ParamSpec seconds (const juce::String& id, const juce::String& name, const juce::String& label, float min, float max, float def, float centre)
+{
+    return makeSpec (id, name, label, min, max, def, Unit::seconds, 1, centre);
+}
+
 ParamSpec choice (const juce::String& id, const juce::String& name, const juce::String& label, juce::StringArray choices, int def)
 {
     auto s = makeSpec (id, name, label, 0.0f, (float) juce::jmax (1, choices.size() - 1), (float) def, Unit::choice, 0, 0.0f);

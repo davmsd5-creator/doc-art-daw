@@ -90,6 +90,8 @@ set(DOCART_SOURCES
     Source/Fx/FxEq.cpp
     Source/Fx/FxDisplays.cpp
     Source/Fx/FxDynamics.cpp
+    Source/Fx/FxSpace.cpp
+    Source/Fx/FxColour.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp

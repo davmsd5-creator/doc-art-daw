@@ -148,6 +148,25 @@ namespace FxTest
         return b;
     }
 
+    /** L'amplitude d'une fréquence dans un morceau de son (Goertzel, fenêtre de Hann). */
+    float bufferTone (const juce::AudioBuffer<float>& b, int ch, int start, int num, double sr, double hz)
+    {
+        const double w = juce::MathConstants<double>::twoPi * hz / sr, coeff = 2.0 * std::cos (w);
+        double s1 = 0.0, s2 = 0.0, windowSum = 0.0;
+
+        for (int i = 0; i < num; ++i)
+        {
+            const double win = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / (num - 1));
+            const double s0 = b.getSample (ch, start + i) * win + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+            windowSum += win;
+        }
+
+        const double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return (float) (2.0 * std::sqrt (juce::jmax (0.0, power)) / windowSum);
+    }
+
     /** Une piste de test avec une sinusoïde (fichier dans la session), pour les rendus. */
     te::AudioTrack* makeToneTrack (te::Edit& edit, const juce::File& folder, const juce::String& name, double hz, float amp, double seconds)
     {
@@ -574,6 +593,221 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
         next();
     });
 
+    // s1) L'espace et la couleur, hors ligne
+    steps.push_back ([check, info] (std::function<void()> next)
+    {
+        constexpr double sr = 48000.0;
+        juce::AudioBuffer<float> impulse (2, (int) (5.0 * sr));
+        impulse.clear();
+        impulse.setSample (0, 0, 1.0f);
+        impulse.setSample (1, 0, 1.0f);
+
+        // Reverb : la durée annoncée (-60 dB) se retrouve dans la mesure (intégration de Schroeder)
+        {
+            Runner rev (Fx::reverbDescriptor());
+            rev.set ("space", 1).set ("decay", 2.0f).set ("predelay", 20).set ("damping", 20000).set ("lowCut", 20).set ("highCut", 20000)
+               .set ("mix", 100).set ("early", 0);
+            const auto out = rev.run (impulse, sr);
+            std::vector<double> edc ((size_t) out.getNumSamples(), 0.0);
+            double acc = 0.0;
+
+            for (int i = out.getNumSamples(); --i >= 0;)
+            {
+                const double l = out.getSample (0, i), r = out.getSample (1, i);
+                acc += l * l + r * r;
+                edc[(size_t) i] = acc;
+            }
+
+            auto timeAt = [&] (double db)
+            {
+                for (size_t i = 0; i < edc.size(); ++i)
+                    if (10.0 * std::log10 (edc[i] / edc[0] + 1.0e-30) <= db)
+                        return i / sr;
+
+                return 99.0;
+            };
+
+            const double rt60 = 3.0 * (timeAt (-25.0) - timeAt (-5.0));
+            float before = 0.0f;
+
+            for (int i = 0; i < (int) (0.019 * sr); ++i)
+                before = juce::jmax (before, std::abs (out.getSample (0, i)));
+
+            double lr = 0.0, ll = 0.0, rr = 0.0;
+
+            for (int i = (int) (0.1 * sr); i < (int) (1.0 * sr); ++i)
+            {
+                const double l = out.getSample (0, i), r = out.getSample (1, i);
+                lr += l * r; ll += l * l; rr += r * r;
+            }
+
+            const double corr = lr / std::sqrt (ll * rr + 1.0e-30);
+            check (std::abs (rt60 - 2.0) < 0.5 && before < 1.0e-6f && std::abs (corr) < 0.5,
+                   "V6, étape 3 : DOC ART Reverb, durée 2 s : "_fr + juce::String (rt60, 2) + " s mesurées (-60 dB), rien avant le pré-délai, "_fr
+                     "gauche et droite différentes (corrélation "_fr + juce::String (corr, 2) + ")");
+
+            Runner longer (Fx::reverbDescriptor());
+            longer.set ("space", 2).set ("decay", 5.0f).set ("damping", 20000).set ("mix", 100).set ("early", 0).set ("lowCut", 20);
+            const auto out2 = longer.run (impulse, sr);
+            const float tail1 = rmsDb (out2, 0, (int) (2.0 * sr), (int) (0.5 * sr)), tail2 = rmsDb (out, 0, (int) (2.0 * sr), (int) (0.5 * sr));
+            check (tail1 > tail2 + 10.0f, "Durée 5 s : à 2 secondes, la queue est encore "_fr + juce::String (tail1 - tail2, 1) + " dB plus forte qu'avec 2 s");
+        }
+
+        // Delay : l'écho tombe pile sur la note
+        {
+            Runner del (Fx::delayDescriptor());
+            del.set ("sync", 1).set ("note", 8).set ("feedback", 50).set ("lowCut", 20).set ("highCut", 20000).set ("mix", 100);
+            const auto out = del.run (impulse, sr, 480, {}, 120.0);
+            int first = 0;
+            float best = 0.0f;
+
+            for (int i = 100; i < (int) (0.75 * sr); ++i)
+                if (std::abs (out.getSample (0, i)) > best)
+                {
+                    best = std::abs (out.getSample (0, i));
+                    first = i;
+                }
+
+            // Les répétitions, mesurées sur une note de 1 kHz (hors des filtres des échos)
+            juce::AudioBuffer<float> burst (2, (int) (2.0 * sr));
+            burst.clear();
+
+            for (int i = 0; i < (int) (0.02 * sr); ++i)
+                for (int c = 0; c < 2; ++c)
+                    burst.setSample (c, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * i / sr));
+
+            Runner repeats (Fx::delayDescriptor());
+            repeats.set ("sync", 1).set ("note", 8).set ("feedback", 50).set ("lowCut", 20).set ("highCut", 20000).set ("mix", 100);
+            const auto echoes = repeats.run (burst, sr, 480, {}, 120.0);
+            const float echo1 = echoes.getRMSLevel (0, (int) (0.5 * sr), (int) (0.02 * sr)), echo2 = echoes.getRMSLevel (0, (int) (1.0 * sr), (int) (0.02 * sr));
+            check (std::abs (first - 24000) <= 1 && std::abs (echo2 / echo1 - 0.5f) < 0.03f,
+                   "DOC ART Delay, 1/4 à 120 BPM : premier écho à "_fr + juce::String (first) + " échantillons (24 000 = 500 ms), le suivant à "_fr
+                     + juce::String (100.0f * echo2 / echo1, 0) + " % (répétitions 50 %)"_fr);
+
+            Runner dotted (Fx::delayDescriptor());
+            dotted.set ("note", 6).set ("mode", 1).set ("feedback", 50).set ("lowCut", 20).set ("highCut", 20000).set ("mix", 100);
+            const auto pp = dotted.run (impulse, sr, 480, {}, 100.0);
+            const int e1 = (int) (0.45 * sr), e2 = (int) (0.90 * sr);   // 1/8 pointée à 100 BPM = 450 ms
+            const float l1 = pp.getMagnitude (0, e1 - 4, 8), r1 = pp.getMagnitude (1, e1 - 4, 8);
+            const float l2 = pp.getMagnitude (0, e2 - 4, 8), r2 = pp.getMagnitude (1, e2 - 4, 8);
+            check (l1 > 0.3f && r1 < 0.01f && r2 > 0.15f && l2 < 0.01f,
+                   "Ping-pong, 1/8 pointée à 100 BPM (450 ms) : le 1er écho à gauche, le 2e à droite"_fr);
+        }
+
+        // Saturation : des harmoniques qui montent avec le gain, pas de repliement, volume constant, mélange en phase
+        {
+            const auto tone = sine (sr, 1000.0, 1.0, 0.25f);
+            auto h3 = [&] (float drive)
+            {
+                Runner sat (Fx::saturationDescriptor());
+                sat.set ("drive", drive).set ("type", 0);
+                const auto out = sat.run (tone, sr);
+                const int a = (int) (0.4 * sr), n = 8192;
+                return Fx::gainToDb (bufferTone (out, 0, a, n, sr, 3000.0) / bufferTone (out, 0, a, n, sr, 1000.0));
+            };
+
+            const float clean = h3 (0.0f), hot = h3 (18.0f);
+
+            // Sans suréchantillonnage, la 3e harmonique d'un 9 kHz (27 kHz) reviendrait à 21 kHz
+            Runner alias (Fx::saturationDescriptor());
+            alias.set ("drive", 12).set ("type", 3);
+            const auto high = sine (sr, 9000.0, 1.0, 0.5f);
+            const auto aOut = alias.run (high, sr);
+            const float folded = Fx::gainToDb (bufferTone (aOut, 0, (int) (0.4 * sr), 8192, sr, 21000.0)
+                                               / bufferTone (aOut, 0, (int) (0.4 * sr), 8192, sr, 9000.0));
+
+            Runner level (Fx::saturationDescriptor());
+            level.set ("drive", 12).set ("type", 1);
+            const auto quiet = sine (sr, 500.0, 1.0, juce::Decibels::decibelsToGain (-18.0f) * 1.414f);
+            const float kept = rmsDb (level.run (quiet, sr), 0, (int) (0.3 * sr), (int) (0.5 * sr)) - rmsDb (quiet, 0, (int) (0.3 * sr), (int) (0.5 * sr));
+
+            Runner half (Fx::saturationDescriptor());
+            half.set ("drive", 0).set ("type", 3).set ("mix", 50).set ("autoGain", 0);
+            const auto t5k = sine (sr, 5000.0, 1.0, 0.05f);
+            const float combed = rmsDb (half.run (t5k, sr), 0, (int) (0.3 * sr), (int) (0.5 * sr)) - rmsDb (t5k, 0, (int) (0.3 * sr), (int) (0.5 * sr));
+
+            check (clean < -40.0f && hot > clean + 25.0f && folded < -50.0f && std::abs (kept) < 1.5f && std::abs (combed) < 1.0f,
+                   "DOC ART Saturation : 3e harmonique "_fr + juce::String (clean, 0) + " dB sans gain, " + juce::String (hot, 0)
+                     + " dB à +18 dB ; repliement de la 3e harmonique d'un 9 kHz : "_fr + juce::String (folded, 0) + " dB (suréchantillonné 4 fois) ; "_fr
+                     "volume constant : " + juce::String (kept, 1) + " dB ; mélange à 50 % sans filtrage en peigne : "_fr + juce::String (combed, 2) + " dB");
+        }
+
+        // Stéréo : mono à 0 %, côté doublé à 200 %, graves en mono, phase
+        {
+            juce::AudioBuffer<float> noise (2, (int) (2.0 * sr));
+            juce::Random random (3);
+
+            for (int i = 0; i < noise.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    noise.setSample (c, i, 0.2f * (random.nextFloat() * 2.0f - 1.0f));
+
+            auto sideDb = [] (const juce::AudioBuffer<float>& b)
+            {
+                double e = 0.0;
+
+                for (int i = b.getNumSamples() / 4; i < b.getNumSamples(); ++i)
+                {
+                    const double side = 0.5 * (b.getSample (0, i) - b.getSample (1, i));
+                    e += side * side;
+                }
+
+                return (float) (10.0 * std::log10 (e / (0.75 * b.getNumSamples()) + 1.0e-30));
+            };
+
+            Runner zero (Fx::imagerDescriptor());
+            zero.set ("lowWidth", 0).set ("midWidth", 0).set ("highWidth", 0);
+            const auto mono = zero.run (noise, sr);
+            float diff = 0.0f;
+
+            for (int i = 0; i < mono.getNumSamples(); ++i)
+                diff = juce::jmax (diff, std::abs (mono.getSample (0, i) - mono.getSample (1, i)));
+
+            Runner normal (Fx::imagerDescriptor()), wide (Fx::imagerDescriptor());
+            wide.set ("lowWidth", 200).set ("midWidth", 200).set ("highWidth", 200);
+            const float widened = sideDb (wide.run (noise, sr)) - sideDb (normal.run (noise, sr));
+
+            auto opposite = [sr] (double hz)
+            {
+                juce::AudioBuffer<float> b (2, (int) (1.0 * sr));
+
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    const float v = 0.3f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr);
+                    b.setSample (0, i, v);
+                    b.setSample (1, i, -v);
+                }
+
+                return b;
+            };
+
+            Runner bass (Fx::imagerDescriptor());
+            bass.set ("monoBass", 1).set ("lowFreq", 120);
+            const auto low = opposite (40.0), mid = opposite (2000.0);
+            const float lowSide = sideDb (bass.run (low, sr)) - sideDb (low);
+            const float midSide = sideDb (bass.run (mid, sr)) - sideDb (mid);
+            const float corrOpposite = bass.meters.values[0].load();
+
+            Runner flat (Fx::imagerDescriptor());
+            float worst = 0.0f;
+
+            for (const double hz : { 80.0, 200.0, 1000.0, 4000.0, 9000.0 })
+            {
+                const auto t = sine (sr, hz, 0.6, 0.25f);
+                worst = juce::jmax (worst, std::abs (rmsDb (flat.run (t, sr), 0, (int) (0.3 * sr), (int) (0.25 * sr))
+                                                     - rmsDb (t, 0, (int) (0.3 * sr), (int) (0.25 * sr))));
+            }
+
+            const float corrMono = flat.meters.values[0].load();
+            check (diff < 1.0e-5f && std::abs (widened - 6.02f) < 0.5f && lowSide < -30.0f && std::abs (midSide) < 0.5f && worst < 0.1f
+                     && corrMono > 0.99f && corrOpposite < -0.99f,
+                   "DOC ART Stéréo : largeur 0 % = mono parfait ; 200 % = côté "_fr + juce::String (widened, 1) + " dB ; graves en mono : un 40 Hz "
+                     "en opposition de phase baisse de " + juce::String (-lowSide, 0) + " dB, un 2 kHz garde sa largeur (" + juce::String (midSide, 2)
+                     + " dB) ; à 100 % le niveau ne bouge pas ("_fr + juce::String (worst, 2) + " dB au pire) ; phase : +1 en mono, -1 en opposition");
+        }
+
+        next();
+    });
+
     // d2) Tous les effets DOC ART : stables avec n'importe quels réglages, et légers
     steps.push_back ([check, info] (std::function<void()> next)
     {
@@ -644,7 +878,7 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
     });
 
     // d3) Tous les effets DOC ART dans le studio : réglages d'usine, projet, fenêtre
-    steps.push_back ([sp, check, outDir] (std::function<void()> next)
+    steps.push_back ([sp, check, info, outDir] (std::function<void()> next)
     {
         auto& edit = *sp->getEdit();
         auto* track = makeToneTrack (edit, sp->getSessionFile().getParentDirectory(), "Test effets", 440.0, 0.2f, 1.0);
@@ -684,15 +918,29 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
         eo.role = te::Edit::forRendering;
         eo.numUndoLevelsToStore = 0;
         auto copy = te::Edit::createEdit (std::move (eo));
-        int found = 0;
+        juce::StringArray kept;
+
 
         if (copy != nullptr)
             for (auto* t : te::getAudioTracks (*copy))
                 for (auto* p : t->pluginList)
                     if (auto* n = dynamic_cast<NativePlugin*> (p); n != nullptr && std::abs (n->getValue ("out") + 3.5f) < 0.001f)
-                        ++found;
+                        kept.addIfNotAlreadyThere (n->getPluginType());
 
-        check (found >= plugins->size(), "Rouverts depuis le projet : les "_fr + juce::String (plugins->size()) + " effets gardent leurs réglages"_fr);
+        juce::StringArray missing;
+
+        for (auto* n : *plugins)
+            if (! kept.contains (n->getPluginType()))
+                missing.add (n->getName());
+
+        bool typesIntact = true;
+
+        for (auto* n : *plugins)
+            typesIntact = typesIntact && n->state[te::IDs::type].toString() == n->getDescriptor().xmlType;
+
+        check (typesIntact, "Les réglages des effets sont rangés à part (fx_...) : le type de chaque effet reste intact dans le projet"_fr);
+        check (missing.isEmpty(), "Rouverts depuis le projet : les "_fr + juce::String (plugins->size()) + " effets gardent leurs réglages"_fr
+                                    + (missing.isEmpty() ? juce::String() : " - perdus : " + missing.joinIntoString (", ")));
         copy.reset();
 
         // Les fenêtres, une par une
