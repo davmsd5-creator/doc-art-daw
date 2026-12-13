@@ -48,6 +48,7 @@ public:
 
     // Accès pour les tests automatiques
     te::Edit* getEdit() const                                   { return edit.get(); }
+    Automation::Writer* getAutomationWriter() const             { return automationWriter.get(); }
     ArrangeView* getArrangeView() const                         { return arrangeView.get(); }
     MixerView* getMixerView() const                             { return mixerView.get(); }
     ExportPanel* getExportPanel() const                         { return exportPanel.getComponent(); }
@@ -203,6 +204,7 @@ private:
     InputLevelMonitor inputMonitor { engine.getDeviceManager().deviceManager };
 
     std::unique_ptr<te::Edit> edit;
+    std::unique_ptr<Automation::Writer> automationWriter;   // le retour à la courbe d'avant (Touch, Latch)
     juce::File projectFile;
     std::unique_ptr<ArrangeView> arrangeView;
     std::unique_ptr<MixerView> mixerView;      // la console (F3)

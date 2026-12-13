@@ -2064,85 +2064,112 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         });
     }
 
+    // Pour travailler plus vite (sur l'ordinateur du développeur) : DOCART_SELFTEST_GROUPS=Fx,Automation
+    // ne lance que ces groupes de tests (les étapes de base tournent toujours). La fabrication sur GitHub lance tout.
+    const auto onlyGroups = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("DOCART_SELFTEST_GROUPS", {}), ",", {});
+    auto wantGroup = [onlyGroups] (const juce::String& name) { return onlyGroups.isEmpty() || onlyGroups.contains (name); };
+
     // Étape 5 : éditer (scinder, déplacer, copier, rallonger, fondus, volume des clips, sections...)
-    SelfTestKit::addEditingTests (*this, steps->list,
-                                  [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                  [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // Étape 6 : la console (faders, inserts, envois, sorties, Master, vumètres, plugins)
-    SelfTestKit::addMixerTests (*this, steps->list,
-                                [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // Étape 7 : exporter (mix, pistes séparées, zones, formats, fenêtre « Exporter »)
-    SelfTestKit::addExportTests (*this, steps->list,
-                                 [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                 [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // V2, étape 1 : la chaîne voix « DOC ART Voix »
-    SelfTestKit::addVoiceChainTests (*this, steps->list,
-                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                     [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // V2, étape 2 : la justesse en direct « DOC ART Justesse »
-    SelfTestKit::addPitchCorrectTests (*this, steps->list,
-                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                       [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // V2, étape 3 : mes réglages
-    SelfTestKit::addPresetTests (*this, steps->list,
-                                 [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                 [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // V3, étape 1 : accorder (l'éditeur de notes)
-    SelfTestKit::addTuningTests (*this, steps->list,
-                                 [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                 [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // V3, étape 2 : retoucher les notes
-    SelfTestKit::addNoteEditingTests (*this, steps->list,
+    if (wantGroup ("Editing"))
+        SelfTestKit::addEditingTests (*this, steps->list,
                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                       [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // Étape 6 : la console (faders, inserts, envois, sorties, Master, vumètres, plugins)
+    if (wantGroup ("Mixer"))
+        SelfTestKit::addMixerTests (*this, steps->list,
+                                    [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                    [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // Étape 7 : exporter (mix, pistes séparées, zones, formats, fenêtre « Exporter »)
+    if (wantGroup ("Export"))
+        SelfTestKit::addExportTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V2, étape 1 : la chaîne voix « DOC ART Voix »
+    if (wantGroup ("VoiceChain"))
+        SelfTestKit::addVoiceChainTests (*this, steps->list,
+                                         [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                         [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V2, étape 2 : la justesse en direct « DOC ART Justesse »
+    if (wantGroup ("PitchCorrect"))
+        SelfTestKit::addPitchCorrectTests (*this, steps->list,
+                                           [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                           [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V2, étape 3 : mes réglages
+    if (wantGroup ("Preset"))
+        SelfTestKit::addPresetTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V3, étape 1 : accorder (l'éditeur de notes)
+    if (wantGroup ("Tuning"))
+        SelfTestKit::addTuningTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V3, étape 2 : retoucher les notes
+    if (wantGroup ("NoteEditing"))
+        SelfTestKit::addNoteEditingTests (*this, steps->list,
+                                          [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                          [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // V3, étape 3 : harmonies et MIDI
-    SelfTestKit::addHarmonyTests (*this, steps->list,
-                                  [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                  [report] (const juce::String& what) { report->info (what); }, outDir);
+    if (wantGroup ("Harmony"))
+        SelfTestKit::addHarmonyTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // V4, étape 1 : aligner une doublure sur le lead
-    SelfTestKit::addAlignTests (*this, steps->list,
-                                [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                [report] (const juce::String& what) { report->info (what); }, outDir);
+    if (wantGroup ("Align"))
+        SelfTestKit::addAlignTests (*this, steps->list,
+                                    [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                    [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // V4, étape 2 : les respirations
-    SelfTestKit::addBreathTests (*this, steps->list,
-                                 [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                 [report] (const juce::String& what) { report->info (what); }, outDir);
+    if (wantGroup ("Breath"))
+        SelfTestKit::addBreathTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // V4, étape 3 : le bruit, « DOC ART Nettoyage »
-    SelfTestKit::addDenoiseTests (*this, steps->list,
+    if (wantGroup ("Denoise"))
+        SelfTestKit::addDenoiseTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V5, étape 1 : le tempo et la tonalité du beat
+    if (wantGroup ("BeatAnalysis"))
+        SelfTestKit::addBeatAnalysisTests (*this, steps->list,
+                                           [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                           [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V5, étape 2 : proposer un mix des voix
+    if (wantGroup ("Mix"))
+        SelfTestKit::addMixTests (*this, steps->list,
                                   [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                   [report] (const juce::String& what) { report->info (what); }, outDir);
 
-    // V5, étape 1 : le tempo et la tonalité du beat
-    SelfTestKit::addBeatAnalysisTests (*this, steps->list,
-                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                       [report] (const juce::String& what) { report->info (what); }, outDir);
-
-    // V5, étape 2 : proposer un mix des voix
-    SelfTestKit::addMixTests (*this, steps->list,
-                              [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                              [report] (const juce::String& what) { report->info (what); }, outDir);
-
     // V5, étape 3 : le master pour le streaming
-    SelfTestKit::addMasterTests (*this, steps->list,
+    if (wantGroup ("Master"))
+        SelfTestKit::addMasterTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V6 : les effets DOC ART
+    if (wantGroup ("Fx"))
+        SelfTestKit::addFxTests (*this, steps->list,
                                  [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                  [report] (const juce::String& what) { report->info (what); }, outDir);
 
-    // V6 : les effets DOC ART
-    SelfTestKit::addFxTests (*this, steps->list,
-                             [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                             [report] (const juce::String& what) { report->info (what); }, outDir);
+    // V6, étape 4 : l'automation
+    if (wantGroup ("Automation"))
+        SelfTestKit::addAutomationTests (*this, steps->list,
+                                         [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                         [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)

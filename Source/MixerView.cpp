@@ -525,7 +525,24 @@ void StripBase::setupFader (te::VolumeAndPanPlugin* vol)
     fader.setDoubleClickReturnValue (true, (double) Mixer::dbToFaderPosition (0.0f));
     fader.setWantsKeyboardFocus (false);
     fader.setTooltip ("Volume (double-clic : 0 dB)");
-    fader.onDragStart = [this] { edit.getUndoManager().beginNewTransaction ("Volume"); };
+    // Le geste (prendre / lâcher le fader) : c'est lui qui déclenche l'écriture de l'automation en Touch, Latch, Écriture
+    fader.onDragStart = [this]
+    {
+        edit.getUndoManager().beginNewTransaction ("Volume");
+
+        if (volume != nullptr && ! volumeGesture)
+        {
+            volumeGesture = true;
+            volume->volParam->parameterChangeGestureBegin();
+        }
+    };
+    fader.onDragEnd = [this]
+    {
+        if (volume != nullptr && volumeGesture)
+            volume->volParam->parameterChangeGestureEnd();
+
+        volumeGesture = false;
+    };
     fader.onValueChange = [this]
     {
         if (volume != nullptr)
@@ -539,7 +556,23 @@ void StripBase::setupFader (te::VolumeAndPanPlugin* vol)
     pan.setDoubleClickReturnValue (true, 0.0);
     pan.setWantsKeyboardFocus (false);
     pan.setTooltip ("Panoramique : gauche / droite (double-clic : au centre)");
-    pan.onDragStart = [this] { edit.getUndoManager().beginNewTransaction ("Panoramique"); };
+    pan.onDragStart = [this]
+    {
+        edit.getUndoManager().beginNewTransaction ("Panoramique");
+
+        if (volume != nullptr && ! panGesture)
+        {
+            panGesture = true;
+            volume->panParam->parameterChangeGestureBegin();
+        }
+    };
+    pan.onDragEnd = [this]
+    {
+        if (volume != nullptr && panGesture)
+            volume->panParam->parameterChangeGestureEnd();
+
+        panGesture = false;
+    };
     pan.onValueChange = [this]
     {
         if (volume != nullptr)

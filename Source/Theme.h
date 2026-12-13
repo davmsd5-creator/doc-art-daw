@@ -26,6 +26,7 @@ namespace Theme
     inline const juce::Colour mute          { 0xffe58a2b };
     inline const juce::Colour solo          { 0xfff2d024 };
     inline const juce::Colour monitor       { 0xff3da9f5 };
+    inline const juce::Colour automation    { 0xff4fd1c5 };   // courbes d'automation
     inline const juce::Colour meterGreen    { 0xff3dd68c };
     inline const juce::Colour meterYellow   { 0xfff2d024 };
     inline const juce::Colour meterRed      { 0xffe5484d };

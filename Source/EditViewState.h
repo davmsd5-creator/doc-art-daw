@@ -5,6 +5,7 @@
 #include "Tracks.h"
 #include "InputMeter.h"
 #include "Lanes.h"
+#include "Automation.h"
 
 //==============================================================================
 /** L'état de l'affichage de la fenêtre projet : zoom, défilement, hauteur des pistes, piste sélectionnée. */
@@ -77,6 +78,8 @@ public:
         bool compact = false;
         int mainHeight = 0;     // la piste elle-même
         int numLanes = 0;       // couloirs de prises affichés dessous
+        int autoTop = 0;        // où commencent les couloirs d'automation (depuis le haut de la ligne)
+        int numAutoLanes = 0;   // couloirs d'automation affichés dessous (volume, panoramique, effets...)
     };
 
     /** Les retours d'effets et le Bus Voix n'ont pas de clips : ils prennent moins de place. */
@@ -94,10 +97,25 @@ public:
         return Lanes::getShownLanes (t).size();
     }
 
-    int getHeightFor (te::AudioTrack& t) const
+    /** Couloirs d'automation affichés sous la piste (après les couloirs de prises). */
+    int getNumAutoLanesShown (te::AudioTrack& t) const
+    {
+        if (! Automation::isShown (t))
+            return 0;
+
+        return Automation::getLanes (t).size();
+    }
+
+    /** Où commencent les couloirs d'automation, depuis le haut de la ligne de la piste. */
+    int getAutoTopFor (te::AudioTrack& t) const
     {
         const int lanes = getNumLanesShown (t);
         return getMainHeightFor (t) + (lanes > 0 ? lanes * laneHeight + 4 : 0);
+    }
+
+    int getHeightFor (te::AudioTrack& t) const
+    {
+        return getAutoTopFor (t) + getNumAutoLanesShown (t) * autoLaneHeight;
     }
 
     std::vector<Row> getRows() const
@@ -123,7 +141,9 @@ public:
                 r.track = t;
                 r.mainHeight = getMainHeightFor (*t);
                 r.numLanes = getNumLanesShown (*t);
-                r.height = getHeightFor (*t);
+                r.autoTop = getAutoTopFor (*t);
+                r.numAutoLanes = getNumAutoLanesShown (*t);
+                r.height = r.autoTop + r.numAutoLanes * autoLaneHeight;
                 r.compact = r.mainHeight == compactHeight;
             }
             else
@@ -141,6 +161,20 @@ public:
     //==============================================================================
     /** Couloirs de prises ouverts ou fermés sous une piste. */
     bool isLanesOpen (te::AudioTrack& t) const      { return openLanes.count (t.itemID) > 0; }
+
+    /** Couloirs d'automation affichés ou cachés sous une piste (enregistré dans le projet).
+        Les afficher sur une piste qui n'en a pas encore ouvre celui du volume. */
+    bool isAutomationOpen (te::AudioTrack& t) const    { return getNumAutoLanesShown (t) > 0; }
+
+    void setAutomationOpen (te::AudioTrack& t, bool shouldBeOpen)
+    {
+        if (shouldBeOpen && Automation::getLanes (t).isEmpty())
+            if (auto* v = Automation::getVolume (t))
+                Automation::addLane (t, *v);
+
+        Automation::setShown (t, shouldBeOpen);
+        notify();
+    }
 
     void setLanesOpen (te::AudioTrack& t, bool shouldBeOpen)
     {
@@ -260,6 +294,7 @@ public:
     int folderHeight = 36;           // hauteur d'un dossier
     static constexpr int indentWidth = 14;   // décalage des pistes rangées dans un dossier
     int laneHeight = 42;             // hauteur d'un couloir de prise
+    int autoLaneHeight = 58;         // hauteur d'un couloir d'automation
     int scrollY = 0;                 // défilement vertical en pixels
 
     te::EditItemID selectedTrackID;

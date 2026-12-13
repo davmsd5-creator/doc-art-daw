@@ -1,5 +1,6 @@
 #include "ArrangeView.h"
 #include "Dialogs.h"
+#include "Mixer.h"
 #include "Commands.h"
 #include "Tuning.h"
 #include "Align.h"
@@ -642,6 +643,11 @@ TrackHeader::TrackHeader (EditViewState& vs, te::AudioTrack& t)
     soloButton.onClick = [this] { track.setSolo (! track.isSolo (false)); updateFromModel(); };
     inputButton.onClick = [this] { showInputMenu(); };
 
+    autoButton.setTooltip ("Automation : afficher les courbes de la piste sous elle (volume, panoramique, réglages des effets). "
+                           "Raccourci : A. Un point sous le A : la piste a des courbes cachées."_fr);
+    autoButton.onClick = [this] { viewState.setAutomationOpen (track, ! viewState.isAutomationOpen (track)); updateFromModel(); };
+    addAndMakeVisible (autoButton);
+
     lanesButton.setTooltip ("Afficher les prises en couloirs sous la piste : clique sur un morceau pour le garder, "
                             "glisse sur un passage pour garder seulement ce passage, S pour écouter une prise seule."_fr);
     lanesButton.onClick = [this] { viewState.setLanesOpen (track, ! viewState.isLanesOpen (track)); updateFromModel(); };
@@ -677,6 +683,25 @@ void TrackHeader::updateFromModel()
 {
     muteButton.setToggleState (track.isMuted (false), juce::dontSendNotification);
     soloButton.setToggleState (track.isSolo (false), juce::dontSendNotification);
+    autoButton.setToggleState (viewState.isAutomationOpen (track), juce::dontSendNotification);
+
+    // Couloirs d'automation : paramètres, mode, valeurs (redessinés quand ça change)
+    if (const auto autoState = getAutoStateText(); autoState != lastAutoState)
+    {
+        const bool layoutChanged = autoState.upToFirstOccurrenceOf ("#", false, false) != lastAutoState.upToFirstOccurrenceOf ("#", false, false);
+        lastAutoState = autoState;
+
+        if (layoutChanged)
+            resized();
+
+        repaint();
+    }
+
+    if (const bool has = Automation::hasAnyAutomation (track); has != lastHasAutomation)
+    {
+        lastHasAutomation = has;
+        repaint (autoButton.getBounds().expanded (2, 6));
+    }
 
     if (canRecord())
     {
@@ -816,6 +841,8 @@ int TrackHeader::getMainHeight() const
 
 void TrackHeader::paint (juce::Graphics& g)
 {
+    paintAutomationLanes (g);
+
     // Couloirs de prises (sous la piste) : nom de la prise, S pour l'écouter seule, l'œil pour la masquer
     const int mainH = getMainHeight();
     const int lanes = viewState.getNumLanesShown (track);
@@ -903,9 +930,16 @@ void TrackHeader::paint (juce::Graphics& g)
         return w;
     };
 
+    // Un point sous le A : la piste a des courbes d'automation (même cachées)
+    if (lastHasAutomation && ! autoButton.getToggleState() && autoButton.isVisible())
+    {
+        g.setColour (Theme::automation);
+        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ (float) autoButton.getBounds().getCentreX(), (float) autoButton.getBottom() + 3.5f }));
+    }
+
     if (compact)
     {
-        auto r = getLocalBounds().withTrimmedLeft (12).withTrimmedRight (64);
+        auto r = getLocalBounds().withHeight (mainH).withTrimmedLeft (12).withTrimmedRight (90);
         g.setColour (Theme::text.withAlpha (0.9f));
         g.setFont (Theme::font (13.0f, true));
         const int nameW = juce::jmin (r.getWidth() - 80, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), track.getName()) + 10);
@@ -923,7 +957,7 @@ void TrackHeader::paint (juce::Graphics& g)
         return;
     }
 
-    const int buttonsWidth = canRecord() ? 106 : 54;
+    const int buttonsWidth = canRecord() ? 132 : 80;
     auto row1 = juce::Rectangle<int> (14, 7, getWidth() - 14 - buttonsWidth - 14, 22);
     g.setColour (Theme::text);
     g.setFont (Theme::font (15.0f, true));
@@ -978,7 +1012,9 @@ void TrackHeader::resized()
 
     if (compact)
     {
-        auto r = getLocalBounds().withHeight (getMainHeight()).removeFromRight (60).withSizeKeepingCentre (46, 20);
+        auto r = getLocalBounds().withHeight (getMainHeight()).removeFromRight (86).withSizeKeepingCentre (72, 20);
+        autoButton.setBounds (r.removeFromLeft (20));
+        r.removeFromLeft (6);
         muteButton.setBounds (r.removeFromLeft (20));
         r.removeFromLeft (6);
         soloButton.setBounds (r.removeFromLeft (20));
@@ -997,6 +1033,8 @@ void TrackHeader::resized()
         monitorButton.setBounds (r.removeFromRight (22));
         r.removeFromRight (4);
         armButton.setBounds (r.removeFromRight (22));
+        r.removeFromRight (4);
+        autoButton.setBounds (r.removeFromRight (22));
 
         auto row3 = juce::Rectangle<int> (14, getMainHeight() - 22, getWidth() - 26, 16);
         inputButton.setBounds (row3.removeFromLeft (112));
@@ -1006,6 +1044,8 @@ void TrackHeader::resized()
     }
     else
     {
+        r.removeFromRight (4);
+        autoButton.setBounds (r.removeFromRight (22));
         meterArea = {};
     }
 }
@@ -1053,12 +1093,313 @@ juce::String TrackHeader::getLaneStateText()
     return text;
 }
 
+//==============================================================================
+// Couloirs d'automation (V6, étape 4)
+//==============================================================================
+namespace
+{
+    juce::Colour getModeColour (te::AutomationMode m)
+    {
+        switch (m)
+        {
+            case te::AutomationMode::touch: return Theme::solo;
+            case te::AutomationMode::latch: return Theme::mute;
+            case te::AutomationMode::write: return Theme::record;
+            case te::AutomationMode::read:
+            default:                        return Theme::play;
+        }
+    }
+
+    juce::String getModeHelp (te::AutomationMode m)
+    {
+        switch (m)
+        {
+            case te::AutomationMode::touch: return "Touch : pendant la lecture, la courbe s'écrit tant que tu tiens le fader ou le bouton ; quand tu lâches, la courbe d'avant reprend."_fr;
+            case te::AutomationMode::latch: return "Latch : la courbe s'écrit dès que tu touches un réglage, et continue avec la dernière valeur jusqu'à l'arrêt de la lecture."_fr;
+            case te::AutomationMode::write: return "Écriture : dès que la lecture démarre, les courbes de la piste sont réécrites avec la valeur du moment, jusqu'à ce que tu lâches le réglage. Ensuite la piste passe en Latch (comme dans les studios pro) pour ne pas tout effacer au passage suivant."_fr;
+            case te::AutomationMode::read:
+            default:                        return "Lecture : les courbes sont jouées, rien n'est écrit quand tu bouges les réglages."_fr;
+        }
+    }
+}
+
+juce::Rectangle<int> TrackHeader::getAutoLaneBounds (int lane) const
+{
+    return { 0, viewState.getAutoTopFor (track) + lane * viewState.autoLaneHeight, getWidth(), viewState.autoLaneHeight };
+}
+
+int TrackHeader::getAutoLaneAt (int y) const
+{
+    const int top = viewState.getAutoTopFor (track);
+
+    if (y < top)
+        return -1;
+
+    const int lane = (y - top) / viewState.autoLaneHeight;
+    return lane < viewState.getNumAutoLanesShown (track) ? lane : -1;
+}
+
+juce::Rectangle<int> TrackHeader::getAutoCloseBounds (int lane) const
+{
+    auto r = getAutoLaneBounds (lane);
+    return { r.getRight() - 12 - 20, r.getY() + 6, 20, 20 };
+}
+
+juce::Rectangle<int> TrackHeader::getAutoNameBounds (int lane) const
+{
+    auto r = getAutoLaneBounds (lane);
+    return { r.getX() + 12, r.getY() + 6, getAutoCloseBounds (lane).getX() - 6 - (r.getX() + 12), 20 };
+}
+
+juce::Rectangle<int> TrackHeader::getAutoAddBounds (int lane) const
+{
+    auto r = getAutoLaneBounds (lane);
+    return { r.getRight() - 12 - 20, r.getY() + 31, 20, 20 };
+}
+
+juce::Rectangle<int> TrackHeader::getAutoModeBounds (int lane) const
+{
+    if (lane != 0)
+        return {};
+
+    auto r = getAutoLaneBounds (lane);
+    return { r.getX() + 12, r.getY() + 31, 92, 20 };
+}
+
+juce::String TrackHeader::getAutoStateText()
+{
+    // Avant le « # » : ce qui change la mise en page ; après : ce qui change seulement l'affichage
+    juce::String text;
+    const auto lanes = viewState.getNumAutoLanesShown (track) > 0 ? Automation::getLanes (track) : juce::Array<te::AutomatableParameter*>();
+
+    for (auto* p : lanes)
+        text << Automation::keyFor (*p) << "|";
+
+    text << "#" << Automation::getModeName (Automation::getMode (track)) << (Automation::isReading (track.edit) ? "+" : "-");
+
+    for (auto* p : lanes)
+        text << "|" << Automation::getDisplayName (*p) << "=" << Automation::formatValue (*p, p->getCurrentValue())
+             << (p->getCurve().bypass.get() ? "b" : "") << p->getCurve().getNumPoints();
+
+    return text;
+}
+
+void TrackHeader::paintAutomationLanes (juce::Graphics& g)
+{
+    const int numAuto = viewState.getNumAutoLanesShown (track);
+
+    if (numAuto == 0)
+        return;
+
+    const auto lanes = Automation::getLanes (track);
+    const auto mode = Automation::getMode (track);
+    const bool reading = Automation::isReading (track.edit);
+
+    for (int k = 0; k < numAuto && k < lanes.size(); ++k)
+    {
+        auto* p = lanes[k];
+        auto r = getAutoLaneBounds (k);
+
+        g.setColour (juce::Colour (0xff141518));
+        g.fillRect (r);
+        g.setColour (Theme::border.withAlpha (0.6f));
+        g.fillRect (r.withHeight (1).withY (r.getBottom() - 1));
+        g.setColour (Theme::automation.withAlpha (p->hasAutomationPoints() ? 0.9f : 0.35f));
+        g.fillRect (r.withWidth (4).reduced (0, 4));
+
+        // Le paramètre (menu)
+        auto name = getAutoNameBounds (k).toFloat();
+        g.setColour (Theme::surface3);
+        g.fillRoundedRectangle (name, 4.0f);
+        g.setColour (Theme::text.withAlpha (0.92f));
+        g.setFont (Theme::font (12.0f, true));
+        auto nameText = name.toNearestInt().reduced (7, 0);
+        g.setColour (Theme::textDim);
+        g.drawText (juce::String::fromUTF8 ("\xe2\x96\xbe"), nameText.removeFromRight (10), juce::Justification::centred, false);
+        g.setColour (Theme::text.withAlpha (0.92f));
+        g.drawText (Automation::getDisplayName (*p), nameText, juce::Justification::centredLeft, true);
+
+        // × : masquer ce couloir
+        auto close = getAutoCloseBounds (k).toFloat();
+        g.setColour (Theme::textFaint);
+        g.drawLine (close.getX() + 6.0f, close.getY() + 6.0f, close.getRight() - 6.0f, close.getBottom() - 6.0f, 1.4f);
+        g.drawLine (close.getRight() - 6.0f, close.getY() + 6.0f, close.getX() + 6.0f, close.getBottom() - 6.0f, 1.4f);
+
+        // + : un autre couloir
+        auto add = getAutoAddBounds (k).toFloat();
+        g.setColour (Theme::surface3);
+        g.fillRoundedRectangle (add, 4.0f);
+        g.setColour (Theme::textDim);
+        g.fillRect (juce::Rectangle<float> (8.0f, 1.6f).withCentre (add.getCentre()));
+        g.fillRect (juce::Rectangle<float> (1.6f, 8.0f).withCentre (add.getCentre()));
+
+        // Le mode de la piste (sur le premier couloir)
+        auto valueArea = juce::Rectangle<int> (r.getX() + 12, r.getY() + 31, getAutoAddBounds (k).getX() - 6 - (r.getX() + 12), 20);
+
+        if (k == 0)
+        {
+            auto m = getAutoModeBounds (0).toFloat();
+            const auto c = reading ? getModeColour (mode) : Theme::textFaint;
+            g.setColour (c.withAlpha (0.16f));
+            g.fillRoundedRectangle (m, 4.0f);
+            g.setColour (c.withAlpha (0.8f));
+            g.drawRoundedRectangle (m.reduced (0.5f), 4.0f, 1.0f);
+            g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ m.getX() + 10.0f, m.getCentreY() }));
+            g.setColour (Theme::text.withAlpha (0.9f));
+            g.setFont (Theme::font (11.5f, true));
+            g.drawText (reading ? Automation::getModeName (mode) : juce::String ("Coupée"), m.toNearestInt().withTrimmedLeft (18).withTrimmedRight (4),
+                        juce::Justification::centredLeft, true);
+            valueArea.setLeft (getAutoModeBounds (0).getRight() + 6);
+        }
+
+        // La valeur du moment
+        g.setColour (p->getCurve().bypass.get() ? Theme::textFaint : Theme::automation);
+        g.setFont (Theme::font (11.5f));
+        g.drawText (Automation::formatValue (*p, p->getCurrentValue()) + (p->getCurve().bypass.get() ? juce::String (" (courbe coupée)") : juce::String()),
+                    valueArea, juce::Justification::centredRight, true);
+    }
+}
+
+void TrackHeader::showAutomationParamMenu (int lane, bool addNew)
+{
+    const auto lanes = Automation::getLanes (track);
+    auto* current = (! addNew && juce::isPositiveAndBelow (lane, lanes.size())) ? lanes[lane] : nullptr;
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (&track);
+    auto* vs = &viewState;
+
+    juce::PopupMenu m;
+    m.addSectionHeader (addNew ? "Ajouter un couloir d'automation" : "Courbe affichée dans ce couloir");
+
+    juce::String group;
+    juce::PopupMenu sub;
+    std::vector<std::pair<juce::String, juce::PopupMenu>> groups;
+
+    for (auto& [g, p] : Automation::getCandidates (track))
+    {
+        const bool shownElsewhere = lanes.contains (p) && p != current;
+        const auto key = Automation::keyFor (*p);
+        auto action = [t, vs, key, lane, addNew]
+        {
+            if (auto* param = Automation::findByKey (*t, key))
+            {
+                if (addNew)
+                    Automation::addLane (*t, *param);
+                else
+                    Automation::replaceLane (*t, lane, *param);
+
+                Automation::setShown (*t, true);
+                vs->notify();
+            }
+        };
+
+        const auto label = Automation::getDisplayName (*p).fromFirstOccurrenceOf (" : ", false, false);
+        const auto text = (g == "Piste" ? Automation::getDisplayName (*p) : label) + (p->hasAutomationPoints() ? juce::String (" *") : juce::String());
+
+        if (g == "Piste")
+        {
+            m.addItem (text, ! shownElsewhere, p == current, action);
+            continue;
+        }
+
+        if (groups.empty() || groups.back().first != g)
+            groups.push_back ({ g, {} });
+
+        groups.back().second.addItem (text, ! shownElsewhere, p == current, action);
+    }
+
+    if (! groups.empty())
+    {
+        m.addSeparator();
+
+        for (auto& [g, menu] : groups)
+            m.addSubMenu (g, menu);
+    }
+    else
+    {
+        m.addItem ("(ajoute un effet sur la piste pour automatiser ses réglages)"_fr, false, false, [] {});
+    }
+
+    if (current != nullptr)
+    {
+        const auto key = Automation::keyFor (*current);
+        const bool hasPoints = current->hasAutomationPoints();
+        const bool bypassed = current->getCurve().bypass.get();
+
+        m.addSeparator();
+        m.addItem (bypassed ? "Rejouer cette courbe" : "Couper cette courbe (sans l'effacer)", hasPoints, false, [t, key]
+        {
+            if (auto* param = Automation::findByKey (*t, key))
+            {
+                t->edit.getUndoManager().beginNewTransaction ("Automation");
+                param->getCurve().bypass = ! param->getCurve().bypass.get();
+            }
+        });
+        m.addItem ("Effacer la courbe", hasPoints, false, [t, key]
+        {
+            if (auto* param = Automation::findByKey (*t, key))
+            {
+                t->edit.getUndoManager().beginNewTransaction ("Effacer la courbe : "_fr + Automation::getDisplayName (*param));
+                Automation::clear (*param);
+            }
+        });
+        m.addItem ("Masquer ce couloir (la courbe reste jouée)"_fr, [t, vs, lane]
+        {
+            Automation::removeLane (*t, lane);
+
+            if (Automation::getLanes (*t).isEmpty())
+                Automation::setShown (*t, false);
+
+            vs->notify();
+        });
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (addNew ? getAutoAddBounds (lane) : getAutoNameBounds (lane))));
+}
+
+void TrackHeader::showAutomationModeMenu()
+{
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (&track);
+    const auto current = Automation::getMode (track);
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Mode d'automation de « "_fr + track.getName() + " »");
+
+    for (auto mode : Automation::getModes())
+    {
+        juce::PopupMenu::Item item (Automation::getModeName (mode));
+        item.setTicked (mode == current);
+        item.setColour (getModeColour (mode));
+        item.setAction ([t, mode] { Automation::setMode (*t, mode); });
+        m.addItem (item);
+    }
+
+    m.addSeparator();
+    m.addItem ("Lire l'automation (tout le projet)", true, Automation::isReading (track.edit), [t]
+    {
+        Automation::setReading (t->edit, ! Automation::isReading (t->edit));
+    });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (getAutoModeBounds (0))));
+}
+
 void TrackHeader::mouseMove (const juce::MouseEvent& e)
 {
     // L'aide qui s'affiche dépend de l'endroit survolé
     juce::String tip = VocalSession::getRoleHint (VocalSession::getRole (track));
 
-    if (const int row = getLaneRowAt (e.y); row >= 0)
+    if (const int k = getAutoLaneAt (e.y); k >= 0)
+    {
+        if (getAutoCloseBounds (k).expanded (3).contains (e.getPosition()))
+            tip = "Masquer ce couloir (la courbe reste jouée ; le A de la piste réaffiche les couloirs)."_fr;
+        else if (getAutoAddBounds (k).expanded (3).contains (e.getPosition()))
+            tip = "Ajouter un couloir : volume, panoramique ou un réglage d'un effet de la piste."_fr;
+        else if (k == 0 && getAutoModeBounds (0).expanded (3).contains (e.getPosition()))
+            tip = getModeHelp (Automation::getMode (track));
+        else
+            tip = "Choisir la courbe affichée. Sur la courbe : clic = ajouter un point, glisser = le déplacer, "
+                  "double-clic = le supprimer, clic droit = menu. Cmd/Ctrl en glissant : sans la grille."_fr;
+    }
+    else if (const int row = getLaneRowAt (e.y); row >= 0)
     {
         if (getLaneSoloBounds (row).expanded (3).contains (e.getPosition()))
             tip = "Écouter cette prise seule (ton montage ne change pas). Reclique pour revenir au montage."_fr;
@@ -1075,6 +1416,35 @@ void TrackHeader::mouseMove (const juce::MouseEvent& e)
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
 {
     viewState.setSelectedTrack (&track);
+
+    // Couloirs d'automation : le paramètre, le mode, + et ×
+    if (const int k = getAutoLaneAt (e.y); k >= 0)
+    {
+        if (getAutoCloseBounds (k).expanded (3).contains (e.getPosition()) && ! e.mods.isPopupMenu())
+        {
+            Automation::removeLane (track, k);
+
+            if (Automation::getLanes (track).isEmpty())
+                Automation::setShown (track, false);
+
+            viewState.notify();
+            updateFromModel();
+        }
+        else if (k == 0 && getAutoModeBounds (0).expanded (2).contains (e.getPosition()))
+        {
+            showAutomationModeMenu();
+        }
+        else if (getAutoAddBounds (k).expanded (3).contains (e.getPosition()))
+        {
+            showAutomationParamMenu (k, true);
+        }
+        else
+        {
+            showAutomationParamMenu (k, false);
+        }
+
+        return;
+    }
 
     if (! e.mods.isPopupMenu())
         return;
@@ -1162,6 +1532,25 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
                 vs->showMessage (juce::String (n) + " morceaux non gardés supprimés de la piste (les fichiers restent dans le dossier Audio). "
                                  "Pour revenir en arrière : "_fr + undoKeys() + ".");
         });
+    }
+
+    // L'automation de la piste
+    {
+        m.addSeparator();
+        const bool open = viewState.isAutomationOpen (track);
+        m.addItem (open ? "Cacher l'automation (A)" : "Afficher l'automation (A)", [sp, t, vs, open]
+        {
+            if (sp != nullptr)
+                vs->setAutomationOpen (*t, ! open);
+        });
+
+        juce::PopupMenu modes;
+        const auto current = Automation::getMode (track);
+
+        for (auto mode : Automation::getModes())
+            modes.addItem (Automation::getModeName (mode), true, mode == current, [t, mode] { Automation::setMode (*t, mode); });
+
+        m.addSubMenu ("Mode d'automation : "_fr + Automation::getModeName (current), modes);
     }
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
@@ -1700,6 +2089,9 @@ void ArrangeCanvas::paint (juce::Graphics& g)
             g.setColour ((k % 2) == 0 ? juce::Colour (0xff101113) : juce::Colour (0xff131417));
             g.fillRect (0, y + row.mainHeight + k * viewState.laneHeight, getWidth(), viewState.laneHeight);
         }
+
+        if (row.numAutoLanes > 0)
+            paintAutomationBackground (g, row);
     }
 
     paintGrid (g);
@@ -1795,6 +2187,10 @@ void ArrangeCanvas::paint (juce::Graphics& g)
     for (auto& row : rows)
         if (row.numLanes > 0)
             paintLanes (g, row);
+
+    for (auto& row : rows)
+        if (row.numAutoLanes > 0 && row.y - viewState.scrollY < getHeight() && row.y - viewState.scrollY + row.height > 0)
+            paintAutomation (g, row);
 
     paintRecordings (g, rows);
     paintEditPreview (g, rows);
@@ -2001,6 +2397,363 @@ void ArrangeCanvas::paintLanes (juce::Graphics& g, const EditViewState::Row& row
     }
 }
 
+//==============================================================================
+// Couloirs d'automation (V6, étape 4)
+//==============================================================================
+bool ArrangeCanvas::autoHitTest (const std::vector<EditViewState::Row>& rows, juce::Point<float> p, AutoHit& hit) const
+{
+    auto* row = rowAt (rows, p.y);
+
+    if (row == nullptr || row->track == nullptr || row->numAutoLanes == 0)
+        return false;
+
+    const float top = (float) (row->y - viewState.scrollY + row->autoTop);
+
+    if (p.y < top)
+        return false;
+
+    const int k = (int) ((p.y - top) / (float) viewState.autoLaneHeight);
+    const auto lanes = Automation::getLanes (*row->track);
+
+    if (k >= row->numAutoLanes || k >= lanes.size())
+        return false;
+
+    hit.track = row->track;
+    hit.param = lanes[k];
+    hit.lane = k;
+    hit.area = { 0.0f, top + (float) (k * viewState.autoLaneHeight), (float) getWidth(), (float) viewState.autoLaneHeight };
+    return true;
+}
+
+float ArrangeCanvas::autoValueToY (te::AutomatableParameter& p, float value, juce::Rectangle<float> lane) const
+{
+    auto area = getAutoCurveArea (lane);
+    const float n = juce::jlimit (0.0f, 1.0f, p.valueRange.convertTo0to1 (juce::jlimit (p.valueRange.start, p.valueRange.end, value)));
+    return area.getBottom() - n * area.getHeight();
+}
+
+float ArrangeCanvas::autoYToValue (te::AutomatableParameter& p, float y, juce::Rectangle<float> lane) const
+{
+    auto area = getAutoCurveArea (lane);
+    const float n = juce::jlimit (0.0f, 1.0f, (area.getBottom() - y) / juce::jmax (1.0f, area.getHeight()));
+    float v = p.valueRange.convertFrom0to1 (n);
+
+    // Les réglages à crans (types, modes...) : la valeur entière la plus proche
+    if (p.isDiscrete() || p.valueRange.interval >= 1.0f)
+        v = (float) juce::roundToInt (v);
+
+    return juce::jlimit (p.valueRange.start, p.valueRange.end, v);
+}
+
+int ArrangeCanvas::findAutoPoint (const AutoHit& hit, juce::Point<float> pos) const
+{
+    auto& curve = hit.param->getCurve();
+    int best = -1;
+    float bestDistance = 8.0f;
+
+    for (int i = 0; i < curve.getNumPoints(); ++i)
+    {
+        const juce::Point<float> pt (viewState.timeToX (curve.getPointTime (i)), autoValueToY (*hit.param, curve.getPointValue (i), hit.area));
+        const float d = pt.getDistanceFrom (pos);
+
+        if (d < bestDistance)
+        {
+            bestDistance = d;
+            best = i;
+        }
+    }
+
+    return best;
+}
+
+void ArrangeCanvas::paintAutomationBackground (juce::Graphics& g, const EditViewState::Row& row)
+{
+    const int top = row.y - viewState.scrollY + row.autoTop;
+
+    for (int k = 0; k < row.numAutoLanes; ++k)
+    {
+        g.setColour (juce::Colour (0xff0e0f11));
+        g.fillRect (0, top + k * viewState.autoLaneHeight, getWidth(), viewState.autoLaneHeight);
+    }
+}
+
+void ArrangeCanvas::paintAutomation (juce::Graphics& g, const EditViewState::Row& row)
+{
+    const float top = (float) (row.y - viewState.scrollY + row.autoTop);
+    const auto lanes = Automation::getLanes (*row.track);
+    auto& arm = edit.getAutomationRecordManager();
+    const bool reading = arm.isReadingAutomation();
+    const float w = (float) getWidth();
+
+    for (int k = 0; k < row.numAutoLanes && k < lanes.size(); ++k)
+    {
+        auto* p = lanes[k];
+        const juce::Rectangle<float> lane (0.0f, top + (float) (k * viewState.autoLaneHeight), w, (float) viewState.autoLaneHeight);
+
+        if (lane.getBottom() < 0.0f || lane.getY() > (float) getHeight())
+            continue;
+
+        auto area = getAutoCurveArea (lane);
+        auto& curve = p->getCurve();
+        const int n = curve.getNumPoints();
+        const bool recording = arm.isParameterRecording (p);
+        const bool bypassed = curve.bypass.get() || ! reading;
+        const auto colour = recording ? Theme::record : (bypassed ? Theme::textFaint : Theme::automation);
+
+        g.setColour (Theme::border.withAlpha (0.55f));
+        g.fillRect (lane.withHeight (1.0f).withY (lane.getBottom() - 1.0f));
+
+        // Repères : le milieu (panoramique au centre) et 0 dB pour le volume
+        g.setColour (juce::Colours::white.withAlpha (0.035f));
+        g.fillRect (area.withHeight (1.0f).withY (area.getCentreY()));
+
+        if (p->paramID == "volume" && dynamic_cast<te::VolumeAndPanPlugin*> (p->getPlugin()) != nullptr)
+        {
+            const float y0 = autoValueToY (*p, te::decibelsToVolumeFaderPosition (0.0f), lane);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRect (juce::Rectangle<float> (0.0f, y0, w, 1.0f));
+        }
+
+        // Le haut et le bas du couloir (ex. +6 dB / -inf, D / G), discrets, à droite
+        if (w > 200.0f && lane.getHeight() >= 40.0f)
+        {
+            const bool isPan = p->paramID == "pan" && dynamic_cast<te::VolumeAndPanPlugin*> (p->getPlugin()) != nullptr;
+            const auto topText = isPan ? juce::String ("D") : Automation::formatValue (*p, p->valueRange.end);
+            const auto bottomText = isPan ? juce::String ("G") : Automation::formatValue (*p, p->valueRange.start);
+            g.setColour (Theme::textFaint.withAlpha (0.7f));
+            g.setFont (Theme::font (10.0f));
+            g.drawText (topText, juce::Rectangle<float> (w - 86.0f, lane.getY() + 1.0f, 80.0f, 12.0f).toNearestInt(), juce::Justification::centredRight, false);
+            g.drawText (bottomText, juce::Rectangle<float> (w - 86.0f, lane.getBottom() - 13.0f, 80.0f, 12.0f).toNearestInt(), juce::Justification::centredRight, false);
+        }
+
+        if (n == 0)
+        {
+            // Pas encore de courbe : la valeur du réglage, en pointillés
+            const float y = autoValueToY (*p, p->getCurrentBaseValue(), lane);
+            juce::Path line;
+            line.startNewSubPath (0.0f, y);
+            line.lineTo (w, y);
+            juce::Path dashed;
+            const float dashes[] = { 5.0f, 5.0f };
+            juce::PathStrokeType (1.2f).createDashedStroke (dashed, line, dashes, 2);
+            g.setColour (colour.withAlpha (0.45f));
+            g.fillPath (dashed);
+
+            if (w > 260.0f)
+            {
+                g.setColour (Theme::textFaint);
+                g.setFont (Theme::font (11.5f));
+                g.drawText ("Clique sur la ligne pour poser un point d'automation : "_fr + Automation::getDisplayName (*p),
+                            area.toNearestInt().withTrimmedLeft (10), juce::Justification::centredLeft, true);
+            }
+
+            continue;
+        }
+
+        // La courbe (les passages arrondis sont suivis pas à pas)
+        juce::Path path;
+        path.startNewSubPath (-2.0f, autoValueToY (*p, curve.getPointValue (0), lane));
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = viewState.timeToX (curve.getPointTime (i));
+            const float y = autoValueToY (*p, curve.getPointValue (i), lane);
+
+            if (i > 0 && std::abs (curve.getPointCurve (i - 1)) > 0.001f)
+            {
+                const double t1 = curve.getPointTime (i - 1).inSeconds(), t2 = curve.getPointTime (i).inSeconds();
+
+                for (int step = 1; step < 24; ++step)
+                {
+                    const double t = t1 + (t2 - t1) * step / 24.0;
+                    path.lineTo (viewState.timeToX (t), autoValueToY (*p, curve.getValueAt (te::TimePosition::fromSeconds (t), p->getCurrentBaseValue()), lane));
+                }
+            }
+
+            path.lineTo (x, y);
+        }
+
+        path.lineTo (w + 2.0f, autoValueToY (*p, curve.getPointValue (n - 1), lane));
+
+        juce::Path fill (path);
+        fill.lineTo (w + 2.0f, area.getBottom());
+        fill.lineTo (-2.0f, area.getBottom());
+        fill.closeSubPath();
+        g.setColour (colour.withAlpha (0.08f));
+        g.fillPath (fill);
+        g.setColour (colour.withAlpha (bypassed ? 0.55f : 0.95f));
+        g.strokePath (path, juce::PathStrokeType (1.6f));
+
+        // Les points
+        const bool hoverLane = autoHoverTrack == row.track->itemID && autoHoverKey == Automation::keyFor (*p);
+        const bool dragLane = autoDrag.active && autoDrag.trackID == row.track->itemID && autoDrag.key == Automation::keyFor (*p);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = viewState.timeToX (curve.getPointTime (i));
+
+            if (x < -6.0f || x > w + 6.0f)
+                continue;
+
+            const float y = autoValueToY (*p, curve.getPointValue (i), lane);
+            const bool active = (dragLane && autoDrag.point == i) || (hoverLane && autoHoverPoint == i);
+            const float radius = active ? 4.8f : 3.4f;
+
+            g.setColour (juce::Colour (0xff0b0c0e));
+            g.fillEllipse (juce::Rectangle<float> (radius * 2.0f + 2.4f, radius * 2.0f + 2.4f).withCentre ({ x, y }));
+            g.setColour (active ? colour.brighter (0.3f) : colour);
+            g.fillEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre ({ x, y }));
+
+            // La valeur du point qu'on déplace (ou survole)
+            if (active)
+            {
+                const auto text = Automation::formatValue (*p, curve.getPointValue (i)) + "  " + EditHelpers::formatBarsBeats (edit, curve.getPointTime (i));
+                g.setFont (Theme::font (11.5f, true));
+                const float tw = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 12.0f;
+                auto box = juce::Rectangle<float> (tw, 18.0f).withPosition (juce::jlimit (2.0f, w - tw - 2.0f, x + 8.0f),
+                                                                            juce::jlimit (lane.getY() + 1.0f, lane.getBottom() - 19.0f, y - 22.0f));
+                g.setColour (juce::Colour (0xee1b1c20));
+                g.fillRoundedRectangle (box, 4.0f);
+                g.setColour (Theme::text);
+                g.drawText (text, box.toNearestInt(), juce::Justification::centred, false);
+            }
+        }
+    }
+}
+
+bool ArrangeCanvas::automationMouseDown (const juce::MouseEvent& e)
+{
+    const auto rows = viewState.getRows();
+    AutoHit hit;
+
+    if (! autoHitTest (rows, e.position, hit))
+        return false;
+
+    viewState.setSelectedTrack (hit.track);
+    auto& p = *hit.param;
+    int index = findAutoPoint (hit, e.position);
+
+    if (e.mods.isPopupMenu())
+    {
+        showAutomationMenu (hit, index, e.position);
+        return true;
+    }
+
+    edit.getUndoManager().beginNewTransaction ("Automation : "_fr + Automation::getDisplayName (p));
+    autoDrag.inhibitor = std::make_unique<te::Edit::UndoTransactionInhibitor> (edit);
+    autoDrag.created = false;
+
+    if (index < 0)
+    {
+        auto time = te::TimePosition::fromSeconds (juce::jmax (0.0, viewState.xToTime (e.position.x)));
+
+        if (! e.mods.isCommandDown())
+            time = viewState.snap (time);
+
+        index = Automation::addPoint (p, time.inSeconds(), autoYToValue (p, e.position.y, hit.area));
+        autoDrag.created = true;
+    }
+
+    auto& curve = p.getCurve();
+    autoDrag.trackID = hit.track->itemID;
+    autoDrag.key = Automation::keyFor (p);
+    autoDrag.point = index;
+    autoDrag.active = index >= 0;
+    autoDrag.moved = false;
+    autoDrag.minTime = index > 0 ? curve.getPointTime (index - 1).inSeconds() : 0.0;
+    autoDrag.maxTime = index < curve.getNumPoints() - 1 ? curve.getPointTime (index + 1).inSeconds() : 1.0e9;
+    repaint();
+    return true;
+}
+
+void ArrangeCanvas::showAutomationMenu (const AutoHit& hit, int point, juce::Point<float> pos)
+{
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (hit.track);
+    const auto key = Automation::keyFor (*hit.param);
+    auto& curve = hit.param->getCurve();
+    const double time = juce::jmax (0.0, viewState.xToTime (pos.x));
+    const float value = autoYToValue (*hit.param, pos.y, hit.area);
+    auto sp = juce::Component::SafePointer<ArrangeCanvas> (this);
+
+    juce::PopupMenu m;
+    m.addSectionHeader (Automation::getDisplayName (*hit.param));
+
+    if (point >= 0)
+    {
+        const float v = curve.getPointValue (point);
+        const auto name = Automation::getDisplayName (*hit.param);
+
+        m.addItem ("Taper la valeur du point ("_fr + Automation::formatValue (*hit.param, v) + ")...", [t, key, point, name, v]
+        {
+            auto* param = Automation::findByKey (*t, key);
+
+            if (param == nullptr)
+                return;
+
+            const bool isVolume = param->paramID == "volume" && dynamic_cast<te::VolumeAndPanPlugin*> (param->getPlugin()) != nullptr;
+            const auto initial = isVolume ? juce::String (Mixer::faderPositionToDb (v), 1).replaceCharacter ('.', ',')
+                                          : param->valueToString (v);
+
+            askForText (name, isVolume ? "Valeur du point en dB :"_fr : "Valeur du point :"_fr, initial, "OK", [t, key, point, isVolume] (juce::String text)
+            {
+                auto* prm = Automation::findByKey (*t, key);
+
+                if (prm == nullptr || ! juce::isPositiveAndBelow (point, prm->getCurve().getNumPoints()))
+                    return;
+
+                const auto clean = text.replaceCharacter (',', '.').trim();
+                float nv = isVolume ? Mixer::dbToFaderPosition (juce::jlimit (-100.0f, 6.0f, clean.retainCharacters ("+-.0123456789").getFloatValue()))
+                                    : prm->stringToValue (clean);
+
+                if (! std::isfinite (nv))
+                    return;
+
+                t->edit.getUndoManager().beginNewTransaction ("Automation : "_fr + Automation::getDisplayName (*prm));
+                Automation::movePoint (*prm, point, prm->getCurve().getPointTime (point).inSeconds(), nv);
+            });
+        });
+
+        m.addItem ("Supprimer le point", [t, key, point]
+        {
+            if (auto* param = Automation::findByKey (*t, key))
+            {
+                t->edit.getUndoManager().beginNewTransaction ("Supprimer un point d'automation");
+                Automation::removePoint (*param, point);
+            }
+        });
+    }
+    else
+    {
+        m.addItem ("Ajouter un point ici ("_fr + Automation::formatValue (*hit.param, value) + ")", [t, key, time, value, sp]
+        {
+            if (auto* param = Automation::findByKey (*t, key))
+            {
+                t->edit.getUndoManager().beginNewTransaction ("Automation : "_fr + Automation::getDisplayName (*param));
+                Automation::addPoint (*param, sp != nullptr ? sp->viewState.snap (te::TimePosition::fromSeconds (time)).inSeconds() : time, value);
+            }
+        });
+    }
+
+    m.addItem ("Effacer toute la courbe", curve.getNumPoints() > 0, false, [t, key]
+    {
+        if (auto* param = Automation::findByKey (*t, key))
+        {
+            t->edit.getUndoManager().beginNewTransaction ("Effacer la courbe : "_fr + Automation::getDisplayName (*param));
+            Automation::clear (*param);
+        }
+    });
+
+    m.addSeparator();
+    juce::PopupMenu modes;
+    const auto current = Automation::getMode (*hit.track);
+
+    for (auto mode : Automation::getModes())
+        modes.addItem (Automation::getModeName (mode), true, mode == current, [t, mode] { Automation::setMode (*t, mode); });
+
+    m.addSubMenu ("Mode d'automation de la piste : "_fr + Automation::getModeName (current), modes);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
 bool ArrangeCanvas::laneHitTest (const std::vector<EditViewState::Row>& rows, juce::Point<float> p, te::AudioTrack*& track, int& lane) const
 {
     auto* row = rowAt (rows, p.y);
@@ -2026,6 +2779,52 @@ bool ArrangeCanvas::laneHitTest (const std::vector<EditViewState::Row>& rows, ju
 
 void ArrangeCanvas::mouseDrag (const juce::MouseEvent& e)
 {
+    if (autoDrag.active)
+    {
+        auto* track = te::findAudioTrackForID (edit, autoDrag.trackID);
+        auto* param = track != nullptr ? Automation::findByKey (*track, autoDrag.key) : nullptr;
+
+        if (param == nullptr || ! juce::isPositiveAndBelow (autoDrag.point, param->getCurve().getNumPoints()))
+        {
+            autoDrag.active = false;
+            autoDrag.inhibitor.reset();
+            return;
+        }
+
+        if (! autoDrag.moved && e.getDistanceFromDragStart() < 3)
+            return;
+
+        autoDrag.moved = true;
+
+        // Le couloir de ce paramètre (pour la valeur)
+        const auto rows = viewState.getRows();
+        AutoHit hit;
+
+        for (auto& row : rows)
+        {
+            if (row.track == track)
+            {
+                const auto lanes = Automation::getLanes (*track);
+                const int k = lanes.indexOf (param);
+                const float top = (float) (row.y - viewState.scrollY + row.autoTop + k * viewState.autoLaneHeight);
+                hit = { track, param, k, { 0.0f, top, (float) getWidth(), (float) viewState.autoLaneHeight } };
+            }
+        }
+
+        if (hit.param == nullptr || hit.lane < 0)
+            return;
+
+        auto time = te::TimePosition::fromSeconds (juce::jmax (0.0, viewState.xToTime (e.position.x)));
+
+        if (! e.mods.isCommandDown())
+            time = viewState.snap (time);
+
+        const double t = juce::jlimit (autoDrag.minTime, juce::jmax (autoDrag.minTime, autoDrag.maxTime), time.inSeconds());
+        autoDrag.point = Automation::movePoint (*param, autoDrag.point, t, autoYToValue (*param, e.position.y, hit.area));
+        repaint();
+        return;
+    }
+
     if (laneDrag.active)
     {
         laneDrag.endX = (float) e.x;
@@ -2235,6 +3034,43 @@ void ArrangeCanvas::finishClipDrag (const juce::MouseEvent&)
 
 void ArrangeCanvas::mouseMove (const juce::MouseEvent& e)
 {
+    // Couloir d'automation : le point survolé grossit et montre sa valeur
+    {
+        AutoHit hit;
+
+        if (autoHitTest (viewState.getRows(), e.position, hit))
+        {
+            const int index = findAutoPoint (hit, e.position);
+            const auto key = Automation::keyFor (*hit.param);
+
+            if (index != autoHoverPoint || key != autoHoverKey || hit.track->itemID != autoHoverTrack)
+            {
+                autoHoverPoint = index;
+                autoHoverKey = key;
+                autoHoverTrack = hit.track->itemID;
+                repaint();
+            }
+
+            setMouseCursor (index >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
+
+            if (hoverClipID.isValid())
+            {
+                hoverClipID = {};
+                repaint();
+            }
+
+            return;
+        }
+
+        if (autoHoverPoint >= 0 || autoHoverKey.isNotEmpty())
+        {
+            autoHoverPoint = -1;
+            autoHoverKey = {};
+            autoHoverTrack = {};
+            repaint();
+        }
+    }
+
     juce::Rectangle<float> r;
     auto c = clipAt (e.position, &r);
     const auto zone = c != nullptr ? getClipZone (*c, r, e.position) : ClipZone::none;
@@ -2262,6 +3098,13 @@ void ArrangeCanvas::mouseMove (const juce::MouseEvent& e)
 
 void ArrangeCanvas::mouseExit (const juce::MouseEvent&)
 {
+    if (autoHoverPoint >= 0)
+    {
+        autoHoverPoint = -1;
+        autoHoverKey = {};
+        repaint();
+    }
+
     if (hoverClipID.isValid())
     {
         hoverClipID = {};
@@ -2733,6 +3576,14 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
 
 void ArrangeCanvas::mouseUp (const juce::MouseEvent& e)
 {
+    if (autoDrag.active)
+    {
+        autoDrag.active = false;
+        autoDrag.inhibitor.reset();
+        repaint();
+        return;
+    }
+
     if (! laneDrag.active)
     {
         finishClipDrag (e);
@@ -3071,6 +3922,27 @@ void ArrangeCanvas::mouseDoubleClick (const juce::MouseEvent& e)
         return;
 
     auto rows = viewState.getRows();
+
+    // Double-clic sur un point d'automation : il s'en va
+    {
+        AutoHit hit;
+
+        if (autoHitTest (rows, e.position, hit))
+        {
+            if (const int index = findAutoPoint (hit, e.position); index >= 0)
+            {
+                autoDrag.active = false;
+                autoDrag.inhibitor.reset();
+                edit.getUndoManager().beginNewTransaction ("Supprimer un point d'automation");
+                Automation::removePoint (*hit.param, index);
+                autoHoverPoint = -1;
+                repaint();
+            }
+
+            return;
+        }
+    }
+
     te::AudioTrack* laneTrack = nullptr;
     int lane = -1;
 
@@ -3095,6 +3967,10 @@ void ArrangeCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 
 void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
 {
+    // Dans un couloir d'automation : poser, prendre ou supprimer un point
+    if (automationMouseDown (e))
+        return;
+
     auto rows = viewState.getRows();
 
     // Dans un couloir de prise : clic = garder ce morceau, glisser = garder seulement ce passage, clic droit = menu de la prise
@@ -3324,6 +4200,13 @@ void ArrangeCanvas::timerCallback()
     auto& transport = edit.getTransport();
     const float x = viewState.timeToX (transport.getPosition());
 
+    // Automation en cours d'écriture : la courbe se dessine pendant qu'on bouge le réglage
+    if (const bool recordingAuto = edit.getAutomationRecordManager().isRecordingAutomation(); recordingAuto || wasRecordingAutomation)
+    {
+        wasRecordingAutomation = recordingAuto;
+        repaint();
+    }
+
     // La page suit la tête de lecture pendant la lecture
     if (transport.isPlaying() && (x > (float) getWidth() - 20.0f || x < 0.0f))
     {
@@ -3536,6 +4419,11 @@ static bool isTrackTree (const juce::ValueTree& v)
 void ArrangeView::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identifier& id)
 {
     static const juce::Identifier collapsed ("docartCollapsed"), role ("docartRole"), stereo ("docartStereo");
+
+    // Les réglages des effets (qui bougent sans arrêt quand une automation est jouée) ne changent pas le montage :
+    // seuls les envois (bus) et l'activation comptent pour la fenêtre projet
+    if (v.hasType (te::IDs::PLUGIN) && id != te::IDs::busNum && id != te::IDs::enabled)
+        return;
 
     if (isTrackTree (v) && (id == te::IDs::name || id == te::IDs::colour || id == collapsed || id == role || id == stereo))
         tracksChanged = true;

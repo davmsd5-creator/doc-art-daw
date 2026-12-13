@@ -97,6 +97,7 @@ protected:
     EditViewState& viewState;
     te::Edit& edit;
     te::VolumeAndPanPlugin::Ptr volume;
+    bool volumeGesture = false, panGesture = false;   // fader ou panoramique tenu (pour l'automation)
 
     juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::NoTextBox };
     juce::Slider pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };

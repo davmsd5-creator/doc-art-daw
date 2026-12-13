@@ -97,7 +97,22 @@ private:
     juce::String getLaneStateText();
 
     LetterButton armButton { "R", Theme::record, juce::Colours::white },
-                 muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo };
+                 muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo },
+                 autoButton { "A", Theme::automation };
+
+    // Couloirs d'automation : le paramètre (menu), le mode de la piste, la valeur, + et ×
+    int getAutoLaneAt (int y) const;
+    juce::Rectangle<int> getAutoLaneBounds (int lane) const;
+    juce::Rectangle<int> getAutoNameBounds (int lane) const;
+    juce::Rectangle<int> getAutoCloseBounds (int lane) const;
+    juce::Rectangle<int> getAutoModeBounds (int lane) const;
+    juce::Rectangle<int> getAutoAddBounds (int lane) const;
+    void paintAutomationLanes (juce::Graphics&);
+    void showAutomationParamMenu (int lane, bool addNew);
+    void showAutomationModeMenu();
+    juce::String getAutoStateText();
+    juce::String lastAutoState;
+    bool lastHasAutomation = false;
     IconButton monitorButton { "ecoute", Icons::headphones(), Theme::monitor };
 
     /** Le bouton qui montre l'entrée de la carte son (« Entrée 1 ») et ouvre la liste. */
@@ -326,6 +341,42 @@ private:
     void paintEditPreview (juce::Graphics&, const std::vector<EditViewState::Row>&);
     void finishClipDrag (const juce::MouseEvent&);
     const EditViewState::Row* rowForTrack (const std::vector<EditViewState::Row>&, const te::Track*) const;
+
+    //==============================================================================
+    // Couloirs d'automation (V6, étape 4) : la courbe sous la piste, ses points
+    struct AutoHit
+    {
+        te::AudioTrack* track = nullptr;
+        te::AutomatableParameter* param = nullptr;
+        int lane = -1;
+        juce::Rectangle<float> area;    // le couloir entier
+    };
+
+    bool autoHitTest (const std::vector<EditViewState::Row>&, juce::Point<float>, AutoHit&) const;
+    static juce::Rectangle<float> getAutoCurveArea (juce::Rectangle<float> lane)    { return lane.reduced (0.0f, 7.0f).withTrimmedBottom (1.0f); }
+    float autoValueToY (te::AutomatableParameter&, float value, juce::Rectangle<float> area) const;
+    float autoYToValue (te::AutomatableParameter&, float y, juce::Rectangle<float> area) const;
+    int findAutoPoint (const AutoHit&, juce::Point<float>) const;
+    void paintAutomationBackground (juce::Graphics&, const EditViewState::Row&);
+    void paintAutomation (juce::Graphics&, const EditViewState::Row&);
+    bool automationMouseDown (const juce::MouseEvent&);
+    void showAutomationMenu (const AutoHit&, int point, juce::Point<float>);
+
+    struct AutoDrag
+    {
+        te::EditItemID trackID;
+        juce::String key;
+        int point = -1;
+        bool active = false, moved = false, created = false;
+        double minTime = 0.0, maxTime = 1.0e9;
+        std::unique_ptr<te::Edit::UndoTransactionInhibitor> inhibitor;
+    };
+
+    AutoDrag autoDrag;
+    te::EditItemID autoHoverTrack;
+    juce::String autoHoverKey;
+    int autoHoverPoint = -1;
+    bool wasRecordingAutomation = false;
 };
 
 //==============================================================================

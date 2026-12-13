@@ -300,6 +300,7 @@ void MainComponent::closeEdit()
     closeExportDialog();
     closeNoteEditor (false);
     closeMasterPanel();
+    automationWriter.reset();
     edit->getTransport().removeChangeListener (this);
     edit->getTransport().stop (false, true);
 
@@ -328,6 +329,8 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
 
     edit->playInStopEnabled = true;
     edit->alwaysUseRelativePaths = true;
+    Automation::prepareEdit (*edit);   // l'automation peut s'écrire (chaque piste choisit par son mode)
+    automationWriter = std::make_unique<Automation::Writer> (*edit);
 
     // Les prises sont enregistrées en WAV 24 bits
     for (auto* wip : engine.getDeviceManager().getWaveInputDevices())
@@ -2223,6 +2226,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     addTrack, duplicateTrack, deleteTrack, renameTrack, moveTrackUp, moveTrackDown,
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
                                     toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix, prepareMaster,
+                                    showAutomation, toggleAutomationRead,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2283,6 +2287,12 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress ('v', cmd); info.setActive (working && ClipEdit::canPaste (*edit)); break;
         case selectAllClips:    info.setInfo ("Tout sélectionner"_fr, "Sélectionne tous les clips"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('a', cmd); info.setActive (working); break;
+        case showAutomation:    info.setInfo ("Afficher l'automation de la piste", "Affiche ou cache les courbes d'automation (volume, panoramique, effets) sous la piste choisie"_fr, "Projet", 0);
+                                info.addDefaultKeypress ('a', 0); info.setActive (working && (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr) != nullptr);
+                                info.setTicked (working && (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr) != nullptr && arrangeView != nullptr
+                                                  && arrangeView->getViewState().isAutomationOpen (*(arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr))); break;
+        case toggleAutomationRead: info.setInfo ("Lire l'automation", "Joue les courbes d'automation de tout le projet (décoché : les réglages restent fixes)"_fr, "Projet", 0);
+                                info.setActive (working); info.setTicked (working && Automation::isReading (*edit)); break;
         case toggleSnap:        info.setInfo ("Calage sur la grille", "Les clips et les sections se placent sur la grille"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('j', 0); info.setActive (working);
                                 info.setTicked (working && arrangeView != nullptr && arrangeView->getViewState().snapEnabled); break;
@@ -2420,6 +2430,21 @@ bool MainComponent::perform (const InvocationInfo& info)
         case pasteClips:        pasteClipsAtPlayhead(); break;
         case selectAllClips:    selectEveryClip(); break;
         case toggleSnap:        toggleGridSnap(); break;
+        case showAutomation:
+            if (auto* t = (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr); t != nullptr && arrangeView != nullptr)
+            {
+                auto& vs = arrangeView->getViewState();
+                vs.setAutomationOpen (*t, ! vs.isAutomationOpen (*t));
+            }
+            break;
+        case toggleAutomationRead:
+            if (edit != nullptr)
+            {
+                Automation::setReading (*edit, ! Automation::isReading (*edit));
+                showMessage (Automation::isReading (*edit) ? "Automation : les courbes sont jouées."_fr
+                                                            : "Automation coupée : les courbes ne sont plus jouées (rien n'est effacé)."_fr);
+            }
+            break;
         case normaliseClips:    normaliseSelectedClips(); break;
         case addSection:        addSectionAtPlayhead(); break;
         case tuneClip:          tuneSelectedClip(); break;
@@ -2585,6 +2610,21 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (cm, setTempo);
             m.addCommandItem (cm, setKey);
+            m.addSeparator();
+            m.addCommandItem (cm, showAutomation);
+            m.addCommandItem (cm, toggleAutomationRead);
+
+            if (auto* t = (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr))
+            {
+                juce::PopupMenu modes;
+                juce::ReferenceCountedObjectPtr<te::AudioTrack> tp (t);
+                const auto current = Automation::getMode (*t);
+
+                for (auto mode : Automation::getModes())
+                    modes.addItem (Automation::getModeName (mode), true, mode == current, [tp, mode] { Automation::setMode (*tp, mode); });
+
+                m.addSubMenu ("Mode d'automation de « "_fr + t->getName() + " »", modes);
+            }
             break;
 
         case 4:
