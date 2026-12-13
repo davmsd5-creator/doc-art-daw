@@ -23,6 +23,10 @@ bool isEditable (const te::Clip& c)
     if (dynamic_cast<const te::WaveAudioClip*> (&c) == nullptr)
         return false;
 
+    // Les petits bouts des fondus enchaînés appartiennent au studio, pas à l'utilisateur
+    if (Lanes::isCrossfadeClip (c))
+        return false;
+
     auto t = getTrack (c);
     return t != nullptr && Tracks::canHoldClips (*t);
 }

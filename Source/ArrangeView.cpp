@@ -1,6 +1,7 @@
 #include "ArrangeView.h"
 #include "Dialogs.h"
 #include "Mixer.h"
+#include "Markers.h"
 #include "Commands.h"
 #include "Tuning.h"
 #include "Align.h"
@@ -392,12 +393,144 @@ namespace
 TimeRuler::TimeRuler (EditViewState& vs) : viewState (vs)
 {
     viewState.addListener (this);
+    viewState.edit.getMarkerManager().addChangeListener (this);
     startTimerHz (30);
 }
 
 TimeRuler::~TimeRuler()
 {
+    viewState.edit.getMarkerManager().removeChangeListener (this);
     viewState.removeListener (this);
+}
+
+void TimeRuler::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    repaint();
+
+    if (auto* p = getParentComponent())
+        p->repaint();   // les traits des repères dans les pistes
+}
+
+//==============================================================================
+// Les repères (V6, étape 5)
+juce::Rectangle<float> TimeRuler::getMarkerLabelBounds (te::MarkerClip& m, juce::Graphics*) const
+{
+    const float x = viewState.timeToX (Markers::getTime (m));
+    const auto text = juce::String (Markers::getNumber (m)) + "  " + Markers::getName (m);
+    const float w = juce::jlimit (22.0f, 140.0f, (float) juce::GlyphArrangement::getStringWidthInt (Theme::font (10.5f, true), text) + 12.0f);
+    return { x, (float) getHeight() - 14.0f, w, 13.0f };
+}
+
+te::MarkerClip* TimeRuler::markerAt (juce::Point<float> p) const
+{
+    auto markers = Markers::getAll (viewState.edit);
+
+    // Le plus à droite d'abord (son étiquette est dessinée par-dessus)
+    for (int i = markers.size(); --i >= 0;)
+    {
+        auto* m = markers[i];
+        const float x = viewState.timeToX (Markers::getTime (*m));
+
+        if (getMarkerLabelBounds (*m).expanded (1.0f, 2.0f).contains (p) || std::abs (p.x - x) <= 3.0f)
+            return m;
+    }
+
+    return nullptr;
+}
+
+void TimeRuler::showMarkerMenu (te::MarkerClip* marker, te::TimePosition at)
+{
+    auto& edit = viewState.edit;
+    auto* vs = &viewState;
+    juce::PopupMenu m;
+
+    if (marker != nullptr)
+    {
+        const auto id = marker->itemID;
+        const auto name = Markers::getName (*marker);
+        auto find = [vs, id] () -> te::MarkerClip* { for (auto c : Markers::getAll (vs->edit)) if (c->itemID == id) return c; return nullptr; };
+
+        m.addSectionHeader ("Repère "_fr + juce::String (Markers::getNumber (*marker)) + " : " + name);
+        m.addItem ("Aller à ce repère"_fr, [vs, find] { if (auto c = find()) vs->edit.getTransport().setPosition (Markers::getTime (*c)); });
+        m.addItem ("Renommer...", [vs, find, name]
+        {
+            askForText ("Renommer le repère"_fr, "Nom du repère :"_fr, name, "Renommer", [vs, find] (juce::String text)
+            {
+                if (auto c = find())
+                {
+                    vs->edit.getUndoManager().beginNewTransaction ("Renommer le repère"_fr);
+                    Markers::rename (*c, text);
+                }
+            });
+        });
+        m.addItem ("Supprimer le repère"_fr, [vs, find]
+        {
+            if (auto c = find())
+            {
+                vs->edit.getUndoManager().beginNewTransaction ("Supprimer le repère"_fr);
+                Markers::remove (*c);
+            }
+        });
+        m.addSeparator();
+    }
+
+    const auto t = viewState.snap (at);
+    m.addItem ("Poser un repère ici ("_fr + EditHelpers::formatBarsBeats (edit, t).upToLastOccurrenceOf (" . ", false, false) + ")", [vs, t]
+    {
+        vs->edit.getUndoManager().beginNewTransaction ("Poser un repère"_fr);
+
+        if (auto c = Markers::add (vs->edit, t); c != nullptr && vs->showMessage)
+            vs->showMessage ("« "_fr + Markers::getName (*c) + " » posé. Double-clic dessus dans la règle pour le renommer ; Maj+N / Maj+B pour aller d'un repère à l'autre."_fr);
+    });
+
+    if (! Markers::getAll (edit).isEmpty())
+    {
+        juce::PopupMenu go;
+
+        for (auto c : Markers::getAll (edit))
+        {
+            const auto time = Markers::getTime (*c);
+            go.addItem (juce::String (Markers::getNumber (*c)) + "  " + Markers::getName (*c), [vs, time] { vs->edit.getTransport().setPosition (time); });
+        }
+
+        m.addSubMenu ("Aller au repère", go);
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
+void TimeRuler::mouseMove (const juce::MouseEvent& e)
+{
+    const auto tip = markerAt (e.position) != nullptr
+                       ? juce::String ("Clic : aller au repère. Glisser : le déplacer. Double-clic : le renommer. Clic droit : menu."_fr)
+                       : juce::String ("Clic : placer la tête de lecture. Glisser : dessiner une boucle. Clic droit : poser un repère (ou touche M)."_fr);
+
+    if (tip != getTooltip())
+        setTooltip (tip);
+
+    setMouseCursor (markerAt (e.position) != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+void TimeRuler::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (auto* m = markerAt (e.position))
+    {
+        draggedMarker = {};
+        auto* vs = &viewState;
+        const auto id = m->itemID;
+
+        askForText ("Renommer le repère"_fr, "Nom du repère :"_fr, Markers::getName (*m), "Renommer", [vs, id] (juce::String text)
+        {
+            for (auto c : Markers::getAll (vs->edit))
+            {
+                if (c->itemID == id)
+                {
+                    vs->edit.getUndoManager().beginNewTransaction ("Renommer le repère"_fr);
+                    Markers::rename (*c, text);
+                }
+            }
+        });
+    }
 }
 
 void TimeRuler::paint (juce::Graphics& g)
@@ -462,6 +595,26 @@ void TimeRuler::paint (juce::Graphics& g)
         }
     }
 
+    // Les repères : un trait et une étiquette (numéro, nom)
+    for (auto m : Markers::getAll (viewState.edit))
+    {
+        auto label = getMarkerLabelBounds (*m);
+
+        if (label.getRight() < 0.0f || label.getX() > (float) getWidth())
+            continue;
+
+        const auto c = Markers::getColour();
+        const bool dragged = m->itemID == draggedMarker;
+        g.setColour (c.withAlpha (0.9f));
+        g.fillRect (juce::Rectangle<float> (label.getX(), 0.0f, 1.5f, (float) getHeight()));
+        g.setColour (dragged ? c : c.withAlpha (0.82f));
+        g.fillRoundedRectangle (label, 3.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setFont (Theme::font (10.5f, true));
+        g.drawText (juce::String (Markers::getNumber (*m)) + "  " + Markers::getName (*m), label.toNearestInt().reduced (5, 0),
+                    juce::Justification::centredLeft, true);
+    }
+
     // Tête de lecture
     const float x = viewState.timeToX (viewState.edit.getTransport().getPosition());
 
@@ -483,11 +636,51 @@ void TimeRuler::movePlayhead (float x)
 void TimeRuler::mouseDown (const juce::MouseEvent& e)
 {
     draggingLoop = false;
+    draggedMarker = {};
+    markerMoved = false;
+    auto* marker = markerAt (e.position);
+
+    if (e.mods.isPopupMenu())
+    {
+        showMarkerMenu (marker, te::TimePosition::fromSeconds (juce::jmax (0.0, viewState.xToTime ((float) e.x))));
+        return;
+    }
+
+    // Sur un repère : on y va (au lâcher), ou on le glisse
+    if (marker != nullptr)
+    {
+        draggedMarker = marker->itemID;
+        markerGrabOffset = e.position.x - viewState.timeToX (Markers::getTime (*marker));
+        return;
+    }
+
     movePlayhead ((float) e.x);
 }
 
 void TimeRuler::mouseDrag (const juce::MouseEvent& e)
 {
+    if (draggedMarker.isValid())
+    {
+        if (! markerMoved && std::abs (e.getDistanceFromDragStartX()) < 4)
+            return;
+
+        for (auto c : Markers::getAll (viewState.edit))
+        {
+            if (c->itemID != draggedMarker)
+                continue;
+
+            if (! markerMoved)
+                viewState.edit.getUndoManager().beginNewTransaction ("Déplacer le repère"_fr);
+
+            markerMoved = true;
+            auto t = te::TimePosition::fromSeconds (juce::jmax (0.0, viewState.xToTime (e.position.x - markerGrabOffset)));
+            Markers::move (*c, e.mods.isCommandDown() ? t : viewState.snap (t));
+            repaint();
+        }
+
+        return;
+    }
+
     // Glisser sur la règle : on dessine la zone de boucle (calée sur la grille)
     if (! draggingLoop && std::abs (e.getDistanceFromDragStartX()) < 6)
         return;
@@ -512,6 +705,19 @@ void TimeRuler::mouseDrag (const juce::MouseEvent& e)
 
 void TimeRuler::mouseUp (const juce::MouseEvent&)
 {
+    if (draggedMarker.isValid())
+    {
+        // Un simple clic sur un repère : la tête de lecture y va
+        if (! markerMoved)
+            for (auto c : Markers::getAll (viewState.edit))
+                if (c->itemID == draggedMarker)
+                    viewState.edit.getTransport().setPosition (Markers::getTime (*c));
+
+        draggedMarker = {};
+        markerMoved = false;
+        return;
+    }
+
     if (! draggingLoop)
         return;
 
@@ -1530,8 +1736,65 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
 
             if (vs->showMessage)
                 vs->showMessage (juce::String (n) + " morceaux non gardés supprimés de la piste (les fichiers restent dans le dossier Audio). "
-                                 "Pour revenir en arrière : "_fr + undoKeys() + ".");
+                                 "Pour revenir en arrière : "_fr + undoKeys() + ", ou « Récupérer une prise supprimée »."_fr);
         });
+
+        // Le fondu enchaîné aux raccords entre passages
+        juce::PopupMenu fades;
+        const double currentFade = Lanes::getCompFadeSeconds (track);
+
+        for (auto f : Lanes::getCompFadeChoices())
+        {
+            const auto label = f <= 0.0 ? juce::String ("Petits fondus sans chevauchement (8 ms)")
+                                        : juce::String (juce::roundToInt (f * 1000.0)) + " ms" + (std::abs (f - 0.010) < 1.0e-6 ? " (conseillé)" : "");
+            fades.addItem (label, true, std::abs (f - currentFade) < 1.0e-6, [sp, t, vs, f]
+            {
+                if (sp == nullptr)
+                    return;
+
+                t->edit.getUndoManager().beginNewTransaction ("Fondu aux raccords des prises"_fr);
+                Lanes::setCompFadeSeconds (*t, f);
+
+                if (vs->showMessage)
+                    vs->showMessage (f > 0.0 ? "Fondu enchaîné de "_fr + juce::String (juce::roundToInt (f * 1000.0))
+                                                 + " ms à chaque raccord entre deux prises : le passage d'avant baisse pendant que le suivant monte."_fr
+                                             : "Raccords avec deux petits fondus de 8 ms, sans chevauchement."_fr);
+            });
+        }
+
+        m.addSubMenu ("Fondu enchaîné aux raccords : "_fr + (currentFade > 0.0 ? juce::String (juce::roundToInt (currentFade * 1000.0)) + " ms" : juce::String ("court")), fades);
+    }
+
+    // Les prises supprimées (gardées dans le projet)
+    if (const auto deleted = Lanes::getDeletedTakes (track); ! deleted.isEmpty())
+    {
+        juce::PopupMenu restore;
+
+        for (auto& d : deleted)
+        {
+            const auto where = EditHelpers::formatBarsBeats (track.edit, d.range.getStart()).upToLastOccurrenceOf (" . ", false, false);
+            const int index = d.index;
+            restore.addItem (d.name + "  (mesure "_fr + where + ", supprimée le " + d.when + ")", [sp, t, vs, index, name = d.name]
+            {
+                if (sp == nullptr)
+                    return;
+
+                t->edit.getUndoManager().beginNewTransaction ("Récupérer une prise"_fr);
+
+                if (Lanes::restoreDeletedTake (*t, index))
+                {
+                    vs->setLanesOpen (*t, true);
+
+                    if (vs->showMessage)
+                        vs->showMessage ("« "_fr + name + " » est revenue dans un couloir sous la piste. Clique sur ses passages pour les garder."_fr);
+                }
+            });
+        }
+
+        if (! Lanes::hasLanes (track))
+            m.addSeparator();
+
+        m.addSubMenu ("Récupérer une prise supprimée ("_fr + juce::String (deleted.size()) + ")", restore);
     }
 
     // L'automation de la piste
@@ -2108,6 +2371,18 @@ void ArrangeCanvas::paint (juce::Graphics& g)
         }
     }
 
+    // Les repères : un trait fin à travers les pistes
+    for (auto m : Markers::getAll (edit))
+    {
+        const float mx = viewState.timeToX (Markers::getTime (*m));
+
+        if (mx >= 0.0f && mx <= (float) getWidth())
+        {
+            g.setColour (Markers::getColour().withAlpha (0.28f));
+            g.fillRect (juce::Rectangle<float> (mx, 0.0f, 1.0f, (float) getHeight()));
+        }
+    }
+
     paintLoop (g);
 
     // Séparations et explications des retours / du bus
@@ -2147,7 +2422,7 @@ void ArrangeCanvas::paint (juce::Graphics& g)
         // Sur la piste : ce qui est joué (le montage, ou la prise écoutée seule)
         for (auto c : row.track->getClips())
         {
-            if (c->isMuted())
+            if (c->isMuted() || Lanes::isCrossfadeClip (*c))
                 continue;
 
             auto r = getClipBounds (*c, row);
@@ -2278,7 +2553,7 @@ void ArrangeCanvas::paintFolderRow (juce::Graphics& g, const EditViewState::Row&
 
         for (auto clip : subs[i]->getClips())
         {
-            if (clip->isMuted())
+            if (clip->isMuted() || Lanes::isCrossfadeClip (*clip))
                 continue;
 
             const auto pos = clip->getPosition();
@@ -3129,7 +3404,7 @@ te::Clip* ArrangeCanvas::clipAt (juce::Point<float> p, juce::Rectangle<float>* b
     {
         auto c = clips.getUnchecked (i);
 
-        if (c->isMuted())
+        if (c->isMuted() || Lanes::isCrossfadeClip (*c))
             continue;
 
         auto r = getClipBounds (*c, *row);

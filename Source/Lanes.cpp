@@ -13,6 +13,16 @@ static const juce::Identifier laneID ("docartLane"), takeID ("docartTake"), acti
 // Les prises de l'étape 3 (une liste de fichiers sur chaque clip), converties à l'ouverture
 static const juce::Identifier oldTakesID ("DOCART_TAKES"), oldSourceID ("source"), oldAnchorID ("anchor");
 
+// Fondus enchaînés aux raccords (V6, étape 5)
+static const juce::Identifier xfadeClipID ("docartXfade"), compFadeID ("docartCompFade"),
+                              xfInID ("docartXfIn"), xfOutID ("docartXfOut"),
+                              xfPrevInID ("docartXfPrevIn"), xfPrevOutID ("docartXfPrevOut"),
+                              xfPrevInTypeID ("docartXfPrevInType"), xfPrevOutTypeID ("docartXfPrevOutType");
+
+// Les prises supprimées, gardées dans la piste pour pouvoir les récupérer
+static const juce::Identifier trashID ("DOCART_TRASH"), trashItemID ("DELETED"), trashWhenID ("when"), trashNameID ("takeName");
+static constexpr int maxTrashItems = 30;
+
 static constexpr double tiny = 0.002;            // deux instants à moins de 2 ms : le même endroit
 static constexpr double sliver = 0.05;           // un bout de prise de moins de 50 ms ne compte pas
 static constexpr double joinFadeSeconds = 0.008; // petit fondu à chaque raccord entre deux prises
@@ -22,6 +32,7 @@ using IDs = juce::Array<te::EditItemID>;
 
 //==============================================================================
 static juce::UndoManager* undoFor (te::Edit& e)     { return &e.getUndoManager(); }
+static void removeCrossfades (te::AudioTrack&);
 
 static double startOf (const te::Clip& c)          { return c.getPosition().getStart().inSeconds(); }
 static double endOf (const te::Clip& c)            { return c.getPosition().getEnd().inSeconds(); }
@@ -29,13 +40,17 @@ static juce::File sourceOf (te::Clip& c)           { return c.getSourceFileRefer
 static double seconds (te::TimePosition t)         { return t.inSeconds(); }
 static double lengthOf (Range r)                   { return r.getLength().inSeconds(); }
 
+bool isCrossfadeClip (const te::Clip& c)    { return (bool) c.state.getProperty (xfadeClipID, false); }
+
+/** Les clips audio de la piste (sans les petits bouts ajoutés pour les fondus enchaînés). */
 static juce::Array<te::AudioClipBase*> audioClips (te::AudioTrack& t)
 {
     juce::Array<te::AudioClipBase*> r;
 
     for (auto c : t.getClips())
         if (auto a = dynamic_cast<te::AudioClipBase*> (c))
-            r.add (a);
+            if (! isCrossfadeClip (*a))
+                r.add (a);
 
     return r;
 }
@@ -244,9 +259,14 @@ void syncEngine (te::AudioTrack& t)
     if (solo >= getNumLanes (t))
         solo = -1;
 
-    for (auto c : audioClips (t))
+    for (auto c : t.getClips())
     {
-        const bool mute = solo >= 0 ? getLane (*c) != solo : ! isActive (*c);
+        if (dynamic_cast<te::AudioClipBase*> (c) == nullptr)
+            continue;
+
+        // Les bouts des fondus enchaînés font partie du montage (on ne les entend pas quand on écoute une prise seule)
+        const bool mute = isCrossfadeClip (*c) ? solo >= 0
+                                               : (solo >= 0 ? getLane (*c) != solo : ! isActive (*c));
 
         // Le moteur audio suit le montage : c'est un reflet, il n'entre pas dans l'historique (Annuler)
         if ((bool) c->state.getProperty (te::IDs::mute, false) != mute)
@@ -291,6 +311,7 @@ static void splitLaneAt (te::AudioTrack& t, int lane, te::TimePosition time)
     sinon seulement là où ce couloir a du son. */
 static void applyComp (te::AudioTrack& t, int lane, Range range, bool exclusive)
 {
+    removeCrossfades (t);   // les morceaux exactement à leur place avant de couper
     juce::Array<Range> parts;
 
     if (exclusive)
@@ -416,8 +437,144 @@ static void heal (te::AudioTrack& t)
     }
 }
 
-/** Petit fondu à chaque raccord entre deux morceaux joués (pas de clic). */
-static void smoothJoins (te::AudioTrack& t)
+//==============================================================================
+// Fondus enchaînés aux raccords (V6, étape 5)
+double getCompFadeSeconds (te::AudioTrack& t)
+{
+    return juce::jlimit (0.0, 0.2, (double) t.state.getProperty (compFadeID, 0.010));
+}
+
+juce::Array<double> getCompFadeChoices()
+{
+    return { 0.0, 0.005, 0.010, 0.020, 0.040, 0.080 };
+}
+
+/** Un fondu posé par le studio sur un bord de morceau : on retient celui d'avant (et où était le bord dans le fichier). */
+static void setJoinFadeIn (te::AudioClipBase& c, double seconds, te::AudioFadeCurve::Type type)
+{
+    auto* um = undoFor (c.edit);
+
+    if (! c.state.hasProperty (xfInID))
+    {
+        c.state.setProperty (xfInID, c.getPosition().getOffset().inSeconds(), um);
+        c.state.setProperty (xfPrevInID, c.getFadeIn().inSeconds(), um);
+        c.state.setProperty (xfPrevInTypeID, (int) c.getFadeInType(), um);
+    }
+
+    c.setFadeIn (te::TimeDuration::fromSeconds (seconds));
+    c.setFadeInType (type);
+}
+
+static void setJoinFadeOut (te::AudioClipBase& c, double seconds, te::AudioFadeCurve::Type type)
+{
+    auto* um = undoFor (c.edit);
+
+    if (! c.state.hasProperty (xfOutID))
+    {
+        const auto pos = c.getPosition();
+        c.state.setProperty (xfOutID, pos.getOffset().inSeconds() + pos.getLength().inSeconds(), um);
+        c.state.setProperty (xfPrevOutID, c.getFadeOut().inSeconds(), um);
+        c.state.setProperty (xfPrevOutTypeID, (int) c.getFadeOutType(), um);
+    }
+
+    c.setFadeOut (te::TimeDuration::fromSeconds (seconds));
+    c.setFadeOutType (type);
+}
+
+/** Enlève les fondus enchaînés : les bouts ajoutés partent, les bords retrouvent leurs fondus d'avant.
+    Se fait au début de chaque changement du montage (les morceaux sont alors exactement à leur place). */
+static void removeCrossfades (te::AudioTrack& t)
+{
+    juce::Array<te::Clip*> extra;
+
+    for (auto c : t.getClips())
+        if (isCrossfadeClip (*c))
+            extra.add (c);
+
+    for (auto c : extra)
+        c->removeFromParent();
+
+    auto* um = undoFor (t.edit);
+
+    for (auto c : audioClips (t))
+    {
+        const auto pos = c->getPosition();
+
+        if (c->state.hasProperty (xfInID))
+        {
+            // Seulement si ce bord est toujours celui où le fondu avait été posé (pas une coupe faite depuis)
+            if (std::abs ((double) c->state.getProperty (xfInID) - pos.getOffset().inSeconds()) < 1.0e-4)
+            {
+                c->setFadeIn (te::TimeDuration::fromSeconds ((double) c->state.getProperty (xfPrevInID, 0.0)));
+                c->setFadeInType ((te::AudioFadeCurve::Type) (int) c->state.getProperty (xfPrevInTypeID, (int) te::AudioFadeCurve::linear));
+            }
+
+            c->state.removeProperty (xfInID, um);
+            c->state.removeProperty (xfPrevInID, um);
+            c->state.removeProperty (xfPrevInTypeID, um);
+        }
+
+        if (c->state.hasProperty (xfOutID))
+        {
+            const double edge = pos.getOffset().inSeconds() + pos.getLength().inSeconds();
+
+            if (std::abs ((double) c->state.getProperty (xfOutID) - edge) < 1.0e-4)
+            {
+                c->setFadeOut (te::TimeDuration::fromSeconds ((double) c->state.getProperty (xfPrevOutID, 0.0)));
+                c->setFadeOutType ((te::AudioFadeCurve::Type) (int) c->state.getProperty (xfPrevOutTypeID, (int) te::AudioFadeCurve::linear));
+            }
+
+            c->state.removeProperty (xfOutID, um);
+            c->state.removeProperty (xfPrevOutID, um);
+            c->state.removeProperty (xfPrevOutTypeID, um);
+        }
+    }
+}
+
+/** Un petit bout du même fichier que `from`, placé sur `range` (le son qui continue de l'autre côté du raccord). */
+static te::AudioClipBase* addCrossfadeClip (te::AudioTrack& t, te::AudioClipBase& from, Range range)
+{
+    const auto pos = from.getPosition();
+    const auto offset = pos.getOffset() + (range.getStart() - pos.getStart());
+
+    if (offset < 0_td)
+        return nullptr;
+
+    auto s = from.state.createCopy();
+    t.edit.createNewItemID().writeID (s, nullptr);
+
+    for (auto id : { laneID, takeID, activeID, hiddenID, xfInID, xfOutID, xfPrevInID, xfPrevOutID, xfPrevInTypeID, xfPrevOutTypeID })
+        s.removeProperty (id, nullptr);
+
+    s.setProperty (xfadeClipID, true, nullptr);
+    s.setProperty (te::IDs::mute, false, nullptr);
+
+    auto* c = dynamic_cast<te::AudioClipBase*> (t.insertClipWithState (s));
+
+    if (c == nullptr)
+        return nullptr;
+
+    c->setPosition ({ range, offset });
+    c->setFadeIn ({});
+    c->setFadeOut ({});
+    return c;
+}
+
+static double sourceAfterEnd (te::AudioClipBase& c)
+{
+    const auto pos = c.getPosition();
+    return c.getSourceLength().inSeconds() - (pos.getOffset().inSeconds() + pos.getLength().inSeconds());
+}
+
+static bool canUseSource (te::AudioClipBase& c)
+{
+    return dynamic_cast<te::WaveAudioClip*> (&c) != nullptr
+        && std::abs (c.getSpeedRatio() - 1.0) < 1.0e-6
+        && ! c.isLooping();
+}
+
+/** À chaque raccord entre deux morceaux joués : un fondu enchaîné (ou, faute de son autour, un petit fondu). */
+static void applyCrossfades (te::AudioTrack& t)
 {
     juce::Array<te::AudioClipBase*> active;
 
@@ -425,26 +582,69 @@ static void smoothJoins (te::AudioTrack& t)
         if (isActive (*c))
             active.add (c);
 
-    const auto fade = te::TimeDuration::fromSeconds (joinFadeSeconds);
+    struct Join { te::AudioClipBase* a; te::AudioClipBase* b; };
+    std::vector<Join> joins;
 
     for (auto* a : active)
-    {
         for (auto* b : active)
+            if (a != b && std::abs (endOf (*a) - startOf (*b)) < 0.0005 && ! isSeamless (*a, *b))   // une coupe dans un son continu : rien
+                joins.push_back ({ a, b });
+
+    const double wanted = getCompFadeSeconds (t);
+
+    for (auto& j : joins)
+    {
+        auto& a = *j.a;
+        auto& b = *j.b;
+        const double len = juce::jmin (wanted, 0.4 * (endOf (a) - startOf (a)), 0.4 * (endOf (b) - startOf (b)));
+        const auto join = a.getPosition().getEnd();
+
+        if (len >= 0.002)
         {
-            if (a == b || std::abs (endOf (*a) - startOf (*b)) >= 0.0005)
-                continue;
+            // Le passage d'avant continue après le raccord dans son fichier : il baisse pendant que le suivant monte
+            if (canUseSource (a) && sourceAfterEnd (a) >= len + 0.0005)
+            {
+                if (auto* x = addCrossfadeClip (t, a, { join, join + te::TimeDuration::fromSeconds (len) }))
+                {
+                    x->setFadeOut (te::TimeDuration::fromSeconds (len));
+                    x->setFadeOutType (te::AudioFadeCurve::convex);
+                    setJoinFadeOut (a, 0.0, te::AudioFadeCurve::linear);
+                    setJoinFadeIn (b, len, te::AudioFadeCurve::convex);
+                    continue;
+                }
+            }
 
-            // Une coupe faite à la main dans un son continu : pas de fondu (le son passe sans creux)
-            if (isSeamless (*a, *b))
-                continue;
-
-            if (a->getFadeOut() < fade)
-                a->setFadeOut (fade);
-
-            if (b->getFadeIn() < fade)
-                b->setFadeIn (fade);
+            // Sinon : le passage suivant commence un peu avant, en montant, pendant que celui d'avant baisse
+            if (canUseSource (b) && b.getPosition().getOffset().inSeconds() >= len + 0.0005)
+            {
+                if (auto* x = addCrossfadeClip (t, b, { join - te::TimeDuration::fromSeconds (len), join }))
+                {
+                    x->setFadeIn (te::TimeDuration::fromSeconds (len));
+                    x->setFadeInType (te::AudioFadeCurve::convex);
+                    setJoinFadeOut (a, len, te::AudioFadeCurve::convex);
+                    setJoinFadeIn (b, 0.0, te::AudioFadeCurve::linear);
+                    continue;
+                }
+            }
         }
+
+        // Pas de son de part et d'autre (ou fondu réglé à 0) : deux petits fondus, sans clic
+        const double shortFade = juce::jmin (joinFadeSeconds, 0.4 * (endOf (a) - startOf (a)), 0.4 * (endOf (b) - startOf (b)));
+
+        if (a.getFadeOut().inSeconds() < shortFade)
+            setJoinFadeOut (a, shortFade, te::AudioFadeCurve::linear);
+
+        if (b.getFadeIn().inSeconds() < shortFade)
+            setJoinFadeIn (b, shortFade, te::AudioFadeCurve::linear);
     }
+}
+
+void setCompFadeSeconds (te::AudioTrack& t, double seconds)
+{
+    removeCrossfades (t);
+    t.state.setProperty (compFadeID, juce::jlimit (0.0, 0.2, seconds), undoFor (t.edit));
+    applyCrossfades (t);
+    syncEngine (t);
 }
 
 /** Les couloirs vides disparaissent : les couloirs restants sont renumérotés dans le même ordre. */
@@ -476,10 +676,11 @@ static void compactLanes (te::AudioTrack& t)
 /** Range la piste après chaque changement, puis met le moteur audio à jour. */
 static void tidy (te::AudioTrack& t)
 {
+    removeCrossfades (t);
     removeSlivers (t);
     heal (t);
-    smoothJoins (t);
     compactLanes (t);
+    applyCrossfades (t);
     syncEngine (t);
 }
 
@@ -672,6 +873,130 @@ void showAllLanes (te::AudioTrack& t)
             c->state.setProperty (hiddenID, false, undoFor (t.edit));
 }
 
+//==============================================================================
+// Les prises supprimées (V6, étape 5)
+/** Range des clips supprimés dans la corbeille de la piste (une entrée par prise), pour pouvoir les récupérer. */
+static void addToTrash (te::AudioTrack& t, const juce::Array<te::AudioClipBase*>& clips)
+{
+    if (clips.isEmpty())
+        return;
+
+    auto* um = undoFor (t.edit);
+    auto trash = t.state.getChildWithName (trashID);
+
+    if (! trash.isValid())
+    {
+        trash = juce::ValueTree (trashID);
+        t.state.appendChild (trash, um);
+    }
+
+    // Une entrée par prise (numéro de prise et fichier)
+    std::map<juce::String, juce::ValueTree> items;
+    const auto when = juce::Time::getCurrentTime();
+
+    for (auto* c : clips)
+    {
+        const auto key = juce::String (getTakeNumber (*c)) + "|" + sourceOf (*c).getFullPathName();
+        auto& item = items[key];
+
+        if (! item.isValid())
+        {
+            item = juce::ValueTree (trashItemID);
+            item.setProperty (takeID, getTakeNumber (*c), nullptr);
+            item.setProperty (trashNameID, getTakeNumber (*c) > 0 ? "Prise " + juce::String (getTakeNumber (*c)) : c->getName(), nullptr);
+            item.setProperty (trashWhenID, when.toMilliseconds(), nullptr);
+        }
+
+        auto copy = c->state.createCopy();
+        copy.setProperty (te::IDs::mute, false, nullptr);
+
+        for (auto id : { xfInID, xfOutID, xfPrevInID, xfPrevOutID, xfPrevInTypeID, xfPrevOutTypeID })
+            copy.removeProperty (id, nullptr);
+
+        item.appendChild (copy, nullptr);
+    }
+
+    for (auto& [key, item] : items)
+        trash.appendChild (item, um);
+
+    while (trash.getNumChildren() > maxTrashItems)
+        trash.removeChild (0, um);
+}
+
+juce::Array<DeletedTake> getDeletedTakes (te::AudioTrack& t)
+{
+    juce::Array<DeletedTake> list;
+    auto trash = t.state.getChildWithName (trashID);
+
+    for (int i = trash.getNumChildren(); --i >= 0;)
+    {
+        auto item = trash.getChild (i);
+        DeletedTake d;
+        d.index = i;
+        d.take = (int) item.getProperty (takeID, 0);
+        d.name = item.getProperty (trashNameID).toString();
+        d.when = juce::Time ((juce::int64) item.getProperty (trashWhenID, 0)).formatted ("%d/%m %H:%M");
+
+        double start = 1.0e12, end = 0.0;
+
+        for (auto clipState : item)
+        {
+            const double s = (double) clipState.getProperty (te::IDs::start, 0.0);
+            const double l = (double) clipState.getProperty (te::IDs::length, 0.0);
+            start = juce::jmin (start, s);
+            end = juce::jmax (end, s + l);
+        }
+
+        if (item.getNumChildren() == 0)
+            continue;
+
+        d.range = { te::TimePosition::fromSeconds (start), te::TimePosition::fromSeconds (juce::jmax (start, end)) };
+        list.add (d);
+    }
+
+    return list;
+}
+
+bool restoreDeletedTake (te::AudioTrack& t, int index)
+{
+    auto trash = t.state.getChildWithName (trashID);
+    auto item = trash.getChild (index);
+
+    if (! item.isValid() || item.getNumChildren() == 0)
+        return false;
+
+    removeCrossfades (t);
+    auto* um = undoFor (t.edit);
+    const int lane = getNumLanes (t);   // un couloir neuf, tout en bas
+    juce::Array<Range> ranges;
+    int restored = 0;
+
+    for (auto clipState : item)
+    {
+        auto s = clipState.createCopy();
+        t.edit.createNewItemID().writeID (s, nullptr);
+        s.setProperty (laneID, lane, nullptr);
+        s.setProperty (activeID, false, nullptr);
+        s.setProperty (hiddenID, false, nullptr);
+
+        if (auto c = t.insertClipWithState (s))
+        {
+            ranges.add (c->getEditTimeRange());
+            ++restored;
+        }
+    }
+
+    trash.removeChild (item, um);
+
+    if (restored == 0)
+        return false;
+
+    // Là où plus rien n'était joué, la prise récupérée prend la place ; ailleurs on la choisit quand on veut
+    fillGaps (t, mergeRanges (ranges));
+    tidy (t);
+    return true;
+}
+
 void deleteTake (te::AudioTrack& t, int lane, int take)
 {
     auto clips = takeClips (t, lane, take);
@@ -685,6 +1010,9 @@ void deleteTake (te::AudioTrack& t, int lane, int take)
     for (auto c : clips)
         if (isActive (*c))
             wasPlaying.add (c->getEditTimeRange());
+
+    removeCrossfades (t);
+    addToTrash (t, clips);
 
     for (auto c : clips)
         c->removeFromParent();
@@ -739,11 +1067,14 @@ bool moveLane (te::AudioTrack& t, int lane, int delta)
 
 int deleteUnusedTakes (te::AudioTrack& t)
 {
+    removeCrossfades (t);
     juce::Array<te::AudioClipBase*> unused;
 
     for (auto c : audioClips (t))
         if (! isActive (*c))
             unused.add (c);
+
+    addToTrash (t, unused);
 
     for (auto c : unused)
         c->removeFromParent();
@@ -1247,6 +1578,28 @@ static bool convertStep3Takes (te::AudioTrack& t)
     return true;
 }
 
+/** Une session des versions d'avant : des raccords entre prises sans fondu enchaîné. */
+static bool needsCrossfades (te::AudioTrack& t)
+{
+    juce::Array<te::AudioClipBase*> active;
+
+    for (auto c : audioClips (t))
+    {
+        if (c->state.hasProperty (xfInID) || c->state.hasProperty (xfOutID))
+            return false;
+
+        if (isActive (*c))
+            active.add (c);
+    }
+
+    for (auto* a : active)
+        for (auto* b : active)
+            if (a != b && std::abs (endOf (*a) - startOf (*b)) < 0.0005 && ! isSeamless (*a, *b))
+                return true;
+
+    return false;
+}
+
 void prepareEdit (te::Edit& edit)
 {
     bool converted = false;
@@ -1259,7 +1612,7 @@ void prepareEdit (te::Edit& edit)
         const bool step3 = convertStep3Takes (*t);
         const bool engineTakes = convertEngineTakes (*t);
 
-        if (step3 || engineTakes)
+        if (step3 || engineTakes || needsCrossfades (*t))
         {
             converted = true;
             tidy (*t);

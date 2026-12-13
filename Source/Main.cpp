@@ -4,6 +4,7 @@
 // =============================================================================
 
 #include "MainComponent.h"
+#include "Shortcuts.h"
 #include "Fx/FxEffects.h"
 
 //==============================================================================
@@ -22,6 +23,7 @@ public:
         cm.registerAllCommandsForTarget (main);
         cm.registerAllCommandsForTarget (juce::JUCEApplication::getInstance());
         cm.setFirstCommandTarget (main);
+        Shortcuts::load (cm);   // les touches choisies par l'utilisateur (Studio > Raccourcis clavier)
         addKeyListener (cm.getKeyMappings());
 
        #if JUCE_MAC

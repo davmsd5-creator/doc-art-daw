@@ -7,7 +7,9 @@
 //==============================================================================
 /** La règle du temps (mesures) : cliquer ou glisser déplace la tête de lecture. */
 class TimeRuler  : public juce::Component,
+                   public juce::SettableTooltipClient,
                    private juce::Timer,
+                   private juce::ChangeListener,
                    private EditViewState::Listener
 {
 public:
@@ -18,17 +20,32 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+    /** Le repère sous ce point de la règle (son étiquette ou son trait), ou nullptr. */
+    te::MarkerClip* markerAt (juce::Point<float>) const;
+
+    /** Le menu d'un repère (ou de la règle si `marker` est nullptr). */
+    void showMarkerMenu (te::MarkerClip* marker, te::TimePosition at);
 
 private:
     void timerCallback() override;
     void viewStateChanged() override     { repaint(); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void movePlayhead (float x);
+    juce::Rectangle<float> getMarkerLabelBounds (te::MarkerClip&, juce::Graphics* g = nullptr) const;
 
     EditViewState& viewState;
     float lastPlayheadX = -100.0f;
     bool draggingLoop = false;
     te::TimeRange lastLoopRange;
     bool lastLooping = false;
+
+    // Repères (V6, étape 5)
+    te::EditItemID draggedMarker;
+    bool markerMoved = false;
+    float markerGrabOffset = 0.0f;   // où on a pris le repère (pour qu'il ne saute pas sous la souris)
 };
 
 //==============================================================================
@@ -393,6 +410,7 @@ public:
 
     EditViewState& getViewState()     { return viewState; }
     ArrangeCanvas& getCanvas()        { return canvas; }
+    TimeRuler& getRuler()             { return ruler; }
     SectionsLane& getSectionsLane()   { return sections; }
 
     /** Calage sur la grille (touche J) : allumé ou éteint. */

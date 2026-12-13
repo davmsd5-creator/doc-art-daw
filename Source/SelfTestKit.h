@@ -65,6 +65,9 @@ namespace SelfTestKit
     /** V6, étape 4 : l'automation (couloirs, points, rendu, Touch / Latch / Écriture). */
     void addAutomationTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V6, étape 5 : prises et édition (fondus enchaînés, prises supprimées, repères, décalage fin, raccourcis). */
+    void addEditProTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

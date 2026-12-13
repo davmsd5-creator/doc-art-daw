@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 #include "AddTrackDialog.h"
+#include "Markers.h"
+#include "Shortcuts.h"
 
 #ifndef DOCART_BUILD_NUMBER
  #define DOCART_BUILD_NUMBER 0
@@ -1984,6 +1986,77 @@ void MainComponent::toggleGridSnap()
                                 : "Calage sur la grille éteint : les clips se placent au millimètre (J pour le rallumer)."_fr);
 }
 
+//==============================================================================
+// Repères, décalage fin, raccourcis (V6, étape 5)
+void MainComponent::addMarkerAtPlayhead()
+{
+    edit->getUndoManager().beginNewTransaction ("Poser un repère"_fr);
+    const auto t = edit->getTransport().getPosition();
+
+    if (auto m = Markers::add (*edit, t))
+        showMessage ("« "_fr + Markers::getName (*m) + " » posé à "_fr + EditHelpers::formatBarsBeats (*edit, t).upToLastOccurrenceOf (" . ", false, false)
+                       + ". Double-clic dessus dans la règle pour le renommer ; Maj+N / Maj+B pour aller d'un repère à l'autre."_fr);
+}
+
+void MainComponent::goToMarker (bool next)
+{
+    auto& tc = edit->getTransport();
+    auto* m = next ? Markers::next (*edit, tc.getPosition()) : Markers::previous (*edit, tc.getPosition());
+
+    if (m == nullptr)
+    {
+        showMessage (next ? "Pas de repère après la tête de lecture."_fr : "Pas de repère avant la tête de lecture."_fr);
+        return;
+    }
+
+    tc.setPosition (Markers::getTime (*m));
+    showMessage ("Repère "_fr + juce::String (Markers::getNumber (*m)) + " : " + Markers::getName (*m));
+}
+
+void MainComponent::nudgeSelectedClips (int direction, bool byGrid)
+{
+    auto clips = ClipEdit::getSelected (selectionManager);
+
+    if (clips.isEmpty() || arrangeView == nullptr)
+        return;
+
+    auto& vs = arrangeView->getViewState();
+    double step = 0.010;
+
+    if (byGrid)
+        step = vs.getGridBeats() * vs.getSecondsPerBeat();
+
+    // Pas avant le début du morceau
+    double earliest = 1.0e9;
+
+    for (auto c : clips)
+        earliest = juce::jmin (earliest, c->getPosition().getStart().inSeconds());
+
+    double delta = step * (double) direction;
+
+    if (earliest + delta < 0.0)
+        delta = -earliest;
+
+    if (std::abs (delta) < 1.0e-6)
+        return;
+
+    edit->getUndoManager().beginNewTransaction ("Décaler les clips"_fr);
+    auto result = ClipEdit::move (*edit, clips, te::TimeDuration::fromSeconds (delta), 0, false);
+    selectionManager.deselectAll();
+
+    for (auto c : result)
+        selectionManager.addToSelection (c);
+
+    const double ms = delta * 1000.0;
+    showMessage ("Décalé de "_fr + (ms > 0 ? "+" : "") + juce::String (ms, byGrid ? 0 : 0) + " ms"
+                   + (byGrid ? " (un pas de grille)." : ". Cmd+Maj+flèches : d'un pas de grille."));
+}
+
+void MainComponent::showShortcutsEditor()
+{
+    Shortcuts::showEditor (commandManager, this);
+}
+
 void MainComponent::normaliseSelectedClips()
 {
     auto clips = ClipEdit::getSelected (selectionManager);
@@ -2227,6 +2300,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     splitAtPlayhead, duplicateClips, copyClips, cutClips, pasteClips, selectAllClips,
                                     toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix, prepareMaster,
                                     showAutomation, toggleAutomationRead,
+                                    addMarker, nextMarker, previousMarker, nudgeLeft, nudgeRight, nudgeLeftGrid, nudgeRightGrid, editShortcuts,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2293,6 +2367,21 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                                   && arrangeView->getViewState().isAutomationOpen (*(arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr))); break;
         case toggleAutomationRead: info.setInfo ("Lire l'automation", "Joue les courbes d'automation de tout le projet (décoché : les réglages restent fixes)"_fr, "Projet", 0);
                                 info.setActive (working); info.setTicked (working && Automation::isReading (*edit)); break;
+        case addMarker:         info.setInfo ("Poser un repère", "Pose un repère à la tête de lecture (on le renomme d'un double-clic dans la règle)"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('m', 0); info.addDefaultKeypress (juce::KeyPress::insertKey, 0); info.setActive (working); break;
+        case nextMarker:        info.setInfo ("Repère suivant", "Va au repère suivant"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('n', shift); info.setActive (working && ! Markers::getAll (*edit).isEmpty()); break;
+        case previousMarker:    info.setInfo ("Repère précédent"_fr, "Va au repère précédent"_fr, "Transport", 0);
+                                info.addDefaultKeypress ('b', shift); info.setActive (working && ! Markers::getAll (*edit).isEmpty()); break;
+        case nudgeLeft:         info.setInfo ("Décaler à gauche (10 ms)"_fr, "Avance les clips sélectionnés de 10 millisecondes"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::leftKey, cmd); info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case nudgeRight:        info.setInfo ("Décaler à droite (10 ms)"_fr, "Retarde les clips sélectionnés de 10 millisecondes"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::rightKey, cmd); info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case nudgeLeftGrid:     info.setInfo ("Décaler à gauche (un pas de grille)"_fr, "Avance les clips sélectionnés d'un pas de la grille"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::leftKey, cmd | shift); info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case nudgeRightGrid:    info.setInfo ("Décaler à droite (un pas de grille)"_fr, "Retarde les clips sélectionnés d'un pas de la grille"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::rightKey, cmd | shift); info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
+        case editShortcuts:     info.setInfo ("Raccourcis clavier...", "Choisir ses propres touches pour chaque commande"_fr, "Studio", 0); break;
         case toggleSnap:        info.setInfo ("Calage sur la grille", "Les clips et les sections se placent sur la grille"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('j', 0); info.setActive (working);
                                 info.setTicked (working && arrangeView != nullptr && arrangeView->getViewState().snapEnabled); break;
@@ -2430,6 +2519,14 @@ bool MainComponent::perform (const InvocationInfo& info)
         case pasteClips:        pasteClipsAtPlayhead(); break;
         case selectAllClips:    selectEveryClip(); break;
         case toggleSnap:        toggleGridSnap(); break;
+        case addMarker:         addMarkerAtPlayhead(); break;
+        case nextMarker:        goToMarker (true); break;
+        case previousMarker:    goToMarker (false); break;
+        case nudgeLeft:         nudgeSelectedClips (-1, false); break;
+        case nudgeRight:        nudgeSelectedClips (1, false); break;
+        case nudgeLeftGrid:     nudgeSelectedClips (-1, true); break;
+        case nudgeRightGrid:    nudgeSelectedClips (1, true); break;
+        case editShortcuts:     showShortcutsEditor(); break;
         case showAutomation:
             if (auto* t = (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr); t != nullptr && arrangeView != nullptr)
             {
@@ -2579,6 +2676,11 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, alignClips);
             m.addCommandItem (cm, reduceBreaths);
             m.addSeparator();
+            m.addCommandItem (cm, nudgeLeft);
+            m.addCommandItem (cm, nudgeRight);
+            m.addCommandItem (cm, nudgeLeftGrid);
+            m.addCommandItem (cm, nudgeRightGrid);
+            m.addSeparator();
             m.addCommandItem (cm, selectAllClips);
             m.addCommandItem (cm, toggleSnap);
             break;
@@ -2593,6 +2695,26 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, loopSelection);
             m.addCommandItem (cm, toggleMetronome);
             m.addCommandItem (cm, countInMenu);
+            m.addSeparator();
+            m.addCommandItem (cm, addMarker);
+            m.addCommandItem (cm, nextMarker);
+            m.addCommandItem (cm, previousMarker);
+
+            if (edit != nullptr && ! Markers::getAll (*edit).isEmpty())
+            {
+                juce::PopupMenu go;
+                auto* e = edit.get();
+
+                for (auto c : Markers::getAll (*edit))
+                {
+                    const auto time = Markers::getTime (*c);
+                    go.addItem (juce::String (Markers::getNumber (*c)) + "  " + Markers::getName (*c) + "  ("
+                                  + EditHelpers::formatBarsBeats (*edit, time).upToLastOccurrenceOf (" . ", false, false) + ")",
+                                [e, time] { e->getTransport().setPosition (time); });
+                }
+
+                m.addSubMenu ("Aller au repère", go);
+            }
             break;
 
         case 3:
@@ -2638,6 +2760,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 5:
             m.addCommandItem (cm, studioSetup);
             m.addCommandItem (cm, showPluginScanner);
+            m.addCommandItem (cm, editShortcuts);
             m.addCommandItem (cm, restartAudio);
             m.addCommandItem (cm, deviceTest);
             break;

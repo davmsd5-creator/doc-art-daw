@@ -79,6 +79,16 @@ namespace CommandIDs
 
         // Automation (V6)
         showAutomation,
-        toggleAutomationRead
+        toggleAutomationRead,
+
+        // Prises et édition (V6, étape 5)
+        addMarker,
+        nextMarker,
+        previousMarker,
+        nudgeLeft,
+        nudgeRight,
+        nudgeLeftGrid,
+        nudgeRightGrid,
+        editShortcuts
     };
 }

@@ -135,6 +135,22 @@ countries: fr be ch lu mc ca
 "Input 123" = "Entrée 123"
 "Output 123" = "Sortie 123"
 "to" = "à"
+"reset to defaults" = "Revenir aux touches d'origine"
+"Reset to defaults" = "Revenir aux touches d'origine"
+"Are you sure you want to reset all the key-mappings to their default state?" = "Remettre toutes les touches comme au départ ?"
+"Reset" = "Remettre"
+"Adds a new key-mapping" = "Ajouter une touche à cette commande"
+"Click to change this key-mapping" = "Clique pour changer ou enlever cette touche"
+"Change this key-mapping" = "Changer cette touche"
+"Remove this key-mapping" = "Enlever cette touche"
+"New key-mapping" = "Nouvelle touche"
+"Please press a key combination now..." = "Appuie maintenant sur la touche (ou la combinaison de touches)..."
+"Key" = "Touche"
+"Currently assigned to \"CMDN\"" = "Déjà utilisée par « CMDN »"
+"Change key-mapping" = "Changer la touche"
+"This key is already assigned to the command \"CMDN\"" = "Cette touche est déjà utilisée par la commande « CMDN »"
+"Do you want to re-assign it to this new command instead?" = "La donner plutôt à cette commande ?"
+"Re-assign" = "La donner à cette commande"
 )FR";
 
     juce::LocalisedStrings::setCurrentMappings (new juce::LocalisedStrings (juce::String::fromUTF8 (french), false));

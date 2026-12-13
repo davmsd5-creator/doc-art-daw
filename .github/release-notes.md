@@ -1,26 +1,28 @@
-## DOC ART STUDIO V6 - étape 4 : l'automatisation (volume, panoramique, effets ; Touch, Latch, Écriture)
+## DOC ART STUDIO V6 - étape 5 : prises et édition (fondus enchaînés, prises récupérables, repères, raccourcis)
 
 La V6 transforme DOC ART STUDIO en studio pro. Chaque étape a sa page ; celle-ci est la plus récente.
 
-### Les couloirs d'automation, sous chaque piste
-- Le bouton **A** d'une piste (ou la touche **A**, ou Projet > Afficher l'automation de la piste) ouvre ses couloirs sous elle. Un petit point sous le A veut dire que la piste a des courbes cachées.
-- Une courbe par couloir : **Volume**, **Panoramique**, ou **n'importe quel réglage d'un effet de la piste** (les 10 effets DOC ART, DOC ART Voix, Justesse, Nettoyage, les effets du moteur, et tes plugins VST3 / AU). Le menu du couloir range les réglages par effet ; **+** ajoute un couloir, **×** le masque (la courbe reste jouée).
-- Sur la courbe : **clic** = un point, **glisser** = le déplacer (calé sur la grille ; Cmd/Ctrl pour s'en libérer), **double-clic** = le supprimer, **clic droit** = taper la valeur exacte (en dB pour le volume), ajouter un point, effacer la courbe. Le point survolé montre sa valeur et sa position (mesure, temps).
-- Le haut et le bas du couloir sont écrits à droite (+6 dB / -inf, D / G...), la valeur du moment est affichée à gauche.
+### De vrais fondus enchaînés entre les passages des prises
+- À chaque raccord du montage entre deux prises différentes, le passage d'avant continue un instant en baissant pendant que le suivant monte (courbes à puissance constante). Avant, deux petits fondus de 8 ms faisaient un petit creux au raccord (mesuré : 17 dB) ; maintenant le niveau reste le même (écart mesuré : moins de 0,1 dB).
+- Le montage ne bouge pas d'un échantillon : les passages gardent exactement leurs limites, le fondu est ajouté par le studio (invisible, refait à chaque changement).
+- Durée réglable par piste (clic droit sur la piste > Fondu enchaîné aux raccords) : 5, 10 (conseillé), 20, 40, 80 ms, ou « court » comme avant.
+- Les sessions des versions d'avant reçoivent leurs fondus enchaînés à l'ouverture.
 
-### Les modes, piste par piste (comme dans les studios pro)
-- **Lecture** : la courbe est jouée, rien ne s'écrit.
-- **Touch** : pendant la lecture, la courbe s'écrit tant que tu tiens le fader ou le bouton ; quand tu lâches, la courbe d'avant revient en douceur (50 ms).
-- **Latch** : la courbe s'écrit dès que tu touches un réglage, et continue avec la dernière valeur jusqu'à l'arrêt.
-- **Écriture** : dès le départ de la lecture, les courbes de la piste sont réécrites ; quand tu lâches, la piste passe en Latch pour ne pas tout effacer au passage suivant.
-- Les faders et panoramiques de la console, et les boutons des fenêtres des effets DOC ART, écrivent pendant la lecture. Un passage écrit s'annule d'un seul **Cmd+Z**.
-- **Projet > Lire l'automation** coupe ou remet toutes les courbes d'un coup (rien n'est effacé).
+### Les prises supprimées se récupèrent
+- Supprimer une prise ou les morceaux non gardés les range dans la piste : clic droit sur la piste > **Récupérer une prise supprimée**, même après avoir fermé et rouvert le projet. La prise revient dans un couloir, sans changer ce qu'on entend ; on choisit ensuite ses passages.
 
-### Le son
-Le volume, le panoramique et les réglages suivent les courbes sans clic, à la lecture comme à l'export. Les courbes, les couloirs affichés et le mode de chaque piste sont enregistrés dans le projet.
+### Les repères
+- **M** (ou Inser) pose un repère à la tête de lecture ; **Maj+N** / **Maj+B** vont au suivant / au précédent ; Transport > Aller au repère.
+- Dans la règle : clic sur un repère pour y aller, glisser pour le déplacer, double-clic pour le renommer, clic droit pour le menu (poser un repère ici, renommer, supprimer). Un trait fin les montre à travers les pistes.
+
+### Décaler finement
+- **Cmd+flèches** : les clips sélectionnés avancent ou reculent de 10 ms ; **Cmd+Maj+flèches** : d'un pas de grille. Chaque décalage s'annule.
+
+### Raccourcis clavier personnalisables
+- **Studio > Raccourcis clavier...** : chaque commande et ses touches, en français ; on ajoute, change ou enlève une touche ; « Revenir aux touches d'origine ». Les choix sont gardés pour la prochaine fois.
 
 ### Tests
-481 tests automatiques, dont 22 pour l'automatisation : points posés, glissés et supprimés à la souris, rendu qui baisse de 20,00 dB exactement sur la courbe et sans clic, panoramique de gauche à droite, sortie de DOC ART EQ automatisée (12,00 dB), projet rouvert avec ses couloirs et ses courbes, Touch (retour à la courbe d'avant), Latch, Écriture (puis Latch), Lecture (rien ne s'écrit), fader de la console et bouton de DOC ART EQ qui écrivent.
+501 tests automatiques, dont 20 pour cette étape : montage exact au raccord, niveau constant au raccord (et creux de 17 dB avec les anciens petits fondus), fondus qui suivent le montage et Annuler, prise supprimée puis récupérée (aussi après réouverture), repères (touche M, Maj+N / Maj+B, glisser et cliquer dans la règle, projet, Annuler), décalage de 10 ms et d'un pas de grille, touches changées gardées puis remises à l'origine, fenêtre des raccourcis en français.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

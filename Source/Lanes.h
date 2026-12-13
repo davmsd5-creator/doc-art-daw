@@ -117,8 +117,37 @@ namespace Lanes
     /** Le morceau qui continue ce clip dans son couloir (même prise, son continu), s'il y en a un. */
     te::Clip* findContinuation (te::AudioTrack&, const te::Clip&, bool after);
 
-    /** Range la piste (recolle les morceaux, petits fondus aux raccords, couloirs) et met le moteur à jour. */
+    /** Range la piste (recolle les morceaux, fondus enchaînés aux raccords, couloirs) et met le moteur à jour. */
     void tidyTrack (te::AudioTrack&);
+
+    //==============================================================================
+    // Les fondus enchaînés aux raccords (V6, étape 5)
+    /** À chaque raccord entre deux passages de prises différentes, le passage d'avant continue un instant
+        en baissant pendant que le suivant monte (courbes à puissance constante : pas de creux, pas de clic).
+        Ce petit bout qui continue est un clip ajouté par le studio (pas une prise) : on ne le voit pas,
+        on ne le sélectionne pas, il est refait à chaque changement du montage. */
+    bool isCrossfadeClip (const te::Clip&);
+
+    /** Durée du fondu enchaîné de la piste (10 ms par défaut ; 0 = petits fondus sans chevauchement). */
+    double getCompFadeSeconds (te::AudioTrack&);
+    void setCompFadeSeconds (te::AudioTrack&, double seconds);
+    juce::Array<double> getCompFadeChoices();
+
+    //==============================================================================
+    // Les prises supprimées (V6, étape 5) : gardées dans le projet pour pouvoir les récupérer
+    struct DeletedTake
+    {
+        int index = 0;              // place dans la corbeille de la piste
+        int take = 0;               // numéro de la prise (0 = un son importé)
+        juce::String name;          // « Prise 3 »
+        te::TimeRange range;        // où elle était
+        juce::String when;          // quand elle a été supprimée
+    };
+
+    juce::Array<DeletedTake> getDeletedTakes (te::AudioTrack&);
+
+    /** Remet une prise supprimée dans un couloir libre (elle n'est pas jouée : on la choisit ensuite). */
+    bool restoreDeletedTake (te::AudioTrack&, int index);
 
     //==============================================================================
     // Enregistrement

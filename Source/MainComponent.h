@@ -134,6 +134,10 @@ private:
     void pasteClipsAtPlayhead();
     void selectEveryClip();
     void toggleGridSnap();
+    void addMarkerAtPlayhead();
+    void goToMarker (bool next);
+    void nudgeSelectedClips (int direction, bool byGrid);
+    void showShortcutsEditor();
     void normaliseSelectedClips();
     void addSectionAtPlayhead();
 

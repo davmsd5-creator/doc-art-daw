@@ -196,7 +196,8 @@ namespace
     int takeHeardAt (te::AudioTrack& t, double seconds)
     {
         for (auto c : t.getClips())
-            if (! c->isMuted() && seconds >= c->getPosition().getStart().inSeconds() && seconds < c->getPosition().getEnd().inSeconds())
+            if (! c->isMuted() && ! Lanes::isCrossfadeClip (*c)
+                 && seconds >= c->getPosition().getStart().inSeconds() && seconds < c->getPosition().getEnd().inSeconds())
                 return Lanes::getTakeNumber (*c);
 
         return -1;
@@ -233,7 +234,7 @@ namespace
     bool engineMatchesComp (te::AudioTrack& t)
     {
         for (auto c : t.getClips())
-            if (c->isMuted() == Lanes::isActive (*c))
+            if (! Lanes::isCrossfadeClip (*c) && c->isMuted() == Lanes::isActive (*c))
                 return false;
 
         return true;
@@ -2170,6 +2171,12 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
         SelfTestKit::addAutomationTests (*this, steps->list,
                                          [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                          [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // V6, étape 5 : prises et édition
+    if (wantGroup ("EditPro"))
+        SelfTestKit::addEditProTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
 
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)

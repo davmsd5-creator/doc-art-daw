@@ -25,7 +25,7 @@ namespace
             return nullptr;
 
         for (auto c : t->getClips())
-            if (! c->isMuted() && std::abs (c->getPosition().getStart().inSeconds() - seconds) < 0.006)
+            if (! c->isMuted() && ! Lanes::isCrossfadeClip (*c) && std::abs (c->getPosition().getStart().inSeconds() - seconds) < 0.006)
                 return c;
 
         return nullptr;
@@ -37,7 +37,7 @@ namespace
 
         if (t != nullptr)
             for (auto c : t->getClips())
-                if (! c->isMuted())
+                if (! c->isMuted() && ! Lanes::isCrossfadeClip (*c))
                     list.add (c);
 
         std::sort (list.begin(), list.end(), [] (te::Clip* a, te::Clip* b)
