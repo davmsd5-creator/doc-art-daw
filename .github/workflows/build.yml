@@ -83,6 +83,13 @@ jobs:
         timeout-minutes: 8
         run: |
           "$APP/Contents/MacOS/DOC ART STUDIO" --selftest "$RUNNER_TEMP/selftest" || true
+          if [ ! -f "$RUNNER_TEMP/selftest/report.txt" ]; then
+            # Le studio s'est arrêté pendant le test : les derniers tests passés et le rapport de plantage de macOS
+            echo "::error title=Test automatique::Le studio s'est arrêté pendant le test (voir les dernières lignes ci-dessous)"
+            tail -n 30 "$RUNNER_TEMP/selftest/report-en-cours.txt" || true
+            for f in ~/Library/Logs/DiagnosticReports/*DOC*; do if [ -e "$f" ]; then echo "== $f"; head -n 160 "$f"; fi; done
+            exit 1
+          fi
           cat "$RUNNER_TEMP/selftest/report.txt"
           grep -q "SELFTEST OK" "$RUNNER_TEMP/selftest/report.txt"
 
@@ -172,7 +179,8 @@ jobs:
         run: |
           mkdir -p dist
           "./DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO" --selftest "$RUNNER_TEMP/selftest" || true
-          cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac-Apple-Silicon.txt" || true
+          cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac-Apple-Silicon.txt" || cp "$RUNNER_TEMP/selftest/report-en-cours.txt" "dist/Test-Mac-Apple-Silicon-arrete.txt" || true
+          for f in ~/Library/Logs/DiagnosticReports/*DOC*; do if [ -e "$f" ]; then cp "$f" "dist/Plantage-Mac-Apple-Silicon.txt"; fi; done
           "./DOC ART STUDIO.app/Contents/MacOS/DOC ART STUDIO" --devicetest "$RUNNER_TEMP/devicetest" || true
           cp "$RUNNER_TEMP/devicetest/report-device.txt" "dist/Test-Mac-Apple-Silicon-carte-son.txt" || true
           # Le diagnostic du menu Studio (session ouverte, test, session rouverte, rapport affiché)

@@ -2702,15 +2702,16 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
             if (edit != nullptr && ! Markers::getAll (*edit).isEmpty())
             {
+                // Sur Mac, la barre de menus garde ses menus : rien n'y tient la session (elle peut être fermée entre-temps)
                 juce::PopupMenu go;
-                auto* e = edit.get();
+                auto sp = juce::Component::SafePointer<MainComponent> (this);
 
                 for (auto c : Markers::getAll (*edit))
                 {
                     const auto time = Markers::getTime (*c);
                     go.addItem (juce::String (Markers::getNumber (*c)) + "  " + Markers::getName (*c) + "  ("
                                   + EditHelpers::formatBarsBeats (*edit, time).upToLastOccurrenceOf (" . ", false, false) + ")",
-                                [e, time] { e->getTransport().setPosition (time); });
+                                [sp, time] { if (sp != nullptr && sp->edit != nullptr) sp->edit->getTransport().setPosition (time); });
                 }
 
                 m.addSubMenu ("Aller au repère", go);
@@ -2738,12 +2739,20 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
             if (auto* t = (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr))
             {
+                // Sur Mac, la barre de menus garde ses menus : ils ne doivent pas tenir la piste (ni la session),
+                // sinon la piste survit à sa session quand on en ouvre une autre (plantage à la réouverture)
                 juce::PopupMenu modes;
-                juce::ReferenceCountedObjectPtr<te::AudioTrack> tp (t);
+                const auto id = t->itemID;
+                auto sp = juce::Component::SafePointer<MainComponent> (this);
                 const auto current = Automation::getMode (*t);
 
                 for (auto mode : Automation::getModes())
-                    modes.addItem (Automation::getModeName (mode), true, mode == current, [tp, mode] { Automation::setMode (*tp, mode); });
+                    modes.addItem (Automation::getModeName (mode), true, mode == current, [sp, id, mode]
+                    {
+                        if (sp != nullptr && sp->edit != nullptr)
+                            if (auto* track = te::findAudioTrackForID (*sp->edit, id))
+                                Automation::setMode (*track, mode);
+                    });
 
                 m.addSubMenu ("Mode d'automation de « "_fr + t->getName() + " »", modes);
             }

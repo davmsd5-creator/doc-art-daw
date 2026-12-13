@@ -61,14 +61,23 @@ namespace
     {
         juce::StringArray lines;
         bool ok = true;
+        juce::File progressFile;   // écrit au fur et à mesure : si le studio s'arrête, on sait où
 
         void check (bool condition, const juce::String& what)
         {
-            lines.add ((condition ? "[OK]    " : "[ECHEC] ") + what);
+            add ((condition ? "[OK]    " : "[ECHEC] ") + what);
             ok = ok && condition;
         }
 
-        void info (const juce::String& what)    { lines.add ("        " + what); }
+        void info (const juce::String& what)    { add ("        " + what); }
+
+        void add (const juce::String& line)
+        {
+            lines.add (line);
+
+            if (progressFile != juce::File())
+                progressFile.appendText (line + "\n", false, false, "\n");
+        }
     };
 
     bool saveSnapshot (juce::Component& c, const juce::File& file)
@@ -444,6 +453,9 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
 
     selfTestMode = true;
     auto report = std::make_shared<Report>();
+    outDir.createDirectory();
+    report->progressFile = outDir.getChildFile ("report-en-cours.txt");
+    report->progressFile.replaceWithText ({});
     report->info ("DOC ART STUDIO " JUCE_APPLICATION_VERSION_STRING " - " + VocalSession::getStageText()
                     + " - " + juce::SystemStats::getOperatingSystemName());
 
