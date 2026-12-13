@@ -1,34 +1,18 @@
-## DOC ART STUDIO - studio voix - V5 « Outils intelligents », étape 3 : le master pour le streaming
+## DOC ART STUDIO V6 - étape 1 : l'architecture des effets et DOC ART EQ
 
-C'est la dernière étape du plan : DOC ART STUDIO va maintenant de l'enregistrement de ta voix jusqu'au master prêt pour Spotify, YouTube, Deezer et Apple Music.
+La V6 transforme DOC ART STUDIO en studio pro. Cette page est mise à jour à chaque étape de la V6.
 
-### Projet > Préparer le master pour le streaming
-1. Le studio rend ton morceau tel quel et le **mesure comme les plateformes** : la loudness en **LUFS** (norme ITU-R BS.1770, celle de Spotify et YouTube), la **crête réelle** en dBTP (les crêtes entre les échantillons, celles qui saturent après la conversion en MP3 ou AAC) et la plage de loudness.
-2. Il essaie l'effet **DOC ART Master** avec plusieurs réglages de Gain jusqu'à tomber sur **-14 LUFS**, avec une crête réelle sous **-1 dBTP** (le conseil de Spotify).
-3. Il met DOC ART Master à la fin des effets du Master avec le bon Gain, remet le fader du Master à 0 dB (il agit après), puis **vérifie sur un vrai rendu** : les chiffres affichés sont ceux du vrai résultat.
-4. La fenêtre montre **avant / après** et explique tout, comme une formation : ce que veut dire LUFS, pourquoi -14, la crête réelle, ce que fait chaque réglage, et quoi écouter ensuite.
-5. **Exporter le master** : WAV 24 bits, 44,1 kHz, dans le dossier Exports de ta session (« Ma session - master.wav »), avec ses chiffres vérifiés.
+### Étape 1 : une base commune pour tous les effets DOC ART
+- Chaque nouvel effet DOC ART a la **même fenêtre** : son nom, le menu **Réglages** (réglages d'usine et « mes réglages »), le bouton **ACTIF / CONTOURNÉ** pour comparer avec et sans, un gain d'**Entrée** et de **Sortie** avec leurs vumètres.
+- Tous les boutons sont **automatisables** et **enregistrés dans le projet**. Glisser = régler, **Maj** = réglage fin, **double-clic** = valeur par défaut, molette, clic droit = menu.
+- Les réglages **glissent** (20 ms) : pas de clic quand on tourne un bouton pendant la lecture.
+- Console > case d'effet > **Effets intégrés** : rangés par catégorie (EQ, Dynamique, Espace, Couleur, Stéréo, Voix, Restauration, Master). Les effets simples du moteur restent là pour les anciens projets.
 
-Rien ne change dans ta session pendant le calcul. À la fin, **Cmd+Z remet tout** comme avant (une seule action).
-
-### L'effet DOC ART Master (console, F3, case d'effet du Master)
-- **Gain** : le volume qui entre (c'est lui que « Préparer le master » règle).
-- **Coupe-bas**, **Grave**, **Air** : le ton, en douceur (infra-basses, chaleur vers 100 Hz, brillance vers 10 kHz).
-- **Colle** : un compresseur lent qui soude la voix et le beat.
-- **Plafond** : le limiteur à crête réelle (il regarde 2 ms en avance) ; -1 dBTP par défaut.
-- Vumètres : loudness **intégrée** (tout le morceau, depuis le début de la lecture), **court terme** (3 s), **momentanée**, crête réelle, et ce que font le limiteur et la colle.
-- Réglages tout prêts : Streaming naturel, Afro / kizomba (chaud), Voix devant (brillant), Doux (garde les nuances), Serré (plus de punch), Neutre.
-
-### Corrigé
-- Quelques textes avec des accents s'affichaient mal (menu « Mes réglages », bulle d'aide des couleurs, quelques messages) : réparé.
-- Exporter (Cmd+E) : avec DOC ART Master allumé, « Normaliser le mix » est éteint (c'est le master qui règle le volume).
-
-### Toute la V5
-- **Étape 1** : le tempo et la tonalité du beat trouvés tout seuls à l'import.
-- **Étape 2** : Projet > Proposer un mix des voix (volumes, place, effets, envois, expliqués).
-- **Étape 3** : le master pour le streaming.
-
-Et tout ce qu'il y avait avant : la V1 (enregistrer, prises, pistes, éditer, console, exporter), la V2 (DOC ART Voix, DOC ART Justesse, mes réglages), la V3 (Accorder : notes, retouches, harmonies, MIDI) et la V4 (aligner, respirations, DOC ART Nettoyage).
+### DOC ART EQ (catégorie EQ)
+- **8 bandes** : coupe-bas et coupe-haut (6, 12, 18, 24, 36 ou 48 dB/oct), grave et aigu (plateau ou cloche), 4 cloches (bas-médium, médium, haut-médium, présence).
+- Sur la courbe : **glisser une poignée** (fréquence et gain), **molette** = largeur (Q) ou pente, **double-clic** sur une poignée = allumer / éteindre, **double-clic dans le vide** = ajouter une bande à cet endroit.
+- **Analyseur de spectre** après l'EQ, avant l'EQ, ou éteint.
+- Réglages d'usine : Neutre, Voix : nettoyer le bas, Voix : présence et air, Voix : moins nasale, Voix douce (kizomba, zouk), Beat : de la place pour la voix, Téléphone, Bus : air et clarté.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

@@ -59,6 +59,9 @@ namespace SelfTestKit
     /** V5, étape 3 : le master pour le streaming. */
     void addMasterTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** V6 : les effets DOC ART (architecture commune, puis chaque effet). */
+    void addFxTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

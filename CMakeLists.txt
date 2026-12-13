@@ -83,6 +83,11 @@ set(DOCART_SOURCES
     Source/Loudness.cpp
     Source/Master.cpp
     Source/AutoMaster.cpp
+    Source/Fx/FxCore.cpp
+    Source/Fx/FxUi.cpp
+    Source/Fx/FxPlugin.cpp
+    Source/Fx/FxEffects.cpp
+    Source/Fx/FxEq.cpp
     Source/SelfTest.cpp
     Source/SelfTestEdit.cpp
     Source/SelfTestMixer.cpp
@@ -95,7 +100,8 @@ set(DOCART_SOURCES
     Source/SelfTestDenoise.cpp
     Source/SelfTestBeat.cpp
     Source/SelfTestMix.cpp
-    Source/SelfTestMaster.cpp)
+    Source/SelfTestMaster.cpp
+    Source/SelfTestFx.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

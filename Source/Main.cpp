@@ -4,6 +4,7 @@
 // =============================================================================
 
 #include "MainComponent.h"
+#include "Fx/FxEffects.h"
 
 //==============================================================================
 class MainWindow  : public juce::DocumentWindow
@@ -136,6 +137,7 @@ public:
         engine->getPluginManager().createBuiltInType<PitchCorrectPlugin>();
         engine->getPluginManager().createBuiltInType<DenoisePlugin>();
         engine->getPluginManager().createBuiltInType<MasterPlugin>();
+        Fx::registerNativePlugins (*engine);
 
         commandManager = std::make_unique<juce::ApplicationCommandManager>();
         AppCommands::manager = commandManager.get();

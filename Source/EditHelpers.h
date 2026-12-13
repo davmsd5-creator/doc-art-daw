@@ -5,6 +5,7 @@
 #include "PitchCorrect.h"
 #include "Denoise.h"
 #include "Master.h"
+#include "Fx/FxPlugin.h"
 
 //==============================================================================
 // Petites fonctions utiles pour travailler sur le projet (pistes, entrées, clips, plugins...)
@@ -617,25 +618,40 @@ namespace EditHelpers
     /** Les effets propres au moteur, avec leur nom en français. */
     struct BuiltInEffect
     {
-        juce::String xmlType, displayName;
+        juce::String xmlType, displayName, category;
     };
+
+    /** Les catégories du menu des effets intégrés, dans l'ordre. */
+    inline juce::StringArray getEffectCategories()
+    {
+        return { "EQ", "Dynamique", "Espace", "Couleur", "Stéréo"_fr, "Voix", "Restauration", "Master", "Effets simples du moteur" };
+    }
 
     inline std::vector<BuiltInEffect> getBuiltInEffects()
     {
-        return {
-            { VoiceChainPlugin::xmlTypeName,     "DOC ART Voix (la chaîne voix)"_fr },
-            { PitchCorrectPlugin::xmlTypeName,   "DOC ART Justesse (correction en direct)" },
-            { DenoisePlugin::xmlTypeName,        "DOC ART Nettoyage (bruit de fond)" },
-            { MasterPlugin::xmlTypeName,         "DOC ART Master (pour le Master : -14 LUFS)" },
-            { te::EqualiserPlugin::xmlTypeName,  "Égaliseur 4 bandes"_fr },
-            { te::CompressorPlugin::xmlTypeName, "Compresseur" },
-            { te::ReverbPlugin::xmlTypeName,     "Réverbération"_fr },
-            { te::DelayPlugin::xmlTypeName,      "Delay (écho)"_fr },
-            { te::ChorusPlugin::xmlTypeName,     "Chorus" },
-            { te::PhaserPlugin::xmlTypeName,     "Phaser" },
-            { te::LowPassPlugin::xmlTypeName,    "Filtre passe-bas / passe-haut" },
-            { te::PitchShiftPlugin::xmlTypeName, "Changement de hauteur" },
+        std::vector<BuiltInEffect> list;
+
+        // Les effets DOC ART de la V6 (architecture commune)
+        for (auto& fx : Fx::getNativeEffects())
+            list.push_back ({ fx.xmlType, fx.displayName, fx.category });
+
+        const std::vector<BuiltInEffect> others {
+            { VoiceChainPlugin::xmlTypeName,     "DOC ART Voix (la chaîne voix)"_fr, "Voix" },
+            { PitchCorrectPlugin::xmlTypeName,   "DOC ART Justesse (correction en direct)", "Voix" },
+            { DenoisePlugin::xmlTypeName,        "DOC ART Nettoyage (bruit de fond)", "Restauration" },
+            { MasterPlugin::xmlTypeName,         "DOC ART Master (pour le Master : -14 LUFS)", "Master" },
+            { te::EqualiserPlugin::xmlTypeName,  "Égaliseur 4 bandes"_fr, "Effets simples du moteur" },
+            { te::CompressorPlugin::xmlTypeName, "Compresseur", "Effets simples du moteur" },
+            { te::ReverbPlugin::xmlTypeName,     "Réverbération"_fr, "Effets simples du moteur" },
+            { te::DelayPlugin::xmlTypeName,      "Delay (écho)"_fr, "Effets simples du moteur" },
+            { te::ChorusPlugin::xmlTypeName,     "Chorus", "Effets simples du moteur" },
+            { te::PhaserPlugin::xmlTypeName,     "Phaser", "Effets simples du moteur" },
+            { te::LowPassPlugin::xmlTypeName,    "Filtre passe-bas / passe-haut", "Effets simples du moteur" },
+            { te::PitchShiftPlugin::xmlTypeName, "Changement de hauteur", "Effets simples du moteur" },
         };
+
+        list.insert (list.end(), others.begin(), others.end());
+        return list;
     }
 
     /** Nom affiché d'un plugin : en français pour les effets intégrés. */
@@ -704,20 +720,40 @@ namespace EditHelpers
                                       std::function<void (std::function<te::Plugin::Ptr (te::Edit&)>)> onChosen,
                                       std::function<void()> onScanRequested)
     {
-        juce::PopupMenu builtIn;
+        juce::PopupMenu builtIn, simple;
+        const auto effects = getBuiltInEffects();
 
-        for (auto& fx : getBuiltInEffects())
+        // Rangés par catégorie ; les effets simples du moteur (anciens projets) à part, en dessous
+        for (auto& category : getEffectCategories())
         {
-            auto type = fx.xmlType;
-            builtIn.addItem (fx.displayName, [onChosen, type]
+            const bool engineOnes = category == "Effets simples du moteur";
+            auto& target = engineOnes ? simple : builtIn;
+            bool header = false;
+
+            for (auto& fx : effects)
             {
-                onChosen ([type] (te::Edit& edit) -> te::Plugin::Ptr
+                if (fx.category != category)
+                    continue;
+
+                if (! header && ! engineOnes)
                 {
-                    return edit.getPluginCache().createNewPlugin (type, {});
+                    target.addSectionHeader (category);
+                    header = true;
+                }
+
+                auto type = fx.xmlType;
+                target.addItem (fx.displayName, [onChosen, type]
+                {
+                    onChosen ([type] (te::Edit& edit) -> te::Plugin::Ptr
+                    {
+                        return edit.getPluginCache().createNewPlugin (type, {});
+                    });
                 });
-            });
+            }
         }
 
+        builtIn.addSeparator();
+        builtIn.addSubMenu ("Effets simples du moteur", simple);
         menu.addSubMenu ("Effets intégrés"_fr, builtIn);
         menu.addSeparator();
 

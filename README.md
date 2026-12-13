@@ -1,7 +1,7 @@
 # DOC ART STUDIO - le studio voix
 
 Un logiciel de studio pensé pour la voix, inspiré de Cubase Pro : on importe son beat, on enregistre sa voix,
-on choisit ses meilleures prises, on mixe et on exporte. Pas de MIDI ni d'instruments : tout est fait pour le chant.
+on choisit ses meilleures prises, on mixe et on exporte. Pas de MIDI ni d'instruments pour l'instant : tout est fait pour l'audio et le chant.
 
 Pour Mac (Apple Silicon et Intel) et Windows. Logiciel libre (GPL v3), moteur audio Tracktion Engine + JUCE.
 
@@ -45,7 +45,18 @@ La page de l'étape en cours : **Releases** (à droite sur GitHub), puis `DOC-AR
 2. **Le mix des voix proposé** *(terminée)* : Projet > Proposer un mix des voix : chaque piste de voix est écoutée (son niveau quand elle chante, son bruit de fond dans les silences) et réglée par rapport au beat : le lead 2 dB sous le beat, la doublure 6 dB sous le lead, les backs 8 dB, les chœurs 9 dB, les ad-libs 4 dB ; doublures, backs, chœurs et ad-libs écartés à gauche et à droite ; DOC ART Voix avec le réglage du rôle (Lead douce si le beat est lent, Lead afro sinon, Chœurs, Ad-libs) ; DOC ART Nettoyage quand le bruit de fond s'entend ; plus de reverb sur les chœurs, plus de delay sur les ad-libs. La fenêtre explique chaque choix, voix par voix ; rien ne change avant « Appliquer ce mix », et Cmd+Z remet tout.
 3. **Le master pour le streaming** *(terminée)* : Projet > Préparer le master pour le streaming : le morceau est rendu, mesuré comme le font les plateformes (loudness en LUFS selon la norme ITU-R BS.1770, crête réelle en dBTP, plage de loudness), puis l'effet « DOC ART Master » (gain, coupe-bas, grave, air, colle, limiteur à crête réelle) est réglé tout seul pour -14 LUFS avec une crête réelle sous -1 dBTP ; le résultat est vérifié sur un vrai rendu, chaque chiffre est expliqué comme dans une formation, et « Exporter le master » le sort en WAV 24 bits, 44,1 kHz. Dans la console, DOC ART Master montre la loudness en direct (momentanée, court terme, intégrée) ; Cmd+Z pour tout remettre.
 
-Le plan est terminé : V1 à V5, de l'enregistrement au master.
+**V6 - Studio pro** (audit de départ : [docs/AUDIT-V5.md](docs/AUDIT-V5.md)), en 10 étapes :
+
+1. **L'architecture des effets et DOC ART EQ** *(terminée)* : tous les nouveaux effets DOC ART partagent la même base (paramètres automatisables enregistrés dans le projet, réglages d'usine et « mes réglages », contournement ACTIF / CONTOURNÉ, Entrée et Sortie avec vumètres, réglages qui glissent sans clic) et la même fenêtre ; le menu des effets intégrés est rangé par catégorie. **DOC ART EQ** : 8 bandes (coupe-bas et coupe-haut de 6 à 48 dB/oct, grave et aigu en plateau ou en cloche, 4 cloches), poignées à glisser sur la courbe, analyseur de spectre avant ou après l'EQ.
+2. **La dynamique** *(à venir)* : compresseur, gate / expander, de-esser, transient shaper, limiteur / maximiseur.
+3. **L'espace et la couleur** *(à venir)* : reverb à espaces, delay synchronisé au tempo, saturation / exciter, stereo imager avec analyse de phase.
+4. **L'automatisation** *(à venir)* : volume, panoramique et paramètres d'effets, courbes sur la timeline, modes Read, Write, Touch, Latch.
+5. **Prises et édition** *(à venir)* : fondus aux raccords des prises, restaurer une prise, marqueurs, raccourcis personnalisables.
+6. **Plugins externes** *(à venir)* : catégories, chaînes d'effets, plugins manquants, réglages.
+7. **Projet** *(à venir)* : sauvegarde automatique, récupération après incident, historique, fichiers manquants.
+8. **Export pro** *(à venir)* : groupes et bus, formats, fréquences, dither.
+9. **Moteur** *(à venir)* : charge processeur, décrochages, test de charge.
+10. **Les effets DOC ART en VST3 / AU** *(à venir)* : pour les utiliser dans d'autres logiciels.
 
 ## Fabriquer soi-même
 

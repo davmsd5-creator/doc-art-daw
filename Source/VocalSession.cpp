@@ -5,12 +5,12 @@ namespace VocalSession
 
 juce::String getStageText()
 {
-    return "V5 - Outils intelligents : le beat écouté, le mix des voix, le master"_fr;
+    return "V6 - Studio pro : les effets DOC ART"_fr;
 }
 
 juce::String getStageCaption()
 {
-    return "V5 - OUTILS INTELLIGENTS"_fr;
+    return "V6 - STUDIO PRO"_fr;
 }
 
 //==============================================================================

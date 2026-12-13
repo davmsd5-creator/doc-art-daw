@@ -114,6 +114,8 @@ jobs:
           cp "$RUNNER_TEMP/selftest/capture-mix.png" "dist/Apercu-Proposer-un-mix-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-master.png" "dist/Apercu-Master-pour-le-streaming-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-master-effet.png" "dist/Apercu-DOC-ART-Master-Mac.png" || true
+          # Les fenêtres des effets DOC ART de la V6 (toutes, sans changer ce fichier à chaque effet)
+          for f in "$RUNNER_TEMP"/selftest/capture-fx-*.png; do if [ -e "$f" ]; then cp "$f" "dist/Apercu-$(basename "$f" .png | sed 's/^capture-//')-Mac.png"; fi; done
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
           ls -la dist
 
