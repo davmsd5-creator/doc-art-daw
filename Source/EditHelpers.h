@@ -6,6 +6,7 @@
 #include "Denoise.h"
 #include "Master.h"
 #include "Fx/FxPlugin.h"
+#include "Waveform.h"
 
 //==============================================================================
 // Petites fonctions utiles pour travailler sur le projet (pistes, entrées, clips, plugins...)
@@ -27,6 +28,30 @@ namespace EditHelpers
             c = Theme::trackColour (juce::jmax (0, getTracks (t.edit).indexOf (dynamic_cast<te::AudioTrack*> (&t))));
 
         return c;
+    }
+
+    //==============================================================================
+    // La couleur des formes d'onde d'une piste (correction B) : bleu par défaut, ou celle qu'on a choisie
+    inline const juce::Identifier waveColourID ("docartWaveColour");
+
+    inline juce::Colour getWaveColour (te::Track& t)
+    {
+        const auto v = t.state.getProperty (waveColourID).toString();
+
+        if (v.isEmpty())
+            return Waveform::defaultColour();
+
+        if (v == "track")
+            return getTrackColour (t).brighter (0.35f);
+
+        return juce::Colour::fromString (v);
+    }
+
+    /** "" : bleu (par défaut) ; "track" : la couleur de la piste ; sinon une couleur (texte ARGB). Annulable. */
+    inline void setWaveColour (te::Track& t, const juce::String& value)
+    {
+        t.edit.getUndoManager().beginNewTransaction ("Couleur des formes d'onde");
+        t.state.setProperty (waveColourID, value, &t.edit.getUndoManager());
     }
 
     inline te::AudioTrack* addAudioTrack (te::Edit& edit, te::SelectionManager* sm, const juce::String& name = {})
@@ -636,10 +661,10 @@ namespace EditHelpers
             list.push_back ({ fx.xmlType, fx.displayName, fx.category });
 
         const std::vector<BuiltInEffect> others {
-            { VoiceChainPlugin::xmlTypeName,     "DOC ART Voix (la chaîne voix)"_fr, "Voix" },
-            { PitchCorrectPlugin::xmlTypeName,   "DOC ART Justesse (correction en direct)", "Voix" },
-            { DenoisePlugin::xmlTypeName,        "DOC ART Nettoyage (bruit de fond)", "Restauration" },
-            { MasterPlugin::xmlTypeName,         "DOC ART Master (pour le Master : -14 LUFS)", "Master" },
+            { VoiceChainPlugin::xmlTypeName,     "Voix (la chaîne voix)"_fr, "Voix" },
+            { PitchCorrectPlugin::xmlTypeName,   "Justesse (correction en direct)", "Voix" },
+            { DenoisePlugin::xmlTypeName,        "Nettoyage (bruit de fond)", "Restauration" },
+            { MasterPlugin::xmlTypeName,         "Master (pour le Master : -14 LUFS)", "Master" },
             { te::EqualiserPlugin::xmlTypeName,  "Égaliseur 4 bandes"_fr, "Effets simples du moteur" },
             { te::CompressorPlugin::xmlTypeName, "Compresseur", "Effets simples du moteur" },
             { te::ReverbPlugin::xmlTypeName,     "Réverbération"_fr, "Effets simples du moteur" },

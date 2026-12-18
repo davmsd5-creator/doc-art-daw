@@ -103,6 +103,43 @@ namespace Tuning
     /** Fabrique le fichier accordé : tout le fichier d'origine, avec les notes corrigées. */
     bool render (const Analysis&, const std::vector<Note>&, const juce::File& dest, float glideMs = defaultGlideMs);
 
+    /** Rend seulement un passage, sans rien écrire (pour entendre une note avant d'appliquer) :
+        `out` reçoit le son corrigé de [from, to] (secondes dans le fichier d'origine). */
+    bool renderPassage (const Analysis&, const std::vector<Note>&, double from, double to, float glideMs,
+                        juce::AudioBuffer<float>& out, double& sampleRate);
+
+    /** Le même passage, tel qu'il a été chanté (pour comparer à l'origine). */
+    bool readPassage (const Analysis&, double from, double to, juce::AudioBuffer<float>& out, double& sampleRate);
+
+    /** L'écoute des notes dans « Accorder » : un petit lecteur branché sur la carte son, à côté du transport.
+        Il joue un passage (une fois, ou en boucle pendant qu'on glisse une note) ; un nouveau passage peut prendre
+        la place du précédent sans repartir du début (la note qu'on monte ou descend s'entend changer en direct). */
+    class Audition  : private juce::AudioIODeviceCallback
+    {
+    public:
+        explicit Audition (juce::AudioDeviceManager&);
+        ~Audition() override;
+
+        void play (juce::AudioBuffer<float>, double sampleRate, bool loop, bool keepPosition, float gain = 1.0f);
+        void stop();
+        bool isPlaying() const;
+        int getNumPlays() const                                         { return plays; }
+        std::shared_ptr<const juce::AudioBuffer<float>> getCurrent() const;
+
+    private:
+        void audioDeviceIOCallbackWithContext (const float* const*, int, float* const*, int, int,
+                                               const juce::AudioIODeviceCallbackContext&) override;
+        void audioDeviceAboutToStart (juce::AudioIODevice*) override;
+        void audioDeviceStopped() override {}
+
+        juce::AudioDeviceManager& deviceManager;
+        mutable juce::SpinLock lock;
+        std::shared_ptr<const juce::AudioBuffer<float>> current;
+        double sourceRate = 48000.0, deviceRate = 48000.0, position = 0.0;
+        bool loop = false, playing = false;
+        std::atomic<int> plays { 0 };
+    };
+
     /** Rend la version accordée et la fait jouer par le clip (sans aucune correction : la prise d'origine). */
     bool applyToClip (te::WaveAudioClip&, const Analysis&, const std::vector<Note>&, float glideMs = defaultGlideMs);
 
@@ -186,9 +223,30 @@ public:
     bool apply();
     bool revert();
     void listen();
+
+    // L'écoute sans appliquer (le petit lecteur à côté du transport)
+    /** Joue les notes choisies (ou `indices`) telles qu'elles sont réglées, ou d'origine si on compare (N). */
+    bool auditionNotes (const juce::Array<int>& indices, bool loop = false);
+    void stopAudition();
+    /** Comparer à l'origine (O) : l'écoute joue la prise telle qu'elle a été chantée, sans changer de place. */
+    void setCompareOriginal (bool);
+    bool isComparingOriginal() const                { return compareOriginal; }
+    void setLiveAudition (bool shouldHear)          { liveAudition = shouldHear; updateButtons(); }
+    bool isLiveAudition() const                     { return liveAudition; }
+    Tuning::Audition* getAudition() const           { return audition.get(); }
+    int getAuditionRequests() const                 { return auditionRequests; }
+
+    // Le transport, sans quitter la fenêtre
+    void togglePlay();
+    void goToStart();
+    void setLoopOnSelection (bool);
     te::AudioTrack* createHarmony (Tuning::Interval);
     bool exportMidiTo (const juce::File&);
 
+    juce::TextButton& getPlayButton()               { return playButton; }
+    juce::TextButton& getLoopButton()               { return loopButton; }
+    juce::TextButton& getCompareButton()            { return compareButton; }
+    juce::TextButton& getNoteListenButton()         { return noteListenButton; }
     juce::Slider& getAmountSlider()                 { return amountSlider; }
     juce::Slider& getStraightenSlider()             { return straightenSlider; }
     juce::Slider& getGainSlider()                   { return gainSlider; }
@@ -220,6 +278,8 @@ private:
     double editTimeToFileTime (double editTime) const;
     int noteAt (juce::Point<float>) const;
     juce::Array<int> getTargets() const;        // la sélection, sinon toutes les notes
+    void requestAudition (double from, double to, bool loop, bool keepPosition);
+    std::pair<double, double> getPassage (const juce::Array<int>& indices) const;
 
     te::Clip::Ptr clip;
     Tuning::Region region;
@@ -245,7 +305,9 @@ private:
     float lastPlayheadX = -1.0f;
 
     juce::TextButton quantiseButton, resetButton, splitButton, glueButton, harmonyButton, midiButton,
-                     revertButton, listenButton, applyButton;
+                     revertButton, listenButton, applyButton,
+                     startButton, playButton, loopButton, noteListenButton, compareButton, liveButton;
+    juce::Label timeLabel;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Slider amountSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  straightenSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
@@ -253,4 +315,14 @@ private:
                  glideSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label amountLabel, straightenLabel, gainLabel, glideLabel, statusLabel;
     juce::ScrollBar scrollBar { false };
+
+    // L'écoute : le lecteur, puis le fil qui rend les passages (arrêté en premier à la fermeture)
+    std::unique_ptr<Tuning::Audition> audition;
+    juce::ThreadPool auditionPool { 1 };
+    std::atomic<int> auditionGeneration { 0 };
+    int auditionRequests = 0;
+    bool compareOriginal = false, liveAudition = true, dragAuditioning = false;
+    float lastAuditionTarget = 0.0f;
+    double lastFrom = 0.0, lastTo = 0.0;
+    bool lastLoop = false;
 };

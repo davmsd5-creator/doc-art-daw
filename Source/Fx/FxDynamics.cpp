@@ -534,7 +534,7 @@ const Descriptor& compDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartComp";
-        d.name = "DOC ART Compresseur";
+        d.name = "Compresseur";
         d.shortName = "Comp";
         d.menuHint = "compresseur, parallèle possible"_fr;
         d.category = "Dynamique";
@@ -611,7 +611,7 @@ const Descriptor& gateDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartGate";
-        d.name = "DOC ART Gate";
+        d.name = "Gate";
         d.shortName = "Gate";
         d.menuHint = "gate / expander"_fr;
         d.category = "Dynamique";
@@ -676,7 +676,7 @@ const Descriptor& deEsserDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartDeEsser";
-        d.name = "DOC ART De-Esser";
+        d.name = "De-Esser";
         d.shortName = "De-Esser";
         d.menuHint = "baisse les « s » trop forts"_fr;
         d.category = "Dynamique";
@@ -730,7 +730,7 @@ const Descriptor& transientDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartTransient";
-        d.name = "DOC ART Transient";
+        d.name = "Transient";
         d.shortName = "Transient";
         d.menuHint = "attaque et maintien";
         d.category = "Dynamique";
@@ -777,7 +777,7 @@ const Descriptor& limiterDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartLimiter";
-        d.name = "DOC ART Limiteur";
+        d.name = "Limiteur";
         d.shortName = "Limiteur";
         d.menuHint = "limiteur / maximiseur à crête réelle"_fr;
         d.category = "Dynamique";

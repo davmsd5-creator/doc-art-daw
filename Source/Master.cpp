@@ -512,7 +512,7 @@ namespace
             auto header = getLocalBounds().removeFromTop (44);
             g.setColour (Theme::gold);
             g.setFont (Theme::font (17.0f, true));
-            g.drawText ("DOC ART Master", header.reduced (16, 0), juce::Justification::centredLeft, false);
+            g.drawText (MasterPlugin::getPluginName(), header.reduced (16, 0), juce::Justification::centredLeft, false);
             g.setColour (Theme::textDim);
             g.setFont (Theme::font (11.5f));
             g.drawText ("le master pour le streaming : -14 LUFS, crête sous -1 dBTP"_fr, header.reduced (16, 0).withTrimmedLeft (152),

@@ -198,11 +198,11 @@ void MainComponent::showNoteEditor (te::Clip& c)
 
     if (auto* dw = o.launchAsync())
     {
-        dw->setResizeLimits (760, 460, 4000, 3000);
+        dw->setResizeLimits (800, 500, 4000, 3000);
         editor->grabKeyboardFocus();
     }
 
-    showMessage ("Accorder : glisse les notes, « Caler sur la gamme », puis « Appliquer à la prise ». La prise d'origine est gardée."_fr);
+    showMessage ("Accorder : glisse les notes (tu les entends bouger), N pour écouter, O pour comparer à l'origine, puis « Appliquer à la prise ». La prise d'origine est gardée."_fr);
 }
 
 void MainComponent::closeNoteEditor (bool applyChanges)
@@ -2749,6 +2749,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
                                     trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
+                                    waveZoomIn, waveZoomOut, waveZoomReset,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2801,7 +2802,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
                                 info.setActive (working && ! EditHelpers::getSelectedClips (selectionManager).isEmpty()); break;
 
-        case splitAtPlayhead:   info.setInfo ("Scinder au curseur", "Scinde les clips sélectionnés (ou ceux de la piste) à la tête de lecture"_fr, "Édition"_fr, 0);
+        case splitAtPlayhead:   info.setInfo ("Scinder au curseur", "Scinde les clips sélectionnés (ou ceux de la piste) à la tête de lecture"_fr, "Audio", 0);
                                 info.addDefaultKeypress ('x', juce::ModifierKeys::altModifier); info.setActive (working); break;
         case duplicateClips:    info.setInfo ("Dupliquer", "Duplique les clips sélectionnés juste après eux"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('d', cmd);
@@ -2840,17 +2841,17 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case toggleSnap:        info.setInfo ("Calage sur la grille", "Les clips et les sections se placent sur la grille"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('j', 0); info.setActive (working);
                                 info.setTicked (working && arrangeView != nullptr && arrangeView->getViewState().snapEnabled); break;
-        case normaliseClips:    info.setInfo ("Normaliser les clips", "Règle le volume des clips sélectionnés pour que leur crête arrive à -1 dB"_fr, "Édition"_fr, 0);
+        case normaliseClips:    info.setInfo ("Normaliser les clips", "Règle le volume des clips sélectionnés pour que leur crête arrive à -1 dB"_fr, "Audio", 0);
                                 info.setActive (working && ! ClipEdit::getSelected (selectionManager).isEmpty()); break;
         case addSection:        info.setInfo ("Ajouter une section", "Ajoute une section (couplet, refrain...) à la tête de lecture"_fr, "Projet", 0);
                                 info.setActive (working); break;
-        case tuneClip:          info.setInfo ("Accorder la prise...", "Éditeur de notes du clip choisi (façon VariAudio) : corriger la justesse note par note"_fr, "Édition"_fr, 0);
+        case tuneClip:          info.setInfo ("Accorder la prise...", "Éditeur de notes du clip choisi (façon VariAudio) : corriger la justesse note par note"_fr, "Audio", 0);
                                 info.addDefaultKeypress ('a', juce::ModifierKeys::altModifier); info.setActive (working); break;
-        case alignClips:        info.setInfo ("Aligner sur le lead", "Cale les clips choisis (doublures, chœurs, backs) sur le lead, comme VocAlign"_fr, "Édition"_fr, 0);
+        case alignClips:        info.setInfo ("Aligner sur le lead", "Cale les clips choisis (doublures, chœurs, backs) sur le lead, comme VocAlign"_fr, "Audio", 0);
                                 info.addDefaultKeypress ('l', juce::ModifierKeys::altModifier); info.setActive (working); break;
-        case reduceBreaths:     info.setInfo ("Baisser les respirations", "Trouve les respirations des clips choisis et les baisse de 12 dB"_fr, "Édition"_fr, 0);
+        case reduceBreaths:     info.setInfo ("Baisser les respirations", "Trouve les respirations des clips choisis et les baisse de 12 dB"_fr, "Audio", 0);
                                 info.addDefaultKeypress ('b', juce::ModifierKeys::altModifier); info.setActive (working); break;
-        case cutSilences:       info.setInfo ("Couper les silences...", "Enlève les silences entre les phrases des clips choisis, avec aperçu avant d'appliquer"_fr, "Édition"_fr, 0);
+        case cutSilences:       info.setInfo ("Couper les silences...", "Enlève les silences entre les phrases des clips choisis, avec aperçu avant d'appliquer"_fr, "Audio", 0);
                                 info.addDefaultKeypress ('s', juce::ModifierKeys::altModifier); info.setActive (working); break;
         case analyseBeat:       info.setInfo ("Trouver le tempo et la tonalité du beat"_fr, "Écoute le beat et propose de régler la session comme lui"_fr, "Projet", 0);
                                 info.setActive (working); break;
@@ -2859,7 +2860,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case prepareMaster:     info.setInfo ("Préparer le master pour le streaming..."_fr, "Le morceau à -14 LUFS, crête réelle sous -1 dBTP, expliqué, puis exporté"_fr, "Projet", 0);
                                 info.setActive (working); break;
 
-        case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Affichage", 0);
+        case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Fenêtre"_fr, 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
                                 info.setTicked (working && mixerShown); break;
         case showPluginScanner: info.setInfo ("Rechercher mes plugins (VST3 / AU)...", "Trouver tes plugins VST3 et AU", "Studio", 0); break;
@@ -2927,11 +2928,19 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress (juce::KeyPress::downKey, cmd | juce::ModifierKeys::altModifier);
                                 info.setActive (hasEdit && arrangeView != nullptr); break;
 
-        case zoomIn:            info.setInfo ("Zoom avant", "Zoom avant", "Affichage", 0);
+        case waveZoomIn:        info.setInfo ("Agrandir les formes d'onde (zoom vertical)", "Les formes d'onde plus hautes, sans changer la hauteur des pistes (aussi : Alt + molette)", "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::upKey, shift | juce::ModifierKeys::altModifier);
+                                info.setActive (hasEdit && arrangeView != nullptr && arrangeView->getViewState().waveZoom < EditViewState::maxWaveZoom); break;
+        case waveZoomOut:       info.setInfo ("Réduire les formes d'onde (zoom vertical)"_fr, "Les formes d'onde moins hautes, jusqu'à leur amplitude réelle"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress (juce::KeyPress::downKey, shift | juce::ModifierKeys::altModifier);
+                                info.setActive (hasEdit && arrangeView != nullptr && arrangeView->getViewState().waveZoom > 1.0f); break;
+        case waveZoomReset:     info.setInfo ("Formes d'onde à leur amplitude réelle"_fr, "Remet le zoom vertical des formes d'onde à 1"_fr, "Édition"_fr, 0);
+                                info.setActive (hasEdit && arrangeView != nullptr && arrangeView->getViewState().waveZoom > 1.0f); break;
+        case zoomIn:            info.setInfo ("Zoom avant", "Zoom avant", "Édition"_fr, 0);
                                 info.addDefaultKeypress ('h', 0); info.setActive (working); break;
-        case zoomOut:           info.setInfo ("Zoom arrière"_fr, "Zoom arrière"_fr, "Affichage", 0);
+        case zoomOut:           info.setInfo ("Zoom arrière"_fr, "Zoom arrière"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('g', 0); info.setActive (working); break;
-        case zoomToFit:         info.setInfo ("Voir toute la session", "Adapter le zoom à la session"_fr, "Affichage", 0);
+        case zoomToFit:         info.setInfo ("Voir toute la session", "Adapter le zoom à la session"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('f', shift); info.setActive (working); break;
 
         case studioSetup:       info.setInfo ("Configuration du studio...", "Carte son, entrées et sorties"_fr, "Studio", 0); break;
@@ -3079,6 +3088,9 @@ bool MainComponent::perform (const InvocationInfo& info)
         case moveTrackUp:       moveSelectedTrack (true); break;
         case moveTrackDown:     moveSelectedTrack (false); break;
         case trackHeightUp:     changeTrackHeights (1, false); break;
+        case waveZoomIn:        vs.waveZoomStep (1); break;
+        case waveZoomOut:       vs.waveZoomStep (-1); break;
+        case waveZoomReset:     vs.setWaveZoom (1.0f); break;
         case trackHeightDown:   changeTrackHeights (-1, false); break;
         case allTracksHeightUp: changeTrackHeights (1, true); break;
         case allTracksHeightDown: changeTrackHeights (-1, true); break;
@@ -3095,7 +3107,7 @@ bool MainComponent::perform (const InvocationInfo& info)
 
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { "Fichier", "Édition"_fr, "Transport", "Projet", "Affichage", "Studio", "Aide" };
+    return { "Fichier", "Édition"_fr, "Projet", "Audio", "Média"_fr, "Transport", "Studio", "Espaces de travail", "Fenêtre"_fr, "Aide" };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -3154,9 +3166,6 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
             m.addCommandItem (cm, showSessionFolder);
             m.addSeparator();
-            m.addCommandItem (cm, findMissingFiles);
-            m.addCommandItem (cm, gatherAudioFiles);
-            m.addSeparator();
             m.addCommandItem (cm, importBeat);
             m.addCommandItem (cm, exportAudio);
            #if ! JUCE_MAC
@@ -3167,6 +3176,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         }
 
         case 1:
+        {
             m.addCommandItem (cm, undo);
             m.addCommandItem (cm, redo);
             m.addCommandItem (cm, showHistory);
@@ -3177,56 +3187,33 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, duplicateClips);
             m.addCommandItem (cm, deleteSelection);
             m.addSeparator();
-            m.addCommandItem (cm, splitAtPlayhead);
-            m.addCommandItem (cm, normaliseClips);
-            m.addCommandItem (cm, tuneClip);
-            m.addCommandItem (cm, alignClips);
-            m.addCommandItem (cm, reduceBreaths);
-            m.addCommandItem (cm, cutSilences);
+            m.addCommandItem (cm, selectAllClips);
+            m.addCommandItem (cm, toggleSnap);
             m.addSeparator();
             m.addCommandItem (cm, nudgeLeft);
             m.addCommandItem (cm, nudgeRight);
             m.addCommandItem (cm, nudgeLeftGrid);
             m.addCommandItem (cm, nudgeRightGrid);
             m.addSeparator();
-            m.addCommandItem (cm, selectAllClips);
-            m.addCommandItem (cm, toggleSnap);
+
+            juce::PopupMenu zoom;
+            zoom.addCommandItem (cm, zoomIn);
+            zoom.addCommandItem (cm, zoomOut);
+            zoom.addCommandItem (cm, zoomToFit);
+            zoom.addSeparator();
+            zoom.addCommandItem (cm, trackHeightUp);
+            zoom.addCommandItem (cm, trackHeightDown);
+            zoom.addCommandItem (cm, allTracksHeightUp);
+            zoom.addCommandItem (cm, allTracksHeightDown);
+            zoom.addSeparator();
+            zoom.addCommandItem (cm, waveZoomIn);
+            zoom.addCommandItem (cm, waveZoomOut);
+            zoom.addCommandItem (cm, waveZoomReset);
+            m.addSubMenu ("Zoom", zoom);
             break;
+        }
 
         case 2:
-            m.addCommandItem (cm, playStop);
-            m.addCommandItem (cm, stop);
-            m.addCommandItem (cm, goToStart);
-            m.addSeparator();
-            m.addCommandItem (cm, record);
-            m.addCommandItem (cm, toggleLoop);
-            m.addCommandItem (cm, loopSelection);
-            m.addCommandItem (cm, toggleMetronome);
-            m.addCommandItem (cm, countInMenu);
-            m.addSeparator();
-            m.addCommandItem (cm, addMarker);
-            m.addCommandItem (cm, nextMarker);
-            m.addCommandItem (cm, previousMarker);
-
-            if (edit != nullptr && ! Markers::getAll (*edit).isEmpty())
-            {
-                // Sur Mac, la barre de menus garde ses menus : rien n'y tient la session (elle peut être fermée entre-temps)
-                juce::PopupMenu go;
-                auto sp = juce::Component::SafePointer<MainComponent> (this);
-
-                for (auto c : Markers::getAll (*edit))
-                {
-                    const auto time = Markers::getTime (*c);
-                    go.addItem (juce::String (Markers::getNumber (*c)) + "  " + Markers::getName (*c) + "  ("
-                                  + EditHelpers::formatBarsBeats (*edit, time).upToLastOccurrenceOf (" . ", false, false) + ")",
-                                [sp, time] { if (sp != nullptr && sp->edit != nullptr) sp->edit->getTransport().setPosition (time); });
-                }
-
-                m.addSubMenu ("Aller au repère", go);
-            }
-            break;
-
-        case 3:
             m.addCommandItem (cm, addTrack);
             m.addCommandItem (cm, duplicateTrack);
             m.addCommandItem (cm, renameTrack);
@@ -3266,24 +3253,129 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             }
             break;
 
-        case 4:
-            m.addCommandItem (cm, toggleMixer);
+        case 3:
+        {
+            // Le travail sur le son des clips choisis : les mêmes fonctions qu'au clic droit sur un clip
+            m.addCommandItem (cm, cutSilences);
+            m.addCommandItem (cm, splitAtPlayhead);
             m.addSeparator();
-            m.addCommandItem (cm, zoomIn);
-            m.addCommandItem (cm, zoomOut);
-            m.addCommandItem (cm, zoomToFit);
+            m.addCommandItem (cm, tuneClip);
+            m.addCommandItem (cm, alignClips);
+            m.addCommandItem (cm, reduceBreaths);
+            m.addSeparator();
+
+            // Sur Mac la barre de menus garde ses menus : rien n'y tient un clip, on relit le choix au moment du clic
+            auto sp = juce::Component::SafePointer<MainComponent> (this);
+            auto chosen = [sp]
+            {
+                juce::Array<te::Clip*> list;
+
+                if (sp != nullptr && sp->edit != nullptr)
+                    for (auto c : ClipEdit::getSelected (sp->selectionManager))
+                        if (dynamic_cast<te::AudioClipBase*> (c) != nullptr)
+                            list.add (c);
+
+                return list;
+            };
+
+            const auto now = chosen();
+            te::Clip* shown = now.isEmpty() ? nullptr : now.getFirst();
+            m.addSubMenu ("Fondu d'entrée"_fr, ArrangeCanvas::makeFadeMenu (chosen, shown, true), shown != nullptr);
+            m.addSubMenu ("Fondu de sortie", ArrangeCanvas::makeFadeMenu (chosen, shown, false), shown != nullptr);
+            m.addSubMenu ("Volume du clip", ArrangeCanvas::makeGainMenu (chosen, shown), shown != nullptr);
+            m.addCommandItem (cm, normaliseClips);
+            break;
+        }
+
+        case 4:
+            m.addCommandItem (cm, importBeat);
+            m.addCommandItem (cm, showPresetLibrary);
+            m.addSeparator();
+            m.addCommandItem (cm, gatherAudioFiles);
+            m.addCommandItem (cm, findMissingFiles);
+            m.addCommandItem (cm, showSessionFolder);
             break;
 
         case 5:
-            m.addCommandItem (cm, studioSetup);
-            m.addCommandItem (cm, showPresetLibrary);
-            m.addCommandItem (cm, showPluginScanner);
-            m.addCommandItem (cm, editShortcuts);
-            m.addCommandItem (cm, restartAudio);
-            m.addCommandItem (cm, deviceTest);
+            m.addCommandItem (cm, playStop);
+            m.addCommandItem (cm, stop);
+            m.addCommandItem (cm, goToStart);
+            m.addSeparator();
+            m.addCommandItem (cm, record);
+            m.addCommandItem (cm, toggleLoop);
+            m.addCommandItem (cm, loopSelection);
+            m.addCommandItem (cm, toggleMetronome);
+            m.addCommandItem (cm, countInMenu);
+            m.addSeparator();
+            m.addCommandItem (cm, addMarker);
+            m.addCommandItem (cm, nextMarker);
+            m.addCommandItem (cm, previousMarker);
+
+            if (edit != nullptr && ! Markers::getAll (*edit).isEmpty())
+            {
+                // Sur Mac, la barre de menus garde ses menus : rien n'y tient la session (elle peut être fermée entre-temps)
+                juce::PopupMenu go;
+                auto sp = juce::Component::SafePointer<MainComponent> (this);
+
+                for (auto c : Markers::getAll (*edit))
+                {
+                    const auto time = Markers::getTime (*c);
+                    go.addItem (juce::String (Markers::getNumber (*c)) + "  " + Markers::getName (*c) + "  ("
+                                  + EditHelpers::formatBarsBeats (*edit, time).upToLastOccurrenceOf (" . ", false, false) + ")",
+                                [sp, time] { if (sp != nullptr && sp->edit != nullptr) sp->edit->getTransport().setPosition (time); });
+                }
+
+                m.addSubMenu ("Aller au repère"_fr, go);
+            }
             break;
 
         case 6:
+            m.addCommandItem (cm, studioSetup);
+            m.addCommandItem (cm, restartAudio);
+            m.addCommandItem (cm, deviceTest);
+            m.addSeparator();
+            m.addCommandItem (cm, showPluginScanner);
+            m.addCommandItem (cm, editShortcuts);
+            break;
+
+        case 7:
+        {
+            // Deux espaces de travail réels : le montage (pistes seules) et le mixage (pistes + console)
+            auto sp = juce::Component::SafePointer<MainComponent> (this);
+            const bool hasEdit = edit != nullptr;
+            m.addItem (juce::PopupMenu::Item ("Montage : les pistes en grand (console cachée)"_fr)
+                         .setTicked (hasEdit && ! mixerShown).setEnabled (hasEdit)
+                         .setAction ([sp] { if (sp != nullptr) sp->setMixerShown (false); }));
+            m.addItem (juce::PopupMenu::Item ("Mixage : les pistes et la console (F3)")
+                         .setTicked (hasEdit && mixerShown).setEnabled (hasEdit)
+                         .setAction ([sp] { if (sp != nullptr) sp->setMixerShown (true); }));
+            m.addSeparator();
+            m.addCommandItem (cm, zoomToFit);
+            break;
+        }
+
+        case 8:
+        {
+            auto sp = juce::Component::SafePointer<MainComponent> (this);
+            m.addCommandItem (cm, toggleMixer);
+            m.addCommandItem (cm, showHistory);
+            m.addCommandItem (cm, showPresetLibrary);
+            m.addSeparator();
+
+            auto* window = dynamic_cast<juce::ResizableWindow*> (getTopLevelComponent());
+            m.addItem (juce::PopupMenu::Item ("Plein écran"_fr).setTicked (window != nullptr && window->isFullScreen()).setEnabled (window != nullptr)
+                         .setAction ([sp]
+                         {
+                             if (sp != nullptr)
+                                 if (auto* w = dynamic_cast<juce::ResizableWindow*> (sp->getTopLevelComponent()))
+                                     w->setFullScreen (! w->isFullScreen());
+                         }));
+            break;
+        }
+
+        case 9:
+            m.addCommandItem (cm, editShortcuts);
+            m.addSeparator();
             m.addCommandItem (cm, about);
             break;
 

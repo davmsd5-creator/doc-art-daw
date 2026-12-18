@@ -102,6 +102,29 @@ namespace
             m.addSubMenu ("Couleur", colours);
         }
 
+        // Couleur des formes d'onde : bleu par défaut, ou au choix
+        if (dynamic_cast<te::AudioTrack*> (&track) != nullptr)
+        {
+            juce::PopupMenu waves;
+            const auto current = track.state.getProperty (EditHelpers::waveColourID).toString();
+            waves.addItem (juce::PopupMenu::Item ("Bleu (par défaut)"_fr).setColour (Waveform::defaultColour()).setTicked (current.isEmpty())
+                             .setAction ([t] { EditHelpers::setWaveColour (*t, {}); }));
+            waves.addItem (juce::PopupMenu::Item ("Comme la piste").setColour (EditHelpers::getTrackColour (track).brighter (0.35f))
+                             .setTicked (current == "track").setAction ([t] { EditHelpers::setWaveColour (*t, "track"); }));
+            waves.addSeparator();
+            const auto names = Theme::trackColourNames();
+
+            for (int i = 0; i < names.size(); ++i)
+            {
+                const auto c = Theme::trackColour (i).brighter (0.2f);
+                const auto text = c.toString();
+                waves.addItem (juce::PopupMenu::Item (names[i]).setColour (c).setTicked (current == text)
+                                 .setAction ([t, text] { EditHelpers::setWaveColour (*t, text); }));
+            }
+
+            m.addSubMenu ("Couleur des formes d'onde", waves);
+        }
+
         // Sortie : vers le Master ou un groupe
         if (auto at = dynamic_cast<te::AudioTrack*> (&track))
         {
@@ -2586,10 +2609,15 @@ ArrangeCanvas::ArrangeCanvas (EditViewState& vs)
     viewState.addListener (this);
     setOpaque (true);
     startTimerHz (30);
+
+    // Les crêtes d'un fichier sont prêtes (calculées en arrière-plan) : on redessine
+    waveListener.onChange = [this] { repaint(); };
+    Waveform::Cache::get().addChangeListener (&waveListener);
 }
 
 ArrangeCanvas::~ArrangeCanvas()
 {
+    Waveform::Cache::get().removeChangeListener (&waveListener);
     viewState.removeListener (this);
 }
 
@@ -2935,7 +2963,7 @@ void ArrangeCanvas::paintLanes (juce::Graphics& g, const EditViewState::Row& row
             g.fillRoundedRectangle (r, 3.0f);
 
             if (auto wc = dynamic_cast<te::WaveAudioClip*> (c))
-                paintWaveform (g, *wc, r.reduced (0.0f, 2.0f), kept ? colour.brighter (0.45f) : Theme::textFaint.withAlpha (0.55f));
+                paintWaveform (g, *wc, r.reduced (0.0f, 2.0f), kept ? EditHelpers::getWaveColour (*row.track) : Theme::textFaint.withAlpha (0.55f));
 
             g.setColour (heard && solo == lane ? Theme::solo : (kept ? colour : Theme::border));
             g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, kept || (heard && solo == lane) ? 1.4f : 1.0f);
@@ -3906,6 +3934,113 @@ void ArrangeCanvas::paintEditPreview (juce::Graphics& g, const std::vector<EditV
     }
 }
 
+//==============================================================================
+// Fondus et volume des clips : les mêmes menus au clic droit et dans le menu Audio.
+// `selected` donne les clips touchés au moment du clic ; `current` sert seulement à cocher la valeur actuelle.
+juce::PopupMenu ArrangeCanvas::makeFadeMenu (std::function<juce::Array<te::Clip*>()> selected, te::Clip* shown, bool in)
+{
+    juce::PopupMenu f;
+    const std::pair<const char*, double> lengths[] = { { "Aucun", 0.0 }, { "10 ms", 0.01 }, { "50 ms", 0.05 }, { "200 ms", 0.2 }, { "1 s", 1.0 } };
+
+    for (auto& l : lengths)
+    {
+        const double secs = l.second;
+        const double current = shown == nullptr ? -1.0 : (in ? ClipEdit::getFadeIn (*shown) : ClipEdit::getFadeOut (*shown));
+
+        f.addItem (juce::PopupMenu::Item (l.first).setTicked (std::abs (current - secs) < 0.0005).setAction ([selected, in, secs]
+        {
+            auto list = selected();
+
+            if (list.isEmpty())
+                return;
+
+            list.getFirst()->edit.getUndoManager().beginNewTransaction (in ? "Fondu d'entrée"_fr : "Fondu de sortie");
+
+            for (auto c : list)
+            {
+                if (in)
+                    ClipEdit::setFadeIn (*c, secs);
+                else
+                    ClipEdit::setFadeOut (*c, secs);
+            }
+        }));
+    }
+
+    f.addSeparator();
+    f.addSectionHeader ("Forme");
+
+    for (auto type : { te::AudioFadeCurve::linear, te::AudioFadeCurve::convex, te::AudioFadeCurve::concave, te::AudioFadeCurve::sCurve })
+    {
+        const auto current = shown == nullptr ? (te::AudioFadeCurve::Type) -1 : (in ? ClipEdit::getFadeInShape (*shown) : ClipEdit::getFadeOutShape (*shown));
+
+        f.addItem (juce::PopupMenu::Item (ClipEdit::getShapeName (type)).setTicked (current == type).setAction ([selected, in, type]
+        {
+            auto list = selected();
+
+            if (list.isEmpty())
+                return;
+
+            list.getFirst()->edit.getUndoManager().beginNewTransaction ("Forme du fondu");
+
+            for (auto c : list)
+            {
+                if (in)
+                    ClipEdit::setFadeInShape (*c, type);
+                else
+                    ClipEdit::setFadeOutShape (*c, type);
+            }
+        }));
+    }
+
+    return f;
+}
+
+juce::PopupMenu ArrangeCanvas::makeGainMenu (std::function<juce::Array<te::Clip*>()> selected, te::Clip* shown)
+{
+    juce::PopupMenu gain;
+    const float currentGain = shown == nullptr ? 1000.0f : ClipEdit::getGainDb (*shown);
+
+    for (float db : { 6.0f, 3.0f, 0.0f, -3.0f, -6.0f, -12.0f })
+    {
+        gain.addItem (juce::PopupMenu::Item (ClipEdit::formatGain (db)).setTicked (std::abs (currentGain - db) < 0.05f).setAction ([selected, db]
+        {
+            auto list = selected();
+
+            if (list.isEmpty())
+                return;
+
+            list.getFirst()->edit.getUndoManager().beginNewTransaction ("Volume du clip");
+
+            for (auto c : list)
+                ClipEdit::setGainDb (*c, db);
+        }));
+    }
+
+    gain.addItem ("Autre valeur...", [selected]
+    {
+        auto now = selected();
+        const float start = now.isEmpty() ? 0.0f : ClipEdit::getGainDb (*now.getFirst());
+
+        askForText ("Volume du clip", "Volume en dB (de -60 à +24) :"_fr, juce::String (start, 1), "OK", [selected] (juce::String v)
+        {
+            auto list = selected();
+
+            if (list.isEmpty())
+                return;
+
+            const float db = v.replaceCharacter (',', '.').retainCharacters ("+-.0123456789").getFloatValue();
+            list.getFirst()->edit.getUndoManager().beginNewTransaction ("Volume du clip");
+
+            for (auto c : list)
+                ClipEdit::setGainDb (*c, db);
+        });
+    });
+
+    gain.addSeparator();
+    gain.addItem ("Normaliser (crête à -1 dB)"_fr, [] { runCommand (CommandIDs::normaliseClips); });
+    return gain;
+}
+
 juce::PopupMenu ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse, bool show)
 {
     te::Clip::Ptr clip (&clicked);
@@ -4120,106 +4255,9 @@ juce::PopupMenu ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMou
         m.addSeparator();
     }
 
-    auto fadeMenu = [selected, clip] (bool in)
-    {
-        juce::PopupMenu f;
-        const std::pair<const char*, double> lengths[] = { { "Aucun", 0.0 }, { "10 ms", 0.01 }, { "50 ms", 0.05 }, { "200 ms", 0.2 }, { "1 s", 1.0 } };
-
-        for (auto& l : lengths)
-        {
-            const double secs = l.second;
-            const double current = in ? ClipEdit::getFadeIn (*clip) : ClipEdit::getFadeOut (*clip);
-
-            f.addItem (juce::PopupMenu::Item (l.first).setTicked (std::abs (current - secs) < 0.0005).setAction ([selected, in, secs]
-            {
-                auto list = selected();
-
-                if (list.isEmpty())
-                    return;
-
-                list.getFirst()->edit.getUndoManager().beginNewTransaction (in ? "Fondu d'entrée"_fr : "Fondu de sortie");
-
-                for (auto c : list)
-                {
-                    if (in)
-                        ClipEdit::setFadeIn (*c, secs);
-                    else
-                        ClipEdit::setFadeOut (*c, secs);
-                }
-            }));
-        }
-
-        f.addSeparator();
-        f.addSectionHeader ("Forme");
-
-        for (auto type : { te::AudioFadeCurve::linear, te::AudioFadeCurve::convex, te::AudioFadeCurve::concave, te::AudioFadeCurve::sCurve })
-        {
-            const auto current = in ? ClipEdit::getFadeInShape (*clip) : ClipEdit::getFadeOutShape (*clip);
-
-            f.addItem (juce::PopupMenu::Item (ClipEdit::getShapeName (type)).setTicked (current == type).setAction ([selected, in, type]
-            {
-                auto list = selected();
-
-                if (list.isEmpty())
-                    return;
-
-                list.getFirst()->edit.getUndoManager().beginNewTransaction ("Forme du fondu");
-
-                for (auto c : list)
-                {
-                    if (in)
-                        ClipEdit::setFadeInShape (*c, type);
-                    else
-                        ClipEdit::setFadeOutShape (*c, type);
-                }
-            }));
-        }
-
-        return f;
-    };
-
-    m.addSubMenu ("Fondu d'entrée"_fr, fadeMenu (true));
-    m.addSubMenu ("Fondu de sortie", fadeMenu (false));
-
-    juce::PopupMenu gain;
-    const float currentGain = ClipEdit::getGainDb (clicked);
-
-    for (float db : { 6.0f, 3.0f, 0.0f, -3.0f, -6.0f, -12.0f })
-    {
-        gain.addItem (juce::PopupMenu::Item (ClipEdit::formatGain (db)).setTicked (std::abs (currentGain - db) < 0.05f).setAction ([selected, db]
-        {
-            auto list = selected();
-
-            if (list.isEmpty())
-                return;
-
-            list.getFirst()->edit.getUndoManager().beginNewTransaction ("Volume du clip");
-
-            for (auto c : list)
-                ClipEdit::setGainDb (*c, db);
-        }));
-    }
-
-    gain.addItem ("Autre valeur...", [selected, clip]
-    {
-        askForText ("Volume du clip", "Volume en dB (de -60 à +24) :"_fr, juce::String (ClipEdit::getGainDb (*clip), 1), "OK", [selected] (juce::String v)
-        {
-            auto list = selected();
-
-            if (list.isEmpty())
-                return;
-
-            const float db = v.replaceCharacter (',', '.').retainCharacters ("+-.0123456789").getFloatValue();
-            list.getFirst()->edit.getUndoManager().beginNewTransaction ("Volume du clip");
-
-            for (auto c : list)
-                ClipEdit::setGainDb (*c, db);
-        });
-    });
-
-    gain.addSeparator();
-    gain.addItem ("Normaliser (crête à -1 dB)"_fr, [] { runCommand (CommandIDs::normaliseClips); });
-    m.addSubMenu ("Volume du clip", gain);
+    m.addSubMenu ("Fondu d'entrée"_fr, makeFadeMenu (selected, &clicked, true));
+    m.addSubMenu ("Fondu de sortie", makeFadeMenu (selected, &clicked, false));
+    m.addSubMenu ("Volume du clip", makeGainMenu (selected, &clicked));
     m.addSeparator();
     m.addItem ("Boucle sur ce clip (P)", [] { runCommand (CommandIDs::loopSelection); });
     m.addItem ("Supprimer", [selected]
@@ -4503,7 +4541,8 @@ void ArrangeCanvas::paintClip (juce::Graphics& g, te::Clip& c, juce::Rectangle<f
     g.drawText (label, labelArea.toNearestInt(), juce::Justification::centredLeft, true);
 
     if (auto wc = dynamic_cast<te::WaveAudioClip*> (&c))
-        paintWaveform (g, *wc, r.reduced (0.0f, 2.0f), colour.brighter (0.35f));
+        if (auto* track = ClipEdit::getTrack (c))
+            paintWaveform (g, *wc, r.reduced (0.0f, 2.0f), EditHelpers::getWaveColour (*track));
 
     paintFades (g, c, r, selected || c.itemID == hoverClipID);
 
@@ -4607,6 +4646,30 @@ void ArrangeCanvas::paintWaveform (juce::Graphics& g, te::WaveAudioClip& clip, j
     if (area.getHeight() < 4.0f)
         return;
 
+    auto visibleArea = area.getIntersection (g.getClipBounds().toFloat());
+
+    if (visibleArea.getWidth() < 1.0f)
+        return;
+
+    // Notre dessin : vraie forme centrée, amplitude réelle, zoom vertical, fluide à tous les zooms
+    {
+        const auto pos = clip.getPosition();
+        const double speed = juce::jmax (0.01, clip.getSpeedRatio());
+        const double offset = pos.getOffset().inSeconds();
+        const double clipStart = pos.getStart().inSeconds();
+        Waveform::Request request;
+        request.file = te::AudioFile (clip.getPlaybackFile()).getFile();
+        request.sourceStart = juce::jmax (0.0, (viewState.xToTime (visibleArea.getX()) - clipStart + offset) * speed);
+        request.sourceEnd = juce::jmax (request.sourceStart + 0.0001, (viewState.xToTime (visibleArea.getRight()) - clipStart + offset) * speed);
+        request.gain = juce::Decibels::decibelsToGain (clip.getGainDB());
+        request.verticalZoom = viewState.waveZoom;
+        request.colour = colour;
+
+        if (request.file.existsAsFile() && Waveform::draw (g, visibleArea.withY (area.getY()).withHeight (area.getHeight()), request))
+            return;
+    }
+
+    // En attendant que les crêtes soient prêtes : l'aperçu du moteur
     auto* thumb = getThumbnail (clip);
 
     if (thumb == nullptr)
@@ -5121,6 +5184,17 @@ void ArrangeCanvas::paintSilencePreview (juce::Graphics& g, const std::vector<Ed
 
 void ArrangeCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    // Alt + molette : le zoom vertical des formes d'onde (la hauteur des pistes ne change pas)
+    if (e.mods.isAltDown() && ! e.mods.isCommandDown())
+    {
+        const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : w.deltaX;
+
+        if (std::abs (d) > 0.0001f)
+            viewState.setWaveZoom (viewState.waveZoom * std::pow (2.0f, juce::jlimit (-1.0f, 1.0f, d * 4.0f) * 0.5f));
+
+        return;
+    }
+
     if (e.mods.isCommandDown() || e.mods.isCtrlDown())
     {
         viewState.zoom (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, (float) e.x);

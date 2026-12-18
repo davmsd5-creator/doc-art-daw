@@ -37,6 +37,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CorrectionsMoteur.cmake")
 
 add_subdirectory("${TRACKTION_DIR}/modules/juce" juce EXCLUDE_FROM_ALL)
 add_subdirectory("${TRACKTION_DIR}/modules" tracktion EXCLUDE_FROM_ALL)
+add_subdirectory(libs/lame)    # l'encodeur MP3 de l'export (LAME, licence LGPL)
 
 # --- Le programme
 juce_add_gui_app(DocArtStudio
@@ -91,6 +92,7 @@ set(DOCART_SOURCES
     Source/Master.cpp
     Source/AutoMaster.cpp
     Source/SilenceCut.cpp
+    Source/Waveform.cpp
     Source/Fx/FxCore.cpp
     Source/Fx/FxUi.cpp
     Source/Fx/FxPlugin.cpp
@@ -122,7 +124,8 @@ set(DOCART_SOURCES
     Source/SelfTestEngine.cpp
     Source/SelfTestLibrary.cpp
     Source/SelfTestFoundations.cpp
-    Source/SelfTestSilence.cpp)
+    Source/SelfTestSilence.cpp
+    Source/SelfTestCorrectionB.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)
@@ -149,6 +152,7 @@ target_compile_definitions(DocArtStudio PRIVATE
 
 target_link_libraries(DocArtStudio PRIVATE
     DocArtStudioData
+    docart_lame
     tracktion::tracktion_core
     tracktion::tracktion_engine
     tracktion::tracktion_graph

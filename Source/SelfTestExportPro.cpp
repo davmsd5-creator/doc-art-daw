@@ -480,8 +480,8 @@ void SelfTestKit::addExportProTests (MainComponent& mc, std::vector<Step>& steps
             auto& type = panel->getTypeBox();
             auto& bits = panel->getFormatBox();
             auto& rates = panel->getRateBox();
-            check (type.getNumItems() == 3 && rates.getNumItems() == 4 && rates.indexOfItemId (96000) >= 0 && bits.indexOfItemId (32) >= 0,
-                   "Fenêtre : WAV, AIFF, FLAC ; 44,1 à 96 kHz ; le 32 bits flottant en WAV"_fr);
+            check (type.getNumItems() == 4 && rates.getNumItems() == 4 && rates.indexOfItemId (96000) >= 0 && bits.indexOfItemId (32) >= 0,
+                   "Fenêtre : WAV, MP3, AIFF, FLAC ; 44,1 à 96 kHz ; le 32 bits flottant en WAV"_fr);
 
             type.setSelectedId ((int) Export::FileType::flac + 1, juce::sendNotificationSync);
             check (bits.indexOfItemId (32) < 0 && bits.getNumItems() == 2, "En FLAC, le 32 bits flottant disparaît (16 ou 24 bits)"_fr);

@@ -9,8 +9,9 @@
     Le mix est rendu comme on l'entend (toutes les pistes, effets, groupes, Master), ou sans les effets du Master
     (pour un ingénieur de mastering). Séparément : les pistes, les groupes (les pistes qui y sortent, passées par
     leurs effets) et les retours d'effet (le son de la réverbe ou du delay seul), « avec effets » ou « secs ».
-    Tous les fichiers partent du même instant : on les recale dans n'importe quel logiciel.
-    Formats : WAV, AIFF, FLAC ; 16 bits (avec dither), 24 bits, 32 bits flottant (WAV) ; 44,1 à 96 kHz.
+    Les fichiers séparés partent au choix du début du morceau (tous alignés : on les recale dans n'importe quel
+    logiciel), du début de chaque piste, ou de la sélection de temps (la zone de boucle).
+    Formats : WAV, MP3 (LAME, 128 à 320 kbps), AIFF, FLAC ; 16 bits (avec dither), 24 bits, 32 bits flottant (WAV) ; 44,1 à 96 kHz.
     Zones : tout le morceau, la boucle, une section, d'un repère au suivant.
     Après l'export, les fichiers sont mesurés (LUFS, True Peak) et un rapport est écrit à côté.
 
@@ -19,7 +20,12 @@ namespace Export
 {
     enum class Range { wholeSong, loop, section, markers };
     enum class StemMode { withEffects, dry };
-    enum class FileType { wav, aiff, flac };
+    enum class FileType { wav, aiff, flac, mp3 };
+
+    /** Où commencent les fichiers séparés : au début du morceau (tous alignés), au début de chaque piste
+        (son premier clip), ou sur la sélection de temps (la zone de boucle sur la règle).
+        sameAsMix : la même zone que le mix (les anciens réglages). */
+    enum class StemStart { sameAsMix, songStart, trackStart, selection };
 
     /** Ce qu'on exporte seul : une piste (ses clips), un groupe (les pistes qui y sortent, passées par ses effets)
         ou un retour d'effet (seulement le son de l'effet : réverbe, delay... sans le son direct des pistes). */
@@ -32,6 +38,7 @@ namespace Export
         bool stems = false;
         juce::Array<te::EditItemID> stemTracks;     // pistes, groupes et retours d'effet
         StemMode stemMode = StemMode::withEffects;
+        StemStart stemStart = StemStart::sameAsMix;
 
         Range range = Range::wholeSong;
         te::EditItemID section;             // si range == section
@@ -39,6 +46,7 @@ namespace Export
 
         FileType fileType = FileType::wav;
         int bitDepth = 24;                  // 16, 24 ou 32 (flottant, en WAV seulement)
+        int mp3Bitrate = 320;               // MP3 : 320, 256, 192 ou 128 kbps
         double sampleRate = 48000.0;        // 44100, 48000, 88200 ou 96000
         bool normaliseMix = false;          // crête du mix à -1 dB
 
@@ -55,10 +63,14 @@ namespace Export
 
     //==============================================================================
     // Les formats
-    juce::String getFileTypeName (FileType);            // « WAV », « AIFF », « FLAC »
+    juce::String getFileTypeName (FileType);            // « WAV », « AIFF », « FLAC », « MP3 »
     juce::String getExtension (FileType);               // « .wav »...
-    juce::Array<int> getBitDepths (FileType);           // WAV : 16, 24, 32 flottant ; AIFF et FLAC : 16, 24
-    juce::Array<int> getSampleRates();                  // 44100, 48000, 88200, 96000
+    juce::Array<int> getBitDepths (FileType);           // WAV : 16, 24, 32 flottant ; AIFF et FLAC : 16, 24 ; MP3 : aucun
+    juce::Array<int> getMp3Bitrates();                  // 320, 256, 192, 128 kbps
+    juce::Array<int> getSampleRates (FileType = FileType::wav);    // 44100 à 96000 ; MP3 : 44100 et 48000
+
+    /** Encode un WAV en MP3 (LAME, débit constant, en-tête de durée exacte). Renvoie un message d'erreur, vide si tout va bien. */
+    juce::String encodeMp3 (const juce::File& wav, const juce::File& mp3, int kbps);
     juce::String describeFormat (const Options&);       // « WAV 24 bits, 48 kHz »
 
     /** La zone exportée. Vide s'il n'y a rien à exporter (pas de clip, boucle ou section absente). */
@@ -84,6 +96,9 @@ namespace Export
     };
 
     StemPlan planStem (te::AudioTrack& stem);
+
+    /** La zone rendue pour une piste séparée, selon options.stemStart (vide : rien à rendre pour elle). */
+    te::TimeRange getStemRange (te::Edit&, te::AudioTrack& stem, const Options&);
 
     juce::File getDefaultFolder (const juce::File& sessionFile);
 
@@ -122,6 +137,7 @@ namespace Export
             juce::String name;                          // « Mix », « Lead »...
             te::EditItemID track;                       // piste séparée (invalide : le mix)
             StemKind kind = StemKind::track;
+            te::TimeRange range;                        // la zone rendue pour ce fichier
         };
 
         /** Ce qu'une piste séparée a changé dans la copie (sorties, coupures), remis comme avant après son rendu. */
@@ -154,7 +170,7 @@ namespace Export
         std::function<void (const Result&)> callback;
         Result result;
         juce::String currentTask;
-        bool running = false, stemsPrepared = false, measuring = false;
+        bool running = false, stemsPrepared = false, measuring = false, encoding = false;
         std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     };
 }
@@ -193,6 +209,7 @@ public:
     juce::ComboBox& getStemModeBox()            { return stemModeBox; }
     juce::ComboBox& getTypeBox()                { return typeBox; }
     juce::ComboBox& getMixMasterBox()           { return mixMasterBox; }
+    juce::ComboBox& getStemStartBox()           { return stemStartBox; }
     juce::ToggleButton& getNormaliseToggle()    { return normaliseToggle; }
     juce::ToggleButton& getOwnFolderToggle()    { return ownFolderToggle; }
     juce::ToggleButton& getReportToggle()       { return reportToggle; }
@@ -213,7 +230,7 @@ private:
     juce::File sessionFile, folder;
 
     juce::ToggleButton mixToggle, stemsToggle, normaliseToggle, ownFolderToggle, reportToggle;
-    juce::ComboBox stemModeBox, rangeBox, formatBox, rateBox, typeBox, mixMasterBox;
+    juce::ComboBox stemModeBox, stemStartBox, rangeBox, formatBox, rateBox, typeBox, mixMasterBox;
     juce::TextButton allStemsButton, noStemsButton;
     juce::Viewport stemsViewport;
     juce::Component stemsHolder;

@@ -53,6 +53,20 @@ public:
 
     void zoom (double factor, float anchorX)    { setPixelsPerSecond (pixelsPerSecond * factor, anchorX); }
 
+    /** Zoom vertical des formes d'onde (correction B) : indépendant du zoom horizontal, 1 = amplitude réelle. */
+    void setWaveZoom (float z)
+    {
+        z = juce::jlimit (1.0f, maxWaveZoom, z);
+
+        if (std::abs (z - waveZoom) > 1.0e-4f)
+        {
+            waveZoom = z;
+            notify();
+        }
+    }
+
+    void waveZoomStep (int steps)               { setWaveZoom (waveZoom * std::pow (std::sqrt (2.0f), (float) steps)); }
+
     void setScrollY (int newY)
     {
         newY = juce::jlimit (0, juce::jmax (0, getContentHeight() - 60), newY);
@@ -390,6 +404,8 @@ public:
 
     double viewStart = 0.0;          // secondes au bord gauche
     double pixelsPerSecond = 24.0;   // zoom horizontal
+    float waveZoom = 1.0f;           // zoom vertical des formes d'onde (1 à 32)
+    static constexpr float maxWaveZoom = 32.0f;
     int trackHeight = 76;            // hauteur des pistes avec clips
     int compactHeight = 34;          // hauteur des retours d'effets, du bus et des groupes
     int folderHeight = 36;           // hauteur d'un dossier

@@ -551,7 +551,7 @@ const Descriptor& reverbDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartReverb";
-        d.name = "DOC ART Reverb";
+        d.name = "Reverb";
         d.shortName = "Reverb";
         d.menuHint = "6 espaces : pièce, studio, salle, plaque, cathédrale, ambiance"_fr;
         d.category = "Espace";
@@ -600,7 +600,7 @@ const Descriptor& delayDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartDelay";
-        d.name = "DOC ART Delay";
+        d.name = "Delay";
         d.shortName = "Delay";
         d.menuHint = "écho synchronisé au tempo, ping-pong"_fr;
         d.category = "Espace";

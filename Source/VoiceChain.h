@@ -16,7 +16,7 @@ public:
     VoiceChainPlugin (te::PluginCreationInfo);
     ~VoiceChainPlugin() override;
 
-    static const char* getPluginName()                      { return "DOC ART Voix"; }
+    static const char* getPluginName()                      { return "Voix"; }
     static const char* xmlTypeName;
 
     juce::String getName() const override                   { return getPluginName(); }

@@ -520,7 +520,7 @@ namespace
             g.fillAll (Theme::surface1);
             g.setColour (Theme::gold);
             g.setFont (Theme::font (17.0f, true));
-            g.drawText ("DOC ART Justesse", 16, 0, 240, 44, juce::Justification::centredLeft, false);
+            g.drawText (PitchCorrectPlugin::getPluginName(), 16, 0, 240, 44, juce::Justification::centredLeft, false);
             g.setColour (Theme::textDim);
             g.setFont (Theme::font (11.5f));
             g.drawText ("correction en direct", 176, 0, 150, 44, juce::Justification::centredLeft, false);

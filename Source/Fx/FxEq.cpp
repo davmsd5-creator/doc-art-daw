@@ -911,7 +911,7 @@ const Descriptor& eqDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartEq";
-        d.name = "DOC ART EQ";
+        d.name = "EQ";
         d.shortName = "EQ";
         d.menuHint = "égaliseur paramétrique + analyseur"_fr;
         d.category = "EQ";

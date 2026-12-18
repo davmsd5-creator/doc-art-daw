@@ -19,7 +19,7 @@ public:
     PitchCorrectPlugin (te::PluginCreationInfo);
     ~PitchCorrectPlugin() override;
 
-    static const char* getPluginName()                      { return "DOC ART Justesse"; }
+    static const char* getPluginName()                      { return "Justesse"; }
     static const char* xmlTypeName;
 
     juce::String getName() const override                   { return getPluginName(); }

@@ -92,7 +92,7 @@ public:
     MasterPlugin (te::PluginCreationInfo);
     ~MasterPlugin() override;
 
-    static const char* getPluginName()                      { return "DOC ART Master"; }
+    static const char* getPluginName()                      { return "Master"; }
     static const char* xmlTypeName;
 
     juce::String getName() const override                   { return getPluginName(); }

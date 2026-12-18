@@ -421,7 +421,7 @@ namespace
             auto header = getLocalBounds().removeFromTop (44);
             g.setColour (Theme::gold);
             g.setFont (Theme::font (17.0f, true));
-            g.drawText ("DOC ART Voix", header.reduced (16, 0), juce::Justification::centredLeft, false);
+            g.drawText (VoiceChainPlugin::getPluginName(), header.reduced (16, 0), juce::Justification::centredLeft, false);
             g.setColour (Theme::textDim);
             g.setFont (Theme::font (11.5f));
             g.drawText ("la chaîne voix en un effet"_fr, header.reduced (16, 0).withTrimmedLeft (130), juce::Justification::centredLeft, false);

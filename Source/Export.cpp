@@ -3,6 +3,7 @@
 #include "Dialogs.h"
 #include "Markers.h"
 #include "Mixer.h"
+#include <lame.h>
 
 namespace Export
 {
@@ -16,6 +17,7 @@ juce::String getFileTypeName (FileType t)
     {
         case FileType::aiff:    return "AIFF";
         case FileType::flac:    return "FLAC";
+        case FileType::mp3:     return "MP3";
         case FileType::wav:
         default:                return "WAV";
     }
@@ -27,6 +29,7 @@ juce::String getExtension (FileType t)
     {
         case FileType::aiff:    return ".aif";
         case FileType::flac:    return ".flac";
+        case FileType::mp3:     return ".mp3";
         case FileType::wav:
         default:                return ".wav";
     }
@@ -37,11 +40,22 @@ juce::Array<int> getBitDepths (FileType t)
     if (t == FileType::wav)
         return { 16, 24, 32 };
 
+    if (t == FileType::mp3)
+        return {};          // le MP3 se règle en kbps (getMp3Bitrates)
+
     return { 16, 24 };      // l'AIFF et le FLAC n'ont pas de 32 bits flottant
 }
 
-juce::Array<int> getSampleRates()
+juce::Array<int> getMp3Bitrates()
 {
+    return { 320, 256, 192, 128 };
+}
+
+juce::Array<int> getSampleRates (FileType t)
+{
+    if (t == FileType::mp3)
+        return { 44100, 48000 };    // ce que le MP3 sait porter tel quel
+
     return { 44100, 48000, 88200, 96000 };
 }
 
@@ -58,6 +72,9 @@ static juce::String bitsText (int bits)
 
 juce::String describeFormat (const Options& o)
 {
+    if (o.fileType == FileType::mp3)
+        return "MP3 " + juce::String (o.mp3Bitrate) + " kbps, " + rateText (o.sampleRate);
+
     return getFileTypeName (o.fileType) + " " + bitsText (o.bitDepth) + ", " + rateText (o.sampleRate);
 }
 
@@ -135,6 +152,114 @@ te::TimeRange getRange (te::Edit& edit, const Options& o)
             return { 0_tp, at (end + juce::jmax (0.0, o.tailSeconds)) };
         }
     }
+}
+
+te::TimeRange getStemRange (te::Edit& edit, te::AudioTrack& stem, const Options& o)
+{
+    auto zone = o;
+
+    switch (o.stemStart)
+    {
+        case StemStart::songStart:      zone.range = Range::wholeSong; return getRange (edit, zone);
+        case StemStart::selection:      zone.range = Range::loop;      return getRange (edit, zone);
+        case StemStart::sameAsMix:      return getRange (edit, o);
+
+        case StemStart::trackStart:
+        default:
+        {
+            // Du premier son de la piste (ou de ce qui sort dans son groupe, ou envoie à son retour d'effet)
+            // à son dernier, plus la queue des effets
+            double start = std::numeric_limits<double>::max(), end = 0.0;
+
+            for (auto t : planStem (stem).tracksToDo)
+                if (auto at = dynamic_cast<te::AudioTrack*> (t))
+                    for (auto c : at->getClips())
+                        if (! c->isMuted())
+                        {
+                            start = juce::jmin (start, c->getPosition().getStart().inSeconds());
+                            end = juce::jmax (end, c->getPosition().getEnd().inSeconds());
+                        }
+
+            if (end <= start)
+                return {};
+
+            return { at (start), at (end + juce::jmax (0.0, o.tailSeconds)) };
+        }
+    }
+}
+
+juce::String encodeMp3 (const juce::File& wav, const juce::File& mp3, int kbps)
+{
+    juce::WavAudioFormat wavFormat;
+    std::unique_ptr<juce::AudioFormatReader> reader (wavFormat.createReaderFor (wav.createInputStream().release(), true));
+
+    if (reader == nullptr)
+        return "le fichier rendu n'a pas pu être relu"_fr;
+
+    const int channels = reader->numChannels >= 2 ? 2 : 1;
+    const int rate = juce::roundToInt (reader->sampleRate);
+
+    if (! getSampleRates (FileType::mp3).contains (rate))
+        return "fréquence non prise en charge par le MP3 : "_fr + juce::String (rate) + " Hz";
+
+    struct Lame
+    {
+        lame_t gf = lame_init();
+        ~Lame()     { if (gf != nullptr) lame_close (gf); }
+    } lame;
+
+    if (lame.gf == nullptr)
+        return "l'encodeur MP3 n'a pas démarré"_fr;
+
+    lame_set_in_samplerate (lame.gf, rate);
+    lame_set_out_samplerate (lame.gf, rate);
+    lame_set_num_channels (lame.gf, channels);
+    lame_set_mode (lame.gf, channels == 1 ? MONO : JOINT_STEREO);
+    lame_set_VBR (lame.gf, vbr_off);
+    lame_set_brate (lame.gf, getMp3Bitrates().contains (kbps) ? kbps : 320);
+    lame_set_quality (lame.gf, 2);          // haute qualité
+    lame_set_bWriteVbrTag (lame.gf, 1);     // l'en-tête « Info » : durée exacte, sans silence ajouté à la lecture
+
+    if (lame_init_params (lame.gf) < 0)
+        return "réglages MP3 refusés par l'encodeur"_fr;
+
+    constexpr int block = 4096;
+    juce::AudioBuffer<float> buffer (channels, block);
+    std::vector<unsigned char> out ((size_t) (block * 5 / 4 + 7200));
+    juce::MemoryOutputStream data;
+
+    for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += block)
+    {
+        const int n = (int) juce::jmin ((juce::int64) block, reader->lengthInSamples - pos);
+        reader->read (&buffer, 0, n, pos, true, channels > 1);
+        const int bytes = lame_encode_buffer_ieee_float (lame.gf, buffer.getReadPointer (0),
+                                                         buffer.getReadPointer (channels > 1 ? 1 : 0),
+                                                         n, out.data(), (int) out.size());
+        if (bytes < 0)
+            return "l'encodage MP3 a échoué (code "_fr + juce::String (bytes) + ")";
+
+        data.write (out.data(), (size_t) bytes);
+    }
+
+    const int last = lame_encode_flush (lame.gf, out.data(), (int) out.size());
+
+    if (last < 0)
+        return "l'encodage MP3 a échoué à la fin"_fr;
+
+    data.write (out.data(), (size_t) last);
+
+    // L'en-tête « Info » (la première trame, réservée par l'encodeur) avec la durée exacte et le délai de l'encodeur
+    juce::MemoryBlock bytes (data.getData(), data.getDataSize());
+    std::vector<unsigned char> tag (8192);
+    const size_t tagSize = lame_get_lametag_frame (lame.gf, tag.data(), tag.size());
+
+    if (tagSize > 0 && tagSize <= bytes.getSize())
+        bytes.copyFrom (tag.data(), 0, tagSize);
+
+    if (! mp3.replaceWithData (bytes.getData(), bytes.getSize()))
+        return "impossible d'écrire "_fr + mp3.getFullPathName();
+
+    return {};
 }
 
 juce::String describeRange (te::Edit& edit, const Options& o)
@@ -366,19 +491,51 @@ void Job::start (std::function<void (const Result&)> onDone)
     result = {};
     running = true;
 
-    range = getRange (edit, options);
+    // Les zones : celle du mix, et celle de chaque piste séparée (selon son départ)
+    tasks.clear();
+    fileLabels.clear();
 
-    if (range.getLength().inSeconds() <= 0.0)
+    const auto noZone = [] (bool loop) { return loop ? "Il n'y a pas de boucle : glisse sur la règle pour choisir une zone."_fr
+                                                     : "Rien à exporter : la session n'a pas encore de son."_fr; };
+
+    if (options.mix)
     {
-        finish (false, options.range == Range::loop ? "Il n'y a pas de boucle : glisse sur la règle pour choisir une zone."_fr
-                                                    : "Rien à exporter : la session n'a pas encore de son."_fr);
+        const auto mixRange = getRange (edit, options);
+
+        if (mixRange.getLength().inSeconds() <= 0.0)
+        {
+            finish (false, noZone (options.range == Range::loop));
+            return;
+        }
+
+        tasks.push_back ({ options.mixName.isNotEmpty() ? options.mixName : juce::String ("Mix"), {}, StemKind::track, mixRange });
+    }
+
+    if (options.stems)
+        for (auto id : options.stemTracks)
+            if (auto t = te::findAudioTrackForID (edit, id))
+                if (auto r = getStemRange (edit, *t, options); r.getLength().inSeconds() > 0.0)
+                    tasks.push_back ({ t->getName(), id, getStemKind (*t), r });
+
+    if (tasks.empty())
+    {
+        if (! options.mix && options.stems && ! options.stemTracks.isEmpty())
+            finish (false, noZone (options.stemStart == StemStart::selection
+                                    || (options.stemStart == StemStart::sameAsMix && options.range == Range::loop)));
+        else
+            finish (false, "Choisis au moins le mix ou une piste à exporter."_fr);
+
         return;
     }
 
-    if (! getBitDepths (options.fileType).contains (options.bitDepth))
+    range = tasks.front().range;
+
+    if (options.fileType == FileType::mp3)
+        options.mp3Bitrate = getMp3Bitrates().contains (options.mp3Bitrate) ? options.mp3Bitrate : 320;
+    else if (! getBitDepths (options.fileType).contains (options.bitDepth))
         options.bitDepth = 24;      // le 32 bits flottant n'existe qu'en WAV
 
-    if (! getSampleRates().contains (juce::roundToInt (options.sampleRate)))
+    if (! getSampleRates (options.fileType).contains (juce::roundToInt (options.sampleRate)))
         options.sampleRate = 48000.0;
 
     if (options.baseName.trim().isEmpty())
@@ -406,22 +563,6 @@ void Job::start (std::function<void (const Result&)> onDone)
     }
 
     result.folder = folder;
-    tasks.clear();
-    fileLabels.clear();
-
-    if (options.mix)
-        tasks.push_back ({ options.mixName.isNotEmpty() ? options.mixName : juce::String ("Mix"), {}, StemKind::track });
-
-    if (options.stems)
-        for (auto id : options.stemTracks)
-            if (auto t = te::findAudioTrackForID (edit, id))
-                tasks.push_back ({ t->getName(), id, getStemKind (*t) });
-
-    if (tasks.empty())
-    {
-        finish (false, "Choisis au moins le mix ou une piste à exporter."_fr);
-        return;
-    }
 
     // Une copie de la session, pour ne jamais toucher à celle qui est ouverte
     edit.flushState();
@@ -575,6 +716,8 @@ void Job::runNext()
         plan = prepareStem (*stemTrack);
     }
 
+    // Le MP3 : rendu d'abord en WAV 32 bits flottant (fichier temporaire), puis encodé
+    const bool mp3 = options.fileType == FileType::mp3;
     auto& formats = copy->engine.getAudioFileFormatManager();
     auto* format = options.fileType == FileType::aiff ? formats.getAiffFormat()
                  : options.fileType == FileType::flac ? formats.getFlacFormat()
@@ -587,14 +730,15 @@ void Job::runNext()
     }
 
     te::Renderer::Parameters p (*copy);
-    p.destFile = getUniqueFile (folder, options.baseName + " - " + task.name, getExtension (options.fileType));
+    const auto finalFile = getUniqueFile (folder, options.baseName + " - " + task.name, getExtension (options.fileType));
+    p.destFile = mp3 ? finalFile.getSiblingFile ("." + finalFile.getFileNameWithoutExtension() + " (rendu).wav") : finalFile;
     p.audioFormat = format;
-    p.bitDepth = options.bitDepth;
+    p.bitDepth = mp3 ? 32 : options.bitDepth;
     p.sampleRateForAudio = options.sampleRate;
     p.blockSizeForAudio = 512;
-    p.time = range;
+    p.time = task.range;
     p.checkNodesForAudio = false;
-    p.ditheringEnabled = options.bitDepth == 16;
+    p.ditheringEnabled = ! mp3 && options.bitDepth == 16;
 
     juce::String label;
 
@@ -621,14 +765,19 @@ void Job::runNext()
         label = task.kind == StemKind::fxReturn ? "retour d'effet (le son de l'effet seul)"_fr
               : task.kind == StemKind::group    ? (withEffects ? "groupe, avec ses effets" : "groupe, sec (le son des clips)")
                                                 : (withEffects ? "piste, avec ses effets" : "piste, sèche (le son des clips)"_fr);
+
+        if (options.stemStart == StemStart::trackStart)
+            label << ", commence à "_fr << EditHelpers::formatTime (task.range.getStart().inSeconds(), false);
     }
 
-    auto file = p.destFile;
+    auto file = finalFile;
+    auto rendered = p.destFile;
+    const int kbps = options.mp3Bitrate;
     std::weak_ptr<bool> weakAlive = alive;
 
-    handle = te::EditRenderer::render (p, [this, weakAlive, file, label] (tl::expected<juce::File, std::string> r)
+    handle = te::EditRenderer::render (p, [this, weakAlive, file, rendered, mp3, kbps, label] (tl::expected<juce::File, std::string> r)
     {
-        juce::MessageManager::callAsync ([this, weakAlive, file, label, r]
+        juce::MessageManager::callAsync ([this, weakAlive, file, rendered, mp3, kbps, label, r]
         {
             auto a = weakAlive.lock();
 
@@ -640,14 +789,50 @@ void Job::runNext()
 
             if (! r.has_value())
             {
+                rendered.deleteFile();
                 finish (false, "Le rendu de « "_fr + currentTask + " » a échoué : "_fr + juce::String (r.error()));
                 return;
             }
 
-            result.files.add (file);
-            fileLabels.add (label);
-            ++taskIndex;
-            runNext();
+            auto done = [this, file, label] (const juce::String& error)
+            {
+                if (error.isNotEmpty())
+                {
+                    finish (false, "Le MP3 de « "_fr + currentTask + " » n'a pas pu être écrit : "_fr + error);
+                    return;
+                }
+
+                result.files.add (file);
+                fileLabels.add (label);
+                ++taskIndex;
+                runNext();
+            };
+
+            if (! mp3)
+            {
+                done ({});
+                return;
+            }
+
+            // L'encodage MP3 en arrière-plan, puis on continue sur le fil principal
+            encoding = true;
+
+            juce::Thread::launch ([this, weakAlive, file, rendered, kbps, done]
+            {
+                const auto error = encodeMp3 (rendered, file, kbps);
+                rendered.deleteFile();
+
+                juce::MessageManager::callAsync ([this, weakAlive, error, done]
+                {
+                    auto alive2 = weakAlive.lock();
+
+                    if (alive2 == nullptr || ! *alive2)
+                        return;
+
+                    encoding = false;
+                    done (error);
+                });
+            });
         });
     });
 }
@@ -715,14 +900,19 @@ void Job::measureAndReport()
                   << "Session : " << sessionFile.getFileNameWithoutExtension() << juce::newLine
                   << "Date : " << juce::Time::getCurrentTime().formatted ("%d/%m/%Y %H:%M") << juce::newLine;
 
-                const juce::String zone = options.range == Range::loop ? "la boucle"
-                                        : options.range == Range::section ? "une section"
-                                        : options.range == Range::markers ? "entre deux repères"_fr
+                // La zone du mix ; sans mix, celle des fichiers séparés
+                const auto shown = options.mix || options.stemStart == StemStart::sameAsMix ? options.range
+                                 : options.stemStart == StemStart::selection ? Range::loop : Range::wholeSong;
+                const juce::String zone = ! options.mix && options.stemStart == StemStart::trackStart ? "chaque piste depuis son début, la première"_fr
+                                        : shown == Range::loop ? "la boucle"
+                                        : shown == Range::section ? "une section"
+                                        : shown == Range::markers ? "entre deux repères"_fr
                                                                           : "tout le morceau";
                 r << "Zone : " << zone << ", de " << EditHelpers::formatTime (range.getStart().inSeconds(), false)
                   << " à "_fr << EditHelpers::formatTime (range.getEnd().inSeconds(), false)
                   << " (" << EditHelpers::formatTime (range.getLength().inSeconds(), false) << ")" << juce::newLine
-                  << "Format : " << describeFormat (options) << (options.bitDepth == 16 ? " (avec dither)" : "") << juce::newLine;
+                  << "Format : " << describeFormat (options)
+                  << (options.fileType != FileType::mp3 && options.bitDepth == 16 ? " (avec dither)" : "") << juce::newLine;
 
                 if (options.mix && options.normaliseMix)
                     r << "Mix normalisé : crête à -1 dB (sauf avec DOC ART Master allumé)"_fr << juce::newLine;
@@ -737,8 +927,14 @@ void Job::measureAndReport()
                         r << "    " << levelLine (levels[(size_t) i], hasMix && i == 0) << juce::newLine;
                 }
 
-                r << juce::newLine << "Les fichiers séparés commencent tous au même instant : ils se recalent tels quels dans n'importe quel logiciel."_fr
-                  << juce::newLine;
+                if (options.stems)
+                    r << juce::newLine
+                      << (options.stemStart == StemStart::trackStart
+                            ? "Chaque fichier séparé commence au début de sa piste (l'instant est écrit à côté de son nom)."_fr
+                            : options.stemStart == StemStart::selection
+                                ? "Les fichiers séparés couvrent la sélection de temps (la boucle) : ils commencent tous au même instant."_fr
+                                : "Les fichiers séparés commencent tous au même instant : ils se recalent tels quels dans n'importe quel logiciel."_fr)
+                      << juce::newLine;
 
                 auto report = getUniqueFile (folder, "Rapport d'export", ".txt");
 
@@ -827,6 +1023,22 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     stemModeBox.addItem ("sèches (le son des clips seulement)"_fr, 2);
     stemModeBox.setSelectedId (settings != nullptr ? juce::jlimit (1, 2, settings->getInt ("exportStemMode", 1)) : 1, juce::dontSendNotification);
 
+    // Où commencent les fichiers séparés
+    {
+        Export::Options loop;
+        loop.range = Export::Range::loop;
+        stemStartBox.addItem ("Départ : au début du morceau (tous alignés)"_fr, 1);
+        stemStartBox.addItem ("Départ : au début de chaque piste"_fr, 2);
+        stemStartBox.addItem ("Départ : la sélection de temps (la boucle, "_fr + Export::describeRange (edit, loop) + ")", 3);
+        stemStartBox.setItemEnabled (3, Export::getRange (edit, loop).getLength().inSeconds() > 0.0);
+        const int saved = settings != nullptr ? juce::jlimit (1, 3, settings->getInt ("exportStemStart", 1)) : 1;
+        stemStartBox.setSelectedId (stemStartBox.isItemEnabled (saved) ? saved : 1, juce::dontSendNotification);
+        stemStartBox.setTooltip ("Début du morceau : tous les fichiers commencent à 0:00 et se recalent tels quels. "
+                                 "Début de chaque piste : chaque fichier commence à son premier son. "
+                                 "Sélection de temps : seulement la zone de boucle de la règle."_fr);
+        stemStartBox.onChange = [this] { updateEnablement(); };
+    }
+
     // Les pistes, les groupes et les retours d'effet : les voix cochées au départ
     const auto defaults = Export::getDefaultStemTracks (edit);
 
@@ -876,7 +1088,7 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     o.range = Export::Range::wholeSong;
     rangeBox.addItem ("Tout le morceau : "_fr + Export::describeRange (edit, o) + ", avec 2 s pour la queue des effets", 1);
     o.range = Export::Range::loop;
-    rangeBox.addItem ("La boucle : " + Export::describeRange (edit, o), 2);
+    rangeBox.addItem ("Seulement la boucle : " + Export::describeRange (edit, o), 2);
     rangeBox.setItemEnabled (2, Export::getRange (edit, o).getLength().inSeconds() > 0.0);
 
     int id = 3;
@@ -911,15 +1123,13 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     rangeBox.setSelectedId (1, juce::dontSendNotification);
 
     // Le format
-    for (auto t : { Export::FileType::wav, Export::FileType::aiff, Export::FileType::flac })
+    for (auto t : { Export::FileType::wav, Export::FileType::mp3, Export::FileType::aiff, Export::FileType::flac })
         typeBox.addItem (Export::getFileTypeName (t), (int) t + 1);
 
-    typeBox.setSelectedId (settings != nullptr ? juce::jlimit (1, 3, settings->getInt ("exportType", 1)) : 1, juce::dontSendNotification);
-    typeBox.setTooltip ("WAV : le plus courant. AIFF : la même qualité, format Apple. FLAC : la même qualité en fichiers deux fois plus légers (sans perte)."_fr);
+    typeBox.setSelectedId (settings != nullptr ? juce::jlimit (1, 4, settings->getInt ("exportType", 1)) : 1, juce::dontSendNotification);
+    typeBox.setTooltip ("WAV : la qualité complète, le plus courant. MP3 : un fichier léger pour écouter ou envoyer. "
+                        "AIFF : la même qualité que le WAV, format Apple. FLAC : la même qualité en fichiers deux fois plus légers (sans perte)."_fr);
     typeBox.onChange = [this] { updateBitDepths(); updateEnablement(); };
-
-    formatBox.setTooltip ("16 bits : CD (avec dither). 24 bits : conseillé pour tout le reste. 32 bits flottant : pour continuer à travailler les fichiers."_fr);
-    updateBitDepths();
 
     for (auto rate : Export::getSampleRates())
         rateBox.addItem (rate % 1000 == 0 ? juce::String (rate / 1000) + " kHz" : juce::String (rate / 1000.0, 1).replace (".", ",") + " kHz", rate);
@@ -927,8 +1137,9 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     const int deviceRate = juce::roundToInt (edit.engine.getDeviceManager().getSampleRate());
     const int savedRate = settings != nullptr ? settings->getInt ("exportSampleRate", 0) : 0;
     rateBox.setSelectedId (Export::getSampleRates().contains (savedRate) ? savedRate : (deviceRate == 44100 ? 44100 : 48000), juce::dontSendNotification);
+    updateBitDepths();
 
-    for (auto* c : { &stemModeBox, &rangeBox, &formatBox, &rateBox, &typeBox, &mixMasterBox })
+    for (auto* c : { &stemModeBox, &stemStartBox, &rangeBox, &formatBox, &rateBox, &typeBox, &mixMasterBox })
     {
         styleCombo (*c);
         addAndMakeVisible (*c);
@@ -1005,7 +1216,7 @@ ExportPanel::ExportPanel (te::Edit& e, const juce::File& session) : edit (e), se
     statusLabel.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (statusLabel);
 
-    setSize (680, 720);
+    setSize (680, 752);
     updateEnablement();
 }
 
@@ -1034,9 +1245,36 @@ void ExportPanel::setStemChecked (te::AudioTrack& t, bool checked)
 
 void ExportPanel::updateBitDepths()
 {
-    const auto type = (Export::FileType) juce::jlimit (0, 2, typeBox.getSelectedId() - 1);
-    const int wanted = formatBox.getSelectedId() > 0 ? formatBox.getSelectedId()
-                                                     : (AppSettings::get() != nullptr ? AppSettings::get()->getInt ("exportBitDepth", 24) : 24);
+    const auto type = (Export::FileType) juce::jlimit (0, 3, typeBox.getSelectedId() - 1);
+
+    // Le MP3 : des fréquences 44,1 et 48 kHz seulement
+    for (auto rate : Export::getSampleRates())
+        rateBox.setItemEnabled (rate, Export::getSampleRates (type).contains (rate));
+
+    if (! Export::getSampleRates (type).contains (rateBox.getSelectedId()))
+        rateBox.setSelectedId (48000, juce::dontSendNotification);
+
+    if (type == Export::FileType::mp3)
+    {
+        // Le MP3 se règle en kbps : 320 conseillé
+        const int current = formatBox.getSelectedId();
+        const int wanted = Export::getMp3Bitrates().contains (current) ? current
+                         : (AppSettings::get() != nullptr ? AppSettings::get()->getInt ("exportMp3Bitrate", 320) : 320);
+        formatBox.clear (juce::dontSendNotification);
+
+        for (auto kbps : Export::getMp3Bitrates())
+            formatBox.addItem (juce::String (kbps) + " kbps" + (kbps == 320 ? juce::String (" (conseillé)"_fr)
+                                                              : kbps == 128 ? juce::String (" (le plus léger)"_fr) : juce::String()), kbps);
+
+        formatBox.setSelectedId (Export::getMp3Bitrates().contains (wanted) ? wanted : 320, juce::dontSendNotification);
+        formatBox.setTooltip ("La qualité du MP3 : 320 kbps est la meilleure ; 128 kbps donne le fichier le plus léger."_fr);
+        return;
+    }
+
+    formatBox.setTooltip ("16 bits : CD (avec dither). 24 bits : conseillé pour tout le reste. 32 bits flottant : pour continuer à travailler les fichiers."_fr);
+    const int current = formatBox.getSelectedId();
+    const int wanted = current > 0 && current <= 32 ? current
+                                                    : (AppSettings::get() != nullptr ? AppSettings::get()->getInt ("exportBitDepth", 24) : 24);
     formatBox.clear (juce::dontSendNotification);
 
     for (auto bits : Export::getBitDepths (type))
@@ -1054,6 +1292,9 @@ Export::Options ExportPanel::getOptions() const
     o.mixMasterEffects = mixMasterBox.getSelectedId() != 2;
     o.stems = stemsToggle.getToggleState();
     o.stemMode = stemModeBox.getSelectedId() == 2 ? Export::StemMode::dry : Export::StemMode::withEffects;
+    o.stemStart = stemStartBox.getSelectedId() == 2 ? Export::StemStart::trackStart
+                : stemStartBox.getSelectedId() == 3 ? Export::StemStart::selection
+                                                    : Export::StemStart::songStart;
 
     for (int i = 0; i < stemToggles.size(); ++i)
         if (stemToggles[i]->getToggleState())
@@ -1075,8 +1316,13 @@ Export::Options ExportPanel::getOptions() const
             o.section = sectionIDs[r - 3];
     }
 
-    o.fileType = (Export::FileType) juce::jlimit (0, 2, typeBox.getSelectedId() - 1);
-    o.bitDepth = formatBox.getSelectedId() > 0 ? formatBox.getSelectedId() : 24;
+    o.fileType = (Export::FileType) juce::jlimit (0, 3, typeBox.getSelectedId() - 1);
+
+    if (o.fileType == Export::FileType::mp3)
+        o.mp3Bitrate = formatBox.getSelectedId() > 0 ? formatBox.getSelectedId() : 320;
+    else
+        o.bitDepth = formatBox.getSelectedId() > 0 ? formatBox.getSelectedId() : 24;
+
     o.sampleRate = rateBox.getSelectedId() > 0 ? (double) rateBox.getSelectedId() : 48000.0;
     o.normaliseMix = normaliseToggle.getToggleState();
     o.folder = folder;
@@ -1095,6 +1341,7 @@ void ExportPanel::updateEnablement()
         tb->setEnabled (stems && ! busy);
 
     stemModeBox.setEnabled (stems && ! busy);
+    stemStartBox.setEnabled (stems && ! busy);
     allStemsButton.setEnabled (! busy && ! stemToggles.isEmpty());
     noStemsButton.setEnabled (stems && ! busy);
     normaliseToggle.setEnabled (mixToggle.getToggleState() && ! busy && ! hasActiveMasterPlugin (edit));
@@ -1127,7 +1374,13 @@ void ExportPanel::startExport()
         settings->setBool ("exportNormalise", o.normaliseMix);
         settings->setInt ("exportStemMode", o.stemMode == Export::StemMode::dry ? 2 : 1);
         settings->setInt ("exportType", (int) o.fileType + 1);
-        settings->setInt ("exportBitDepth", o.bitDepth);
+        settings->setInt ("exportStemStart", o.stemStart == Export::StemStart::trackStart ? 2
+                                           : o.stemStart == Export::StemStart::selection ? 3 : 1);
+
+        if (o.fileType == Export::FileType::mp3)
+            settings->setInt ("exportMp3Bitrate", o.mp3Bitrate);
+        else
+            settings->setInt ("exportBitDepth", o.bitDepth);
         settings->setInt ("exportSampleRate", juce::roundToInt (o.sampleRate));
         settings->setBool ("exportOwnFolder", o.ownFolder);
         settings->setBool ("exportReport", o.writeReport);
@@ -1208,7 +1461,7 @@ void ExportPanel::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::surface1);
 
-    const char* captions[] = { "QUOI", "ZONE", "FORMAT", "NOM DES FICHIERS ET DOSSIER" };
+    const char* captions[] = { "QUOI", "ZONE DU MIX", "FORMAT", "NOM DES FICHIERS ET DOSSIER" };
 
     for (int i = 0; i < 4; ++i)
     {
@@ -1236,6 +1489,8 @@ void ExportPanel::resized()
     allStemsButton.setBounds (stemsRow.removeFromRight (54).reduced (0, 1));
     stemsRow.removeFromRight (10);
     stemModeBox.setBounds (stemsRow.reduced (0, 1));
+    r.removeFromTop (4);
+    stemStartBox.setBounds (r.removeFromTop (26).withTrimmedLeft (26).reduced (0, 1));
     r.removeFromTop (6);
 
     auto list = r.removeFromTop (196);

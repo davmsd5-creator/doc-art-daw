@@ -493,7 +493,7 @@ const Descriptor& saturationDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartSaturation";
-        d.name = "DOC ART Saturation";
+        d.name = "Saturation";
         d.shortName = "Saturation";
         d.menuHint = "saturation et exciter (bande, lampe, transistor)";
         d.category = "Couleur";
@@ -537,7 +537,7 @@ const Descriptor& imagerDescriptor()
     {
         Descriptor d;
         d.xmlType = "docartImager";
-        d.name = "DOC ART Stéréo"_fr;
+        d.name = "Stéréo"_fr;
         d.shortName = "Stereo";
         d.menuHint = "largeur par bande, graves en mono, phase"_fr;
         d.category = "Stéréo"_fr;

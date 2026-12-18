@@ -2,6 +2,7 @@
 
 #include "EditViewState.h"
 #include "ClipEdit.h"
+#include "Waveform.h"
 #include "Sections.h"
 
 //==============================================================================
@@ -297,6 +298,10 @@ public:
         La prise d'origine reste sur la piste. Une seule étape d'annulation. Renvoie la nouvelle piste. */
     te::AudioTrack* sendTakeToNewTrack (te::Clip&, double delta = 0.0);
 
+    // Fondus et volume des clips (clic droit et menu Audio) ; current : le clip dont on coche la valeur actuelle
+    static juce::PopupMenu makeFadeMenu (std::function<juce::Array<te::Clip*>()> selected, te::Clip* current, bool in);
+    static juce::PopupMenu makeGainMenu (std::function<juce::Array<te::Clip*>()> selected, te::Clip* current);
+
     // Ce qu'on dessine pendant l'enregistrement : en boucle, le passage en cours ET celui qui vient de finir.
     // from/to : où sur la ligne du temps ; source : où dans le fichier enregistré ; pass : 1, 2, 3... (0 hors boucle)
     struct RecordingBand { double from, to, source; int pass; bool live; };
@@ -344,6 +349,14 @@ private:
     };
 
     std::map<te::EditItemID, ThumbEntry> thumbnails;
+
+    struct WaveListener  : public juce::ChangeListener
+    {
+        std::function<void()> onChange;
+        void changeListenerCallback (juce::ChangeBroadcaster*) override  { if (onChange) onChange(); }
+    };
+
+    WaveListener waveListener;
     bool thumbnailsNeedCheck = false;
 
     /** Formes d'onde des prises en cours d'enregistrement (une par piste). */

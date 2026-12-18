@@ -582,69 +582,13 @@ namespace
     }
 }
 
-bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::File& dest, float glideMs)
+//==============================================================================
+/** Le cœur du rendu : `in` est le son du fichier à partir de l'échantillon `segStart` ; `out` reçoit le son corrigé. */
+static void processPassage (const Analysis& a, const std::vector<Note>& notes, double sr, double glide,
+                            juce::int64 segStart, const juce::AudioBuffer<float>& in, juce::AudioBuffer<float>& out)
 {
-    if (! a.ok)
-        return false;
-
-    juce::AudioFormatManager fm;
-    fm.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (a.source));
-
-    if (reader == nullptr)
-        return false;
-
-    const double sr = reader->sampleRate;
-    const auto total = reader->lengthInSamples;
-    const int numChannels = (int) juce::jmax (1u, reader->numChannels);
-
-    auto notes = notesIn;
-    sortNotes (notes);
-
-    dest.deleteFile();
-    std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (dest);
-
-    if (! static_cast<juce::FileOutputStream*> (os.get())->openedOk())
-        return false;
-
-    juce::WavAudioFormat wav;
-    auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (sr)
-                                              .withNumChannels (numChannels).withBitsPerSample (24));
-
-    if (writer == nullptr)
-        return false;
-
-    // Ce qui n'est pas dans la partie analysée est recopié tel quel
-    auto copyRange = [&] (juce::int64 from, juce::int64 to)
-    {
-        juce::AudioBuffer<float> block (numChannels, 65536);
-
-        for (auto pos = from; pos < to;)
-        {
-            const int n = (int) juce::jmin ((juce::int64) 65536, to - pos);
-            reader->read (&block, 0, n, pos, true, true);
-
-            if (! writer->writeFromAudioSampleBuffer (block, 0, n))
-                return false;
-
-            pos += n;
-        }
-
-        return true;
-    };
-
-    const double glide = juce::jlimit ((double) minGlideMs, (double) maxGlideMs, (double) glideMs) * 0.001;
-    const auto segStart = juce::jlimit ((juce::int64) 0, total, (juce::int64) ((a.offset - glide - 0.15) * sr));
-    const auto segEnd = juce::jlimit (segStart, total, (juce::int64) ((a.offset + a.length + glide + 0.15) * sr));
-    const int segLen = (int) (segEnd - segStart);
-
-    if (! copyRange (0, segStart))
-        return false;
-
-    if (segLen > 0)
-    {
-        juce::AudioBuffer<float> in (numChannels, segLen), out (numChannels, segLen);
-        reader->read (&in, 0, segLen, segStart, true, true);
+        const int segLen = in.getNumSamples();
+        const int numChannels = in.getNumChannels();
         out.makeCopyOf (in);
 
         // 1) Échantillon par échantillon : le décalage de la note, le lissage du vibrato, le volume, la hauteur chantée
@@ -807,6 +751,73 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
             }
         }
 
+}
+
+bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::File& dest, float glideMs)
+{
+    if (! a.ok)
+        return false;
+
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (a.source));
+
+    if (reader == nullptr)
+        return false;
+
+    const double sr = reader->sampleRate;
+    const auto total = reader->lengthInSamples;
+    const int numChannels = (int) juce::jmax (1u, reader->numChannels);
+
+    auto notes = notesIn;
+    sortNotes (notes);
+
+    dest.deleteFile();
+    std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (dest);
+
+    if (! static_cast<juce::FileOutputStream*> (os.get())->openedOk())
+        return false;
+
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (sr)
+                                              .withNumChannels (numChannels).withBitsPerSample (24));
+
+    if (writer == nullptr)
+        return false;
+
+    // Ce qui n'est pas dans la partie analysée est recopié tel quel
+    auto copyRange = [&] (juce::int64 from, juce::int64 to)
+    {
+        juce::AudioBuffer<float> block (numChannels, 65536);
+
+        for (auto pos = from; pos < to;)
+        {
+            const int n = (int) juce::jmin ((juce::int64) 65536, to - pos);
+            reader->read (&block, 0, n, pos, true, true);
+
+            if (! writer->writeFromAudioSampleBuffer (block, 0, n))
+                return false;
+
+            pos += n;
+        }
+
+        return true;
+    };
+
+    const double glide = juce::jlimit ((double) minGlideMs, (double) maxGlideMs, (double) glideMs) * 0.001;
+    const auto segStart = juce::jlimit ((juce::int64) 0, total, (juce::int64) ((a.offset - glide - 0.15) * sr));
+    const auto segEnd = juce::jlimit (segStart, total, (juce::int64) ((a.offset + a.length + glide + 0.15) * sr));
+    const int segLen = (int) (segEnd - segStart);
+
+    if (! copyRange (0, segStart))
+        return false;
+
+    if (segLen > 0)
+    {
+        juce::AudioBuffer<float> in (numChannels, segLen), out (numChannels, segLen);
+        reader->read (&in, 0, segLen, segStart, true, true);
+        processPassage (a, notes, sr, glide, segStart, in, out);
+
         if (! writer->writeFromAudioSampleBuffer (out, 0, segLen))
             return false;
     }
@@ -816,6 +827,178 @@ bool render (const Analysis& a, const std::vector<Note>& notesIn, const juce::Fi
 
     writer.reset();
     return dest.existsAsFile();
+}
+
+//==============================================================================
+static bool readFilePassage (const juce::File& file, double from, double to, juce::AudioBuffer<float>& out, double& sampleRate,
+                             juce::int64& firstSample)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+
+    if (reader == nullptr || to <= from)
+        return false;
+
+    sampleRate = reader->sampleRate;
+    firstSample = juce::jlimit ((juce::int64) 0, reader->lengthInSamples, (juce::int64) (from * sampleRate));
+    const auto last = juce::jlimit (firstSample, reader->lengthInSamples, (juce::int64) (to * sampleRate));
+
+    if (last <= firstSample)
+        return false;
+
+    out.setSize ((int) juce::jmax (1u, reader->numChannels), (int) (last - firstSample));
+    reader->read (&out, 0, out.getNumSamples(), firstSample, true, true);
+    return true;
+}
+
+bool readPassage (const Analysis& a, double from, double to, juce::AudioBuffer<float>& out, double& sampleRate)
+{
+    juce::int64 first = 0;
+    return readFilePassage (a.source, from, to, out, sampleRate, first);
+}
+
+bool renderPassage (const Analysis& a, const std::vector<Note>& notesIn, double from, double to, float glideMs,
+                    juce::AudioBuffer<float>& out, double& sampleRate)
+{
+    if (! a.ok || to <= from)
+        return false;
+
+    // Le passage avec de la marge (les repères de période et les transitions en ont besoin), puis seulement [from, to]
+    constexpr double margin = 0.25;
+    juce::AudioBuffer<float> in;
+    juce::int64 first = 0;
+
+    if (! readFilePassage (a.source, juce::jmax (0.0, from - margin), to + margin, in, sampleRate, first))
+        return false;
+
+    auto notes = notesIn;
+    sortNotes (notes);
+    const double glide = juce::jlimit ((double) minGlideMs, (double) maxGlideMs, (double) glideMs) * 0.001;
+    juce::AudioBuffer<float> corrected (in.getNumChannels(), in.getNumSamples());
+    processPassage (a, notes, sampleRate, glide, first, in, corrected);
+
+    const int skip = (int) juce::jlimit ((juce::int64) 0, (juce::int64) corrected.getNumSamples(),
+                                         (juce::int64) (from * sampleRate) - first);
+    const int length = juce::jlimit (0, corrected.getNumSamples() - skip, (int) ((to - from) * sampleRate));
+
+    if (length <= 0)
+        return false;
+
+    out.setSize (corrected.getNumChannels(), length);
+
+    for (int ch = 0; ch < corrected.getNumChannels(); ++ch)
+        out.copyFrom (ch, 0, corrected, ch, skip, length);
+
+    return true;
+}
+
+//==============================================================================
+Audition::Audition (juce::AudioDeviceManager& dm) : deviceManager (dm)
+{
+    deviceManager.addAudioCallback (this);
+}
+
+Audition::~Audition()
+{
+    deviceManager.removeAudioCallback (this);
+}
+
+void Audition::play (juce::AudioBuffer<float> buffer, double rate, bool shouldLoop, bool keepPosition, float gain)
+{
+    // Des fondus de 5 ms aux bords : pas de clic au départ, à la fin, ni à chaque tour de boucle
+    const int fade = juce::jmin (buffer.getNumSamples() / 2, juce::roundToInt (0.005 * rate));
+
+    if (fade > 0)
+    {
+        buffer.applyGainRamp (0, fade, 0.0f, 1.0f);
+        buffer.applyGainRamp (buffer.getNumSamples() - fade, fade, 1.0f, 0.0f);
+    }
+
+    buffer.applyGain (gain);
+    auto next = std::make_shared<const juce::AudioBuffer<float>> (std::move (buffer));
+
+    const juce::SpinLock::ScopedLockType sl (lock);
+    const bool continueFrom = keepPosition && playing && current != nullptr;
+    current = next;
+    sourceRate = rate;
+    loop = shouldLoop;
+
+    if (! continueFrom || position >= (double) current->getNumSamples())
+        position = 0.0;
+
+    playing = current->getNumSamples() > 0;
+    ++plays;
+}
+
+void Audition::stop()
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    playing = false;
+}
+
+bool Audition::isPlaying() const
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    return playing;
+}
+
+std::shared_ptr<const juce::AudioBuffer<float>> Audition::getCurrent() const
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    return current;
+}
+
+void Audition::audioDeviceAboutToStart (juce::AudioIODevice* device)
+{
+    deviceRate = device != nullptr && device->getCurrentSampleRate() > 0.0 ? device->getCurrentSampleRate() : 48000.0;
+}
+
+void Audition::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputs, int numOutputs,
+                                                 int numSamples, const juce::AudioIODeviceCallbackContext&)
+{
+    for (int ch = 0; ch < numOutputs; ++ch)
+        if (outputs[ch] != nullptr)
+            juce::FloatVectorOperations::clear (outputs[ch], numSamples);
+
+    const juce::SpinLock::ScopedTryLockType sl (lock);
+
+    if (! sl.isLocked() || ! playing || current == nullptr)
+        return;
+
+    const auto& b = *current;
+    const int length = b.getNumSamples();
+    const int channels = b.getNumChannels();
+    const double step = sourceRate / deviceRate;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        if (position >= (double) length)
+        {
+            if (! loop)
+            {
+                playing = false;
+                return;
+            }
+
+            position -= (double) length;
+        }
+
+        const int i0 = (int) position;
+        const int i1 = juce::jmin (length - 1, i0 + 1);
+        const float frac = (float) (position - (double) i0);
+
+        for (int ch = 0; ch < numOutputs; ++ch)
+        {
+            if (outputs[ch] == nullptr)
+                continue;
+
+            const int src = juce::jmin (ch, channels - 1);    // une prise mono sur les deux côtés
+            outputs[ch][i] = b.getSample (src, i0) + frac * (b.getSample (src, i1) - b.getSample (src, i0));
+        }
+
+        position += step;
+    }
 }
 
 static juce::File getTunedFolder (te::Edit& edit, const juce::File& original)
@@ -1213,6 +1396,33 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     listenButton.onClick = [this] { listen(); };
     applyButton.onClick = [this] { apply(); };
 
+    // Le transport et l'écoute, sans quitter la fenêtre
+    audition = std::make_unique<Tuning::Audition> (c.edit.engine.getDeviceManager().deviceManager);
+
+    style (startButton, juce::String::fromUTF8 ("\xe2\x8f\xae"), "Le curseur au début de la note choisie (ou de la vue)");
+    style (playButton, "Lecture", "Lecture / stop du morceau à partir du curseur (barre d'espace). Les corrections sont appliquées avant de jouer."_fr);
+    style (loopButton, "Boucle", "Lit en boucle les notes choisies (ou la vue) dans le morceau"_fr);
+    style (noteListenButton, "Écouter la note (N)"_fr, "Joue les notes choisies telles que tu les as réglées, sans rien appliquer"_fr);
+    style (compareButton, "Origine (O)", "Comparer : l'écoute joue la prise telle qu'elle a été chantée. Appuie encore pour revenir aux notes corrigées."_fr);
+    style (liveButton, "Entendre en glissant", "La note s'entend pendant que tu la montes ou la descends (avant d'appliquer)"_fr);
+
+    for (auto* b : { &loopButton, &compareButton, &liveButton })
+    {
+        b->setClickingTogglesState (true);
+        b->setColour (juce::TextButton::buttonOnColourId, Theme::goldDim);
+        b->setColour (juce::TextButton::textColourOnId, Theme::text);
+    }
+
+    liveButton.setToggleState (true, juce::dontSendNotification);
+    startButton.onClick = [this] { goToStart(); };
+    playButton.onClick = [this] { togglePlay(); };
+    loopButton.onClick = [this] { setLoopOnSelection (loopButton.getToggleState()); };
+    noteListenButton.onClick = [this] { auditionNotes (selection); };
+    compareButton.onClick = [this] { setCompareOriginal (compareButton.getToggleState()); };
+    liveButton.onClick = [this] { setLiveAudition (liveButton.getToggleState()); };
+
+    timeLabel.setJustificationType (juce::Justification::centredLeft);
+
     amountSlider.setRange (0.0, 100.0, 1.0);
     amountSlider.setValue (100.0, juce::dontSendNotification);
     amountSlider.setTextValueSuffix (" %");
@@ -1244,7 +1454,7 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
     gainLabel.setText ("Volume", juce::dontSendNotification);
     glideLabel.setText ("Transitions", juce::dontSendNotification);
 
-    for (auto* l : { &amountLabel, &straightenLabel, &gainLabel, &glideLabel, &statusLabel })
+    for (auto* l : { &amountLabel, &straightenLabel, &gainLabel, &glideLabel, &statusLabel, &timeLabel })
     {
         l->setColour (juce::Label::textColourId, Theme::textDim);
         l->setFont (Theme::font (12.0f));
@@ -1271,12 +1481,15 @@ NoteEditor::NoteEditor (te::WaveAudioClip& c) : clip (&c)
 
     setWantsKeyboardFocus (true);
     updateButtons();
-    setSize (1100, 660);
+    setSize (1100, 694);
     startTimerHz (25);
 }
 
 NoteEditor::~NoteEditor()
 {
+    ++auditionGeneration;
+    auditionPool.removeAllJobs (true, 4000);
+    audition.reset();
     stopWorker = true;
 
     if (worker.joinable())
@@ -1300,6 +1513,22 @@ void NoteEditor::timerCallback()
         repaint();
         return;
     }
+
+    // Le transport : lecture ou stop, et l'heure du curseur
+    auto& transport = clip->edit.getTransport();
+    const juce::String playText = transport.isPlaying() ? "Stop" : "Lecture";
+
+    if (playButton.getButtonText() != playText)
+        playButton.setButtonText (playText);
+
+    if (loopButton.getToggleState() != transport.looping.get())
+        loopButton.setToggleState (transport.looping.get(), juce::dontSendNotification);
+
+    timeLabel.setText (EditHelpers::formatTime (transport.getPosition().inSeconds(), true), juce::dontSendNotification);
+
+    // Le morceau repart (barre d'espace...) : l'écoute de la note s'arrête
+    if (transport.isPlaying() && audition != nullptr && audition->isPlaying() && ! dragAuditioning)
+        audition->stop();
 
     // Le curseur de lecture
     const auto pos = editTimeToFileTime (clip->edit.getTransport().getPosition().inSeconds());
@@ -1394,6 +1623,10 @@ void NoteEditor::updateButtons()
     glueButton.setEnabled (hasNotes && selection.size() >= 2);
     glideSlider.setEnabled (ready && analysis.ok);
     listenButton.setEnabled (ready && analysis.ok);
+    noteListenButton.setEnabled (hasNotes && ! selection.isEmpty());
+    compareButton.setEnabled (ready && analysis.ok);
+    compareButton.setToggleState (compareOriginal, juce::dontSendNotification);
+    liveButton.setToggleState (liveAudition, juce::dontSendNotification);
     applyButton.setEnabled (ready && analysis.ok && changed);
     revertButton.setEnabled (clip != nullptr && Tuning::isTuned (*clip));
 
@@ -1428,7 +1661,7 @@ void NoteEditor::updateSlidersFromSelection()
 //==============================================================================
 juce::Rectangle<int> NoteEditor::getRulerArea() const
 {
-    return { 64, 124, juce::jmax (10, getWidth() - 64 - 10), 18 };
+    return { 64, 158, juce::jmax (10, getWidth() - 64 - 10), 18 };
 }
 
 juce::Rectangle<int> NoteEditor::getNotesArea() const
@@ -1566,7 +1799,8 @@ void NoteEditor::paint (juce::Graphics& g)
     g.setFont (Theme::font (12.0f));
     g.drawText ("Gamme : "_fr + VocalSession::getKeyName (edit)
                 + ".  Glisse une note (Alt : au cent), ses bords : début et fin. Alt + clic : couper, G : recoller, "
-                  "double-clic : sur la gamme, flèches : un demi-ton. Molette : avancer, Cmd + molette : zoom."_fr,
+                  "double-clic : sur la gamme, flèches : un demi-ton, N : écouter, O : comparer à l'origine, espace : lecture. "
+                  "Molette : avancer, Cmd + molette : zoom."_fr,
                 14, 28, getWidth() - 28, 18, juce::Justification::centredLeft, true);
 
     auto ruler = getRulerArea();
@@ -1781,6 +2015,20 @@ void NoteEditor::resized()
     place (straightenLabel, straightenSlider, 108);
     place (gainLabel, gainSlider, 56);
     place (glideLabel, glideSlider, 76);
+
+    auto row3 = getLocalBounds().withTrimmedTop (122).removeFromTop (30).reduced (14, 2);
+    startButton.setBounds (row3.removeFromLeft (36));
+    row3.removeFromLeft (6);
+    playButton.setBounds (row3.removeFromLeft (80));
+    row3.removeFromLeft (6);
+    loopButton.setBounds (row3.removeFromLeft (70));
+    row3.removeFromLeft (10);
+    timeLabel.setBounds (row3.removeFromLeft (110));
+    liveButton.setBounds (row3.removeFromRight (160));
+    row3.removeFromRight (6);
+    compareButton.setBounds (row3.removeFromRight (110));
+    row3.removeFromRight (6);
+    noteListenButton.setBounds (row3.removeFromRight (150));
 
     auto area = getNotesArea();
     scrollBar.setBounds (area.getX(), area.getBottom() + 6, area.getWidth(), 12);
@@ -2029,6 +2277,157 @@ void NoteEditor::listen()
     transport.play (false);
 }
 
+//==============================================================================
+// L'écoute sans appliquer
+std::pair<double, double> NoteEditor::getPassage (const juce::Array<int>& indices) const
+{
+    double from = std::numeric_limits<double>::max(), to = 0.0;
+
+    for (int i : indices)
+        if (juce::isPositiveAndBelow (i, (int) notes.size()))
+        {
+            from = juce::jmin (from, notes[(size_t) i].start);
+            to = juce::jmax (to, notes[(size_t) i].end);
+        }
+
+    if (to <= from)
+        return { 0.0, 0.0 };
+
+    // Un peu d'air autour, et 10 s au plus
+    from = juce::jmax (analysis.offset, from - 0.04);
+    to = juce::jmin (juce::jmin (to + 0.04, from + 10.0), analysis.offset + analysis.length);
+    return { from, to };
+}
+
+void NoteEditor::requestAudition (double from, double to, bool loop, bool keepPosition)
+{
+    if (audition == nullptr || ! ready || ! analysis.ok || to <= from)
+        return;
+
+    lastFrom = from;
+    lastTo = to;
+    lastLoop = loop;
+    ++auditionRequests;
+
+    const int generation = ++auditionGeneration;
+    const auto notesNow = notes;
+    const float glide = glideMs;
+    const bool original = compareOriginal;
+    float gain = 1.0f;
+
+    if (auto wc = dynamic_cast<te::WaveAudioClip*> (clip.get()))
+        gain = juce::Decibels::decibelsToGain (wc->getGainDB());
+
+    // Le passage est rendu à côté (quelques millisecondes) : la souris reste fluide pendant qu'on glisse
+    auditionPool.addJob ([this, generation, notesNow, glide, original, from, to, loop, keepPosition, gain]
+    {
+        if (auditionGeneration != generation)
+            return;     // une demande plus récente arrive
+
+        juce::AudioBuffer<float> buffer;
+        double rate = 0.0;
+        const bool ok = original ? Tuning::readPassage (analysis, from, to, buffer, rate)
+                                 : Tuning::renderPassage (analysis, notesNow, from, to, glide, buffer, rate);
+
+        if (ok && auditionGeneration == generation && audition != nullptr)
+            audition->play (std::move (buffer), rate, loop, keepPosition, gain);
+    });
+}
+
+bool NoteEditor::auditionNotes (const juce::Array<int>& indices, bool loop)
+{
+    const auto [from, to] = getPassage (indices);
+
+    if (to <= from)
+    {
+        message ("Choisis d'abord une note (clic dessus), puis N pour l'écouter."_fr);
+        return false;
+    }
+
+    // Le morceau s'arrête : on n'entend que la note
+    if (clip->edit.getTransport().isPlaying())
+        clip->edit.getTransport().stop (false, false);
+
+    requestAudition (from, to, loop, false);
+    return true;
+}
+
+void NoteEditor::stopAudition()
+{
+    ++auditionGeneration;
+    dragAuditioning = false;
+
+    if (audition != nullptr)
+        audition->stop();
+}
+
+void NoteEditor::setCompareOriginal (bool shouldCompare)
+{
+    compareOriginal = shouldCompare;
+    updateButtons();
+
+    // Ce qu'on écoute change tout de suite, au même endroit : on entend la différence
+    if (audition != nullptr && audition->isPlaying())
+        requestAudition (lastFrom, lastTo, lastLoop, true);
+
+    message (compareOriginal ? "Comparaison : tu entends la prise telle qu'elle a été chantée (O pour revenir aux notes corrigées)."_fr
+                             : "Tu entends les notes corrigées."_fr);
+}
+
+//==============================================================================
+// Le transport
+void NoteEditor::togglePlay()
+{
+    auto& transport = clip->edit.getTransport();
+
+    if (transport.isPlaying())
+    {
+        transport.stop (false, false);
+        return;
+    }
+
+    stopAudition();
+
+    if (changed)
+        apply();
+
+    transport.play (false);
+}
+
+void NoteEditor::goToStart()
+{
+    double from = viewStart;
+
+    if (! selection.isEmpty() && juce::isPositiveAndBelow (selection.getFirst(), (int) notes.size()))
+        from = notes[(size_t) selection.getFirst()].start;
+
+    clip->edit.getTransport().setPosition (te::TimePosition::fromSeconds (juce::jmax (0.0, fileTimeToEditTime (from))));
+    repaint();
+}
+
+void NoteEditor::setLoopOnSelection (bool shouldLoop)
+{
+    auto& transport = clip->edit.getTransport();
+
+    if (shouldLoop)
+    {
+        auto [from, to] = getPassage (selection);
+
+        if (to <= from)
+        {
+            from = viewStart;
+            to = viewStart + viewLength;
+        }
+
+        const double a = juce::jmax (0.0, fileTimeToEditTime (from) - 0.2), b = fileTimeToEditTime (to) + 0.2;
+        transport.setLoopRange ({ te::TimePosition::fromSeconds (a), te::TimePosition::fromSeconds (b) });
+        transport.setPosition (te::TimePosition::fromSeconds (a));
+    }
+
+    transport.looping = shouldLoop;
+    loopButton.setToggleState (shouldLoop, juce::dontSendNotification);
+}
+
 te::AudioTrack* NoteEditor::createHarmony (Tuning::Interval interval)
 {
     auto wc = dynamic_cast<te::WaveAudioClip*> (clip.get());
@@ -2169,10 +2568,32 @@ void NoteEditor::mouseDrag (const juce::MouseEvent& e)
     }
 
     markChanged();
+
+    // On entend la note bouger : elle tourne en boucle pendant qu'on la tient, et change de hauteur en direct
+    if (liveAudition && ! clip->edit.getTransport().isPlaying())
+    {
+        const float target = notes[(size_t) dragNote].target;
+
+        if (! dragAuditioning)
+        {
+            dragAuditioning = true;
+            lastAuditionTarget = target;
+            const auto [from, to] = getPassage ({ dragNote });
+            requestAudition (from, to, true, false);
+        }
+        else if (std::abs (target - lastAuditionTarget) > 0.009f)
+        {
+            lastAuditionTarget = target;
+            requestAudition (lastFrom, lastTo, true, true);
+        }
+    }
 }
 
 void NoteEditor::mouseUp (const juce::MouseEvent& e)
 {
+    if (dragAuditioning)
+        stopAudition();
+
     // Alt + clic (sans glisser) sur une note : la couper là
     if (! dragging && dragMode == DragMode::pitch && e.mods.isAltDown() && juce::isPositiveAndBelow (dragNote, (int) notes.size()))
     {
@@ -2245,15 +2666,33 @@ bool NoteEditor::keyPressed (const juce::KeyPress& key)
         const auto mods = key.getModifiers();
         const bool alt = mods.isAltDown();
 
-        if (key.isKeyCode (juce::KeyPress::upKey) && ! mods.isCommandDown())
+        if ((key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey)) && ! mods.isCommandDown())
         {
-            transposeSelection (alt ? 0.1f : 1.0f, ! alt);
+            const float sign = key.isKeyCode (juce::KeyPress::upKey) ? 1.0f : -1.0f;
+            transposeSelection (sign * (alt ? 0.1f : 1.0f), ! alt);
+
+            // La note s'entend à sa nouvelle hauteur
+            if (liveAudition && ! clip->edit.getTransport().isPlaying() && ! selection.isEmpty())
+                requestAudition (getPassage (selection).first, getPassage (selection).second, false, false);
+
             return true;
         }
 
-        if (key.isKeyCode (juce::KeyPress::downKey) && ! mods.isCommandDown())
+        if (key == juce::KeyPress ('n', juce::ModifierKeys::noModifiers, 0))
         {
-            transposeSelection (alt ? -0.1f : -1.0f, ! alt);
+            auditionNotes (selection);
+            return true;
+        }
+
+        if (key == juce::KeyPress ('o', juce::ModifierKeys::noModifiers, 0))
+        {
+            setCompareOriginal (! compareOriginal);
+            return true;
+        }
+
+        if (key == juce::KeyPress::spaceKey && audition != nullptr && audition->isPlaying())
+        {
+            stopAudition();     // la barre d'espace arrête d'abord l'écoute de la note
             return true;
         }
 

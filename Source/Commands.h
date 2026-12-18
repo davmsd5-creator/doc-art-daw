@@ -107,6 +107,11 @@ namespace CommandIDs
         allTracksHeightDown,
 
         // Phase 2B : la coupe automatique des silences
-        cutSilences
+        cutSilences,
+
+        // Correction B : le zoom vertical des formes d'onde
+        waveZoomIn,
+        waveZoomOut,
+        waveZoomReset
     };
 }

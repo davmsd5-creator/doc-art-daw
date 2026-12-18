@@ -489,7 +489,7 @@ namespace
             auto header = getLocalBounds().removeFromTop (44);
             g.setColour (Theme::gold);
             g.setFont (Theme::font (17.0f, true));
-            g.drawText ("DOC ART Nettoyage", header.reduced (16, 0), juce::Justification::centredLeft, false);
+            g.drawText (DenoisePlugin::getPluginName(), header.reduced (16, 0), juce::Justification::centredLeft, false);
             g.setColour (Theme::textDim);
             g.setFont (Theme::font (11.5f));
             g.drawText ("le bruit de fond, appris tout seul", header.reduced (16, 0).withTrimmedLeft (178), juce::Justification::centredLeft, false);

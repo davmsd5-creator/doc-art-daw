@@ -19,7 +19,7 @@ public:
     DenoisePlugin (te::PluginCreationInfo);
     ~DenoisePlugin() override;
 
-    static const char* getPluginName()                      { return "DOC ART Nettoyage"; }
+    static const char* getPluginName()                      { return "Nettoyage"; }
     static const char* xmlTypeName;
 
     juce::String getName() const override                   { return getPluginName(); }
