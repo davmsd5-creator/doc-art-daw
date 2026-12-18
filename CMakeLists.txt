@@ -80,6 +80,7 @@ set(DOCART_SOURCES
     Source/VoiceChain.cpp
     Source/PitchCorrect.cpp
     Source/Presets.cpp
+    Source/PresetLibrary.cpp
     Source/Tuning.cpp
     Source/Align.cpp
     Source/Clean.cpp
@@ -116,7 +117,9 @@ set(DOCART_SOURCES
     Source/SelfTestEditPro.cpp
     Source/SelfTestPlugins.cpp
     Source/SelfTestProject.cpp
-    Source/SelfTestExportPro.cpp)
+    Source/SelfTestExportPro.cpp
+    Source/SelfTestEngine.cpp
+    Source/SelfTestLibrary.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

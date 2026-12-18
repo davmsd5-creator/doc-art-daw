@@ -270,7 +270,7 @@ void SelfTestKit::addPluginTests (MainComponent& mc, std::vector<Step>& steps, C
         edit.getUndoManager().beginNewTransaction ("Ajouter la chaîne");
         const int appended = EffectChains::load (st->c->pluginList, "Voix test", false);
         const auto cChain = EffectChains::describe (st->c->pluginList);
-        check (appended == 3 && Mixer::getInserts (st->c->pluginList).size() == 4 && cChain.startsWith ("DOC ART Gate"),
+        check (appended == 3 && Mixer::getInserts (st->c->pluginList).size() == 4 && cChain.startsWith ("Gate"),
                "« Ajouter à la suite » garde les effets en place : "_fr + cChain);
 
         // 8 cases au plus
@@ -286,7 +286,7 @@ void SelfTestKit::addPluginTests (MainComponent& mc, std::vector<Step>& steps, C
         edit.undo();
         edit.undo();
         const auto bBack = EffectChains::describe (st->b->pluginList);
-        check (bBack.startsWith ("DOC ART Saturation") && Mixer::getInserts (st->b->pluginList).size() == 1,
+        check (bBack.startsWith ("Saturation") && Mixer::getInserts (st->b->pluginList).size() == 1,
                "Annuler le chargement rend les effets d'avant ("_fr + bBack + ")");
 
         // Recharger pour le test du son (B et A identiques)

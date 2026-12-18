@@ -3,6 +3,8 @@
 #include "Markers.h"
 #include "Shortcuts.h"
 #include "EffectChains.h"
+#include "PresetLibrary.h"
+#include "Mixer.h"
 #include "ProjectSafety.h"
 #include "HistoryPanel.h"
 
@@ -20,6 +22,7 @@ MainComponent::MainComponent (te::Engine& e, juce::ApplicationCommandManager& cm
     // (chaque changement trouvé obligeait le moteur à reconstruire ses appareils, ce qui coupait la lecture)
     engine.getDeviceManager().setMidiDeviceScanIntervalSeconds (0);
 
+    transportBar.setEngine (&engine);
     addAndMakeVisible (transportBar);
     addAndMakeVisible (statusBar);
     addAndMakeVisible (startScreen);
@@ -1374,6 +1377,64 @@ void MainComponent::showStudioSetup()
     showPanelWindow ("Configuration du studio", new StudioSetupPanel (engine), this);
 }
 
+void MainComponent::showLibraryPanel()
+{
+    PresetLibraryPanel::Actions actions;
+    juce::Component::SafePointer<MainComponent> sp (this);
+
+    actions.currentProject = [sp]
+    {
+        return sp != nullptr ? sp->projectFile.getFileNameWithoutExtension() : juce::String();
+    };
+    actions.showMessage = [sp] (const juce::String& m) { if (sp != nullptr) sp->showMessage (m); };
+
+    actions.loadChain = [sp] (const juce::String& name, bool factory) -> juce::String
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return "Ouvre d'abord une session."_fr;
+
+        auto* track = sp->arrangeView != nullptr ? sp->arrangeView->getViewState().getSelectedTrack() : nullptr;
+        auto* audio = dynamic_cast<te::AudioTrack*> (track);
+
+        if (audio == nullptr)
+            return "Sélectionne d'abord la piste qui doit recevoir la chaîne."_fr;
+
+        sp->edit->getUndoManager().beginNewTransaction ("Chaîne vocale : "_fr + name);
+        const int added = factory ? EffectChains::loadFactoryChain (audio->pluginList, name, true)
+                                  : EffectChains::load (audio->pluginList, name, true);
+        return added > 0 ? "Chaîne « "_fr + name + " » chargée sur " + audio->getName() + " : "
+                               + EffectChains::describe (audio->pluginList) + ". Annuler pour revenir."_fr
+                         : "La chaîne « "_fr + name + " » n'a pas pu être chargée."_fr;
+    };
+
+    actions.loadPreset = [sp] (const juce::String& pluginKey, const juce::String& name, bool factory) -> juce::String
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return "Ouvre d'abord une session."_fr;
+
+        auto* track = sp->arrangeView != nullptr ? sp->arrangeView->getViewState().getSelectedTrack() : nullptr;
+        auto* audio = dynamic_cast<te::AudioTrack*> (track);
+
+        if (audio == nullptr)
+            return "Sélectionne d'abord une piste."_fr;
+
+        for (auto* p : Mixer::getInserts (audio->pluginList))
+            if (Presets::getKey (*p) == pluginKey)
+            {
+                const bool ok = factory ? PresetLibrary::applyFactoryPreset (*p, name)
+                                        : Presets::load (*p, name);
+                return ok ? "Preset « "_fr + name + " » chargé sur " + audio->getName() + ". Annuler pour revenir."_fr
+                          : "Le preset « "_fr + name + " » n'a pas pu être chargé."_fr;
+            }
+
+        return "La piste " + audio->getName() + " n'a pas l'effet de ce preset (" + pluginKey
+             + ") : ajoute-le dans la console, puis recharge le preset."_fr;
+    };
+
+    showPanelWindow ("Bibliothèque : presets, collections, chaînes vocales"_fr,
+                     new PresetLibraryPanel (actions), this);
+}
+
 void MainComponent::showAbout()
 {
     showInfo ("DOC ART STUDIO",
@@ -2561,7 +2622,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix, prepareMaster,
                                     showAutomation, toggleAutomationRead,
                                     addMarker, nextMarker, previousMarker, nudgeLeft, nudgeRight, nudgeLeftGrid, nudgeRightGrid, editShortcuts,
-                                    saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles,
+                                    saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
@@ -2675,6 +2736,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
                                 info.setTicked (working && mixerShown); break;
         case showPluginScanner: info.setInfo ("Rechercher mes plugins (VST3 / AU)...", "Trouver tes plugins VST3 et AU", "Studio", 0); break;
+        case showPresetLibrary: info.setInfo ("Bibliothèque : presets, collections, chaînes vocales..."_fr,
+                                              "Presets par rôle vocal, collections personnelles et chaînes d'effets"_fr, "Studio", 0); break;
 
         case playStop:          info.setInfo ("Lecture / Stop", "Lecture / Stop", "Transport", 0);
                                 info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
@@ -2761,6 +2824,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case deviceTest:        runDeviceTestFromMenu(); return true;
         case about:             showAbout(); return true;
         case showPluginScanner: MixerView::showPluginScanner (engine, this); return true;
+        case showPresetLibrary: showLibraryPanel(); return true;
         default: break;
     }
 
@@ -3067,6 +3131,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
         case 5:
             m.addCommandItem (cm, studioSetup);
+            m.addCommandItem (cm, showPresetLibrary);
             m.addCommandItem (cm, showPluginScanner);
             m.addCommandItem (cm, editShortcuts);
             m.addCommandItem (cm, restartAudio);

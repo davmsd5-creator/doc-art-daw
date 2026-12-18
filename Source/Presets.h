@@ -58,6 +58,7 @@ private:
     void rebuildMenu();
     void choose (int id);
     void askName();
+    void askManage();
     void askDelete();
 
     te::Plugin& plugin;

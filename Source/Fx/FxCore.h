@@ -104,6 +104,38 @@ namespace Fx
     };
 
     //==============================================================================
+    /** Lissage d'un paramètre (étape 9) : quand un réglage change d'un coup (bouton tourné,
+        automation, preset), la valeur glisse vers sa cible en ~20 ms au lieu de sauter :
+        pas de clic ni de « zipper » dans le son. Les paramètres à choix ne passent pas ici. */
+    struct ParamSmoother
+    {
+        void reset (float value) noexcept               { current = value; started = true; }
+        float get() const noexcept                      { return current; }
+
+        /** Avance d'un bloc de `numSamples` vers `target` et renvoie la valeur du bloc. */
+        float next (float target, int numSamples, double sampleRate) noexcept
+        {
+            if (! started)
+            {
+                reset (target);
+                return current;
+            }
+
+            const double blockSeconds = sampleRate > 0.0 ? (double) numSamples / sampleRate : 0.0;
+            const float k = (float) (1.0 - std::exp (-blockSeconds / 0.020));   // constante de temps : 20 ms
+            current += (target - current) * k;
+
+            if (std::abs (target - current) < 1.0e-6f)
+                current = target;
+
+            return current;
+        }
+
+        float current = 0.0f;
+        bool started = false;
+    };
+
+    //==============================================================================
     /** Le traitement du son d'un effet. Tout se passe sur le fil audio : pas d'allocation dans process(). */
     class Processor
     {

@@ -2,6 +2,7 @@
 
 #include "Commands.h"
 #include "VocalSession.h"
+#include "EngineMonitor.h"
 
 //==============================================================================
 /** Une petite case cliquable : légende en haut (TEMPO), valeur en dessous (98.00). */
@@ -23,6 +24,16 @@ public:
         }
     }
 
+    /** En rouge quand ça va mal (décrochages audio, processeur saturé). */
+    void setAlert (bool shouldAlert)
+    {
+        if (shouldAlert != alert)
+        {
+            alert = shouldAlert;
+            repaint();
+        }
+    }
+
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
@@ -35,13 +46,14 @@ public:
         g.setColour (Theme::textFaint);
         g.setFont (Theme::captionFont());
         g.drawText (caption, inner.removeFromTop (13), juce::Justification::centredLeft, false);
-        g.setColour (isEnabled() ? Theme::text : Theme::textFaint);
+        g.setColour (alert ? Theme::record.brighter (0.25f) : (isEnabled() ? Theme::text : Theme::textFaint));
         g.setFont (Theme::font (16.0f, true));
         g.drawText (value, inner, juce::Justification::centredLeft, true);
     }
 
 private:
     juce::String caption, value;
+    bool alert = false;
 };
 
 //==============================================================================
@@ -74,6 +86,9 @@ public:
         setup (exportButton, CommandIDs::exportAudio, "Exporter le mix et les pistes en WAV (Cmd+E)");
         setup (saveButton, CommandIDs::saveSession, "Enregistrer la session (Cmd+S)");
         setup (homeButton, CommandIDs::goHome, "Accueil : nouvelle session, sessions récentes"_fr);
+        setup (cpuBox, CommandIDs::studioSetup,
+               "Charge du processeur et décrochages audio depuis l'ouverture. Clique pour la carte son : "
+               "monte le tampon si ça décroche pendant le mixage."_fr);
 
         playButton.setOnColour (Theme::play);
         recordButton.setOnColour (Theme::record);
@@ -90,12 +105,15 @@ public:
     /** Le bouton de la console est allumé quand la console est affichée. */
     void setMixerShown (bool shown)     { mixerButton.setToggleState (shown, juce::dontSendNotification); }
 
+    /** Le moteur, pour l'indicateur de charge et de décrochages (étape 9). */
+    void setEngine (te::Engine* e)      { engine = e; updateCpu (true); }
+
     void setEdit (te::Edit* e)
     {
         edit = e;
 
         for (auto* c : getChildren())
-            if (c != &homeButton && c != &setupButton)
+            if (c != &homeButton && c != &setupButton && c != &cpuBox)
                 c->setEnabled (edit != nullptr);
 
         signatureBox.setEnabled (false);
@@ -151,7 +169,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced (12, 9);
-        const bool compact = getWidth() < 1380;
+        const bool compact = getWidth() < 1520;   // laisse la place à l'indicateur processeur (étape 9)
         const bool veryCompact = getWidth() < 1230;
 
         logoArea = veryCompact ? juce::Rectangle<int>() : r.removeFromLeft (170);
@@ -182,9 +200,9 @@ public:
         loopButton.setBounds (r.removeFromLeft (44));
         r.removeFromLeft (12);
 
-        counterArea = r.removeFromLeft (160);
+        counterArea = r.removeFromLeft (150);
         r.removeFromLeft (10);
-        tempoBox.setBounds (r.removeFromLeft (84));
+        tempoBox.setBounds (r.removeFromLeft (80));
         r.removeFromLeft (6);
         signatureBox.setVisible (! compact);
 
@@ -194,11 +212,14 @@ public:
             r.removeFromLeft (6);
         }
 
-        keyBox.setBounds (r.removeFromLeft (122));
+        keyBox.setBounds (r.removeFromLeft (112));
         r.removeFromLeft (10);
         metronomeButton.setBounds (r.removeFromLeft (42));
         r.removeFromLeft (6);
-        countInBox.setBounds (r.removeFromLeft (juce::jmin (112, r.getWidth())));
+        countInBox.setBounds (r.removeFromLeft (juce::jmin (100, r.getWidth())));
+        r.removeFromLeft (6);
+        cpuBox.setVisible (! veryCompact);
+        cpuBox.setBounds (r.removeFromLeft (juce::jmin (138, r.getWidth())));
     }
 
 private:
@@ -266,13 +287,42 @@ public:
 
 private:
 
+    void updateCpu (bool force = false)
+    {
+        if (engine == nullptr)
+            return;
+
+        const auto snap = EngineMonitor::snapshot (*engine);
+
+        // Nouveau départ du compteur quand la carte son change (ou quand le compteur repart à zéro)
+        if (snap.deviceName != cpuDeviceName || snap.xruns < xrunBaseline)
+        {
+            cpuDeviceName = snap.deviceName;
+            xrunBaseline = snap.xruns;
+        }
+
+        const int dropped = juce::jmax (0, snap.xruns - xrunBaseline);
+        cpuBox.setValue (EngineMonitor::transportText (snap, dropped));
+        cpuBox.setAlert (dropped > 0 || snap.cpuPercent >= 85);
+        juce::ignoreUnused (force);
+    }
+
     void timerCallback() override
     {
         updateValues();
+
+        if (++cpuTicks >= 10)       // l'indicateur se rafraîchit 2 fois par seconde, pas 20
+        {
+            cpuTicks = 0;
+            updateCpu();
+        }
     }
 
     juce::ApplicationCommandManager& commandManager;
+    te::Engine* engine = nullptr;
     te::Edit* edit = nullptr;
+    juce::String cpuDeviceName;
+    int xrunBaseline = 0, cpuTicks = 0;
     juce::String sessionName, barsText, timeText;
     bool sessionModified = false, recording = false;
 
@@ -282,7 +332,8 @@ private:
                importButton { "importer", Icons::importAudio() }, setupButton { "carteSon", Icons::gear() },
                saveButton { "sauver", Icons::save() }, homeButton { "accueil", Icons::folder() },
                mixerButton { "console", Icons::mixer() }, exportButton { "exporter", Icons::exportAudio() };
-    ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr }, countInBox { "DÉCOMPTE"_fr };
+    ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr }, countInBox { "DÉCOMPTE"_fr },
+             cpuBox { "PROCESSEUR" };
 
     juce::Rectangle<int> logoArea, counterArea;
 };

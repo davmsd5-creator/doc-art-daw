@@ -1,24 +1,19 @@
-## DOC ART STUDIO V6 - étape 8 : l'export pro (groupes, retours d'effet, WAV / AIFF / FLAC, 96 kHz, rapport)
+## DOC ART STUDIO V6 - étape 9 : le moteur (charge processeur, décrochages, latence, test de charge 48 pistes)
 
 La V6 transforme DOC ART STUDIO en studio pro. Chaque étape a sa page ; celle-ci est la plus récente.
 
-### Exporter séparément les groupes et les effets
-- Dans la fenêtre **Exporter** (Cmd+E), la liste « Séparément » montre maintenant les pistes, **les groupes** (par exemple « Bus Voix (groupe) » : toutes les voix qui y sortent, passées par ses effets et son volume) et **les retours d'effet** (« Reverb (retour d'effet) » : seulement le son de la réverbe, sans le son direct des voix).
-- **Tout** coche tout d'un clic (export multipiste), **Aucune** décoche tout. Tous les fichiers commencent au même instant.
+### Voir si le moteur tient
+- Dans la barre du haut, le nouvel indicateur **PROCESSEUR** montre la charge du processeur et le nombre de **décrochages** audio depuis l'ouverture du studio (par exemple « 12 % · 0 décroch. »). Il passe en rouge si ça décroche ou si le processeur sature. Un clic dessus ouvre la fenêtre **Carte son**.
+- La fenêtre **Carte son** (Studio > Carte son, ou la roue dentée) affiche maintenant en direct : la carte, la fréquence, le **tampon** (en échantillons et en millisecondes), la **latence** d'entrée, de sortie et aller-retour (le retard que tu entends au casque quand tu t'écoutes en enregistrant), la charge et les décrochages. La barre du bas montre aussi la latence et les décrochages.
+- Si ça craque pendant le mixage : monte le tampon (512 ou 1024). Pour chanter sans retard : tampon bas (128 ou 256). L'indicateur te dit tout de suite si ça tient.
 
-### Le mix pour le mastering
-- Le mix peut sortir **sans les effets du Master** (DOC ART Master, limiteur...) : c'est ce qu'on envoie à un ingénieur de mastering. Le volume du Master reste.
+### Des réglages sans clic
+- Tous les réglages des effets DOC ART **glissent en douceur** (~20 ms) quand tu tournes un bouton, quand une automation bouge ou quand tu charges un réglage : plus de petits clics dans le son.
 
-### Formats et zones
-- **WAV, AIFF ou FLAC** (le FLAC est deux fois plus léger, sans perte), en **16 bits** (avec dither), **24 bits** ou **32 bits flottant** (WAV), à **44,1, 48, 88,2 ou 96 kHz**.
-- Nouvelle zone : **d'un repère au suivant** (ou du dernier repère à la fin du morceau).
-
-### Ranger et vérifier
-- Option **dossier à part** : chaque export dans son propre dossier « Ma chanson - 2026-12-13 22h40 ».
-- Après l'export, chaque fichier est **mesuré** (LUFS, crête vraie) : le résultat du mix s'affiche, et un **Rapport d'export.txt** est écrit à côté des fichiers (réglages, zone, format, ce que contient chaque fichier, ses niveaux, et un avertissement si ça risque de saturer).
-
-### Tests
-554 tests automatiques, dont 27 pour cette étape : piste, groupe et retour d'effet exportés seuls (le bon son, au bon niveau, sans le son direct pour l'effet), les mêmes en « sèches », la session jamais modifiée, AIFF, FLAC et WAV 96 kHz (vrai rendu à 96 kHz, même son dans les trois formats), mix sans les effets du Master (-12 dB d'écart mesuré), export entre deux repères (1,5 s), dossier à part, mesure du mix et rapport, fenêtre Exporter.
+### Vérifié par les tests
+- **Enregistrement multipiste** : 4 pistes armées sur 4 entrées différentes, enregistrées en même temps, chacune avec son propre son — vérifié automatiquement.
+- **Test de charge** : 48 pistes avec trois effets DOC ART chacune (144 effets), lecture et rendu du mix mesurés, sans erreur et sans saturer.
+- 574 tests automatiques au total, dont 20 pour cette étape.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).

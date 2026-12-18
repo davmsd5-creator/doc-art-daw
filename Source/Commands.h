@@ -91,6 +91,9 @@ namespace CommandIDs
         nudgeRightGrid,
         editShortcuts,
 
+        // Bibliothèque : presets, collections, chaînes vocales (cahier des charges V6)
+        showPresetLibrary,
+
         // Projet (V6, étape 7)
         saveNewVersion,
         showHistory,

@@ -125,6 +125,7 @@ NativePlugin::NativePlugin (te::PluginCreationInfo info, const Fx::Descriptor& d
     }
 
     current.resize (descriptor.params.size(), 0.0f);
+    smoothers.resize (descriptor.params.size());
     processor = descriptor.createProcessor();
     processor->meters = &meters;
 
@@ -135,10 +136,7 @@ NativePlugin::NativePlugin (te::PluginCreationInfo info, const Fx::Descriptor& d
     }
 
     if (descriptor.wantsTempo)
-    {
-        timerCallback();
-        startTimerHz (4);
-    }
+        timerCallback();    // le minuteur ne tourne que pendant que le plugin est initialisé
 }
 
 NativePlugin::~NativePlugin()
@@ -154,11 +152,26 @@ void NativePlugin::initialise (const te::PluginInitialisationInfo& info)
 {
     sampleRate = info.sampleRate;
     processor->prepare (sampleRate, juce::jmax (16, info.blockSizeSamples));
+
+    // Les paramètres partent de leur valeur actuelle : pas de glissement au démarrage du rendu
+    for (size_t i = 0; i < descriptor.params.size(); ++i)
+        smoothers[i].reset (params[i]->getCurrentValue());
+
+    if (descriptor.wantsTempo)
+    {
+        timerCallback();
+        startTimerHz (4);
+    }
     inGain = Fx::dbToGain (params[specs.size() - 2]->getCurrentValue());
     outGain = Fx::dbToGain (params[specs.size() - 1]->getCurrentValue());
 }
 
-void NativePlugin::deinitialise() {}
+// Sans ça, un plugin gardé en vie après la fermeture de sa session (copie d'export, historique)
+// continuait de lire le tempo d'une session détruite : plantage.
+void NativePlugin::deinitialise()
+{
+    stopTimer();
+}
 
 void NativePlugin::reset()
 {
@@ -196,8 +209,14 @@ void NativePlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     const size_t np = descriptor.params.size();
 
+    // Chaque réglage glisse vers sa cible (~20 ms) : tourner un bouton ou une automation
+    // ne fait pas de clic. Les paramètres à choix (forme, mode...) changent tout de suite.
     for (size_t i = 0; i < np; ++i)
-        current[i] = params[i]->getCurrentValue();
+    {
+        const float target = params[i]->getCurrentValue();
+        current[i] = descriptor.params[i].isChoice() ? target
+                                                      : smoothers[i].next (target, n, sampleRate);
+    }
 
     const float targetIn = Fx::dbToGain (params[np]->getCurrentValue());
     const float targetOut = Fx::dbToGain (params[np + 1]->getCurrentValue());

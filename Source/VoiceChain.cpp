@@ -279,6 +279,14 @@ std::vector<VoiceChainPlugin::Preset> VoiceChainPlugin::getPresets()
         { "Chœurs (en retrait)"_fr,           150, -3.0f, -1.0f, 3.0f, 6500, 7.0f, -20.0f, 3.0f, 12.0f, 150.0f, 5.0f, -2.0f },
         { "Ad-libs (présents)"_fr,            130, -2.0f, 4.5f, 2.5f, 7000, 5.0f, -24.0f, 5.0f, 4.0f, 80.0f, 30.0f, -1.0f },
         { "Neutre (tout à plat)"_fr,           20, 0.0f, 0.0f, 0.0f, 6500, 0.0f, 0.0f, 1.0f, 10.0f, 120.0f, 0.0f, 0.0f },
+        // Rôles vocaux (cahier des charges V6) : mêmes réglages que la bibliothèque centrale
+        { "Afrobeat Lead",                    100, -2.5f, 3.0f, 3.5f, 6500, 6.0f, -20.0f, 3.5f, 8.0f, 110.0f, 15.0f, 0.0f },
+        { "Modern Lead",                       90, -2.0f, 2.5f, 3.0f, 6800, 5.0f, -19.0f, 3.0f, 10.0f, 130.0f, 10.0f, 0.0f },
+        { "Smooth Lead",                       85, -1.5f, 1.5f, 2.0f, 6000, 4.0f, -16.0f, 2.5f, 15.0f, 180.0f, 8.0f, 0.0f },
+        { "Choir Compression",                150, -3.0f, -1.0f, 3.0f, 6500, 7.0f, -20.0f, 3.0f, 12.0f, 150.0f, 5.0f, -2.0f },
+        { "Soft Backings",                    140, -2.5f, 0.0f, 2.5f, 6200, 6.0f, -18.0f, 2.5f, 18.0f, 200.0f, 5.0f, -3.0f },
+        { "Aggressive Ad-libs",               130, -2.0f, 4.5f, 2.5f, 7000, 5.0f, -24.0f, 5.0f, 4.0f, 80.0f, 30.0f, -1.0f },
+        { "Clean Speech",                      90, -2.0f, 2.0f, 1.5f, 6500, 5.0f, -18.0f, 2.5f, 8.0f, 150.0f, 5.0f, 0.0f },
     };
 }
 

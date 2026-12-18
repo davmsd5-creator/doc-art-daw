@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VocalSession.h"
+#include "EngineMonitor.h"
 
 //==============================================================================
 /** Ouvre un composant dans une petite fenêtre (non bloquante). */
@@ -50,7 +51,8 @@ inline void showInfo (const juce::String& title, const juce::String& message,
 
 //==============================================================================
 /** Configuration du studio : choix de la carte son, fréquence, tampon, entrées. */
-class StudioSetupPanel  : public juce::Component
+class StudioSetupPanel  : public juce::Component,
+                          private juce::Timer
 {
 public:
     explicit StudioSetupPanel (te::Engine& e)
@@ -76,12 +78,18 @@ public:
         inputsInfo.setColour (juce::Label::textColourId, Theme::textDim);
         addAndMakeVisible (inputsInfo);
 
+        detail.setFont (Theme::font (12.5f));
+        detail.setColour (juce::Label::textColourId, Theme::text);
+        addAndMakeVisible (detail);
+        updateDetail();
+        startTimerHz (2);
+
         copyFiles.setButtonText ("Copier les fichiers importés dans le dossier de la session (recommandé)"_fr);
         copyFiles.setToggleState (AppSettings::get()->getBool ("copyImportedFiles", true), juce::dontSendNotification);
         copyFiles.onClick = [this] { AppSettings::get()->setBool ("copyImportedFiles", copyFiles.getToggleState()); };
         addAndMakeVisible (copyFiles);
 
-        setSize (600, 640);
+        setSize (600, 690);
     }
 
     void paint (juce::Graphics& g) override
@@ -97,14 +105,23 @@ public:
         r.removeFromTop (6);
         copyFiles.setBounds (r.removeFromBottom (26));
         inputsInfo.setBounds (r.removeFromBottom (34));
+        detail.setBounds (r.removeFromBottom (40));
         r.removeFromBottom (8);
         selector.setBounds (r);
     }
 
 private:
+    void updateDetail()
+    {
+        detail.setText (EngineMonitor::detailText (EngineMonitor::snapshot (engine)),
+                        juce::dontSendNotification);
+    }
+
+    void timerCallback() override   { updateDetail(); }
+
     te::Engine& engine;
     juce::AudioDeviceSelectorComponent selector;
-    juce::Label title, help, inputsInfo;
+    juce::Label title, help, inputsInfo, detail;
     juce::ToggleButton copyFiles;
 };
 
@@ -136,7 +153,7 @@ public:
         g.setFont (Theme::font (12.5f));
 
         g.setColour (Theme::textDim);
-        g.drawText (deviceText, r.removeFromRight (460), juce::Justification::centredRight, true);
+        g.drawText (deviceText, r.removeFromRight (560), juce::Justification::centredRight, true);
 
         g.setColour (Theme::text);
         g.drawText (message, r, juce::Justification::centredLeft, true);
@@ -145,14 +162,17 @@ public:
 private:
     void timerCallback() override
     {
-        auto& dm = engine.getDeviceManager().deviceManager;
         juce::String t;
 
-        if (auto* d = dm.getCurrentAudioDevice())
+        const auto snap = EngineMonitor::snapshot (engine);
+
+        if (snap.hasDevice)
         {
-            t << d->getName() << "  |  " << juce::String (d->getCurrentSampleRate() / 1000.0, 1) << " kHz"
-              << "  |  " "tampon " << d->getCurrentBufferSizeSamples()
-              << "  |  " "processeur " << juce::roundToInt (dm.getCpuUsage() * 100.0) << " %";
+            t << snap.deviceName << "  |  " << EngineMonitor::comma (snap.sampleRate / 1000.0, 1) << " kHz"
+              << "  |  " "tampon " << snap.bufferSamples
+              << "  |  " "latence " << EngineMonitor::comma (snap.roundTripMs, 1) << " ms"
+              << "  |  " "processeur " << snap.cpuPercent << " %"
+              << "  |  " "décrochages "_fr << snap.xruns;
         }
         else
         {

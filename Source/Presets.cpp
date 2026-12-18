@@ -1,4 +1,5 @@
 #include "Presets.h"
+#include "PresetLibrary.h"
 #include "Dialogs.h"
 
 namespace Presets
@@ -259,6 +260,7 @@ void PresetBar::rebuildMenu()
 {
     box.clear (juce::dontSendNotification);
     auto* menu = box.getRootMenu();
+    const auto key = Presets::getKey (plugin);
 
     if (! factory.isEmpty())
     {
@@ -268,20 +270,41 @@ void PresetBar::rebuildMenu()
             box.addItem (factory[i], 1 + i);
     }
 
-    mine = Presets::getNames (Presets::getKey (plugin));
+    mine = Presets::getNames (key);
+    auto infos = PresetLibrary::listPresets ({}, {}, false, key);
+
+    // Favoris d'abord, puis par catégorie de rôle vocal
+    bool anyFav = false;
+
+    for (auto& i : infos)
+        anyFav = anyFav || i.favourite;
+
+    if (anyFav)
+    {
+        menu->addSectionHeader ("★ Favoris");
+
+        for (auto& i : infos)
+            if (i.favourite)
+                box.addItem ("★ " + i.name, 1000 + mine.indexOf (i.name));
+    }
+
     menu->addSectionHeader ("Mes réglages"_fr);
 
     if (mine.isEmpty())
         box.addItem ("(aucun pour l'instant)", 999);
 
-    for (int i = 0; i < mine.size(); ++i)
-        box.addItem (mine[i], 1000 + i);
+    for (auto& i : infos)
+        box.addItem ((i.favourite ? "★ " : "") + i.name
+                         + (i.category.isNotEmpty() ? "  ·  " + i.category : ""),
+                     1000 + mine.indexOf (i.name));
 
     box.setItemEnabled (999, false);
     menu->addSeparator();
     box.addItem ("Enregistrer mes réglages..."_fr, 2000);
+    box.addItem ("Gérer mes réglages (favori, catégorie, renommer, dupliquer)..."_fr, 2002);
     box.addItem ("Supprimer un de mes réglages..."_fr, 2001);
     box.setItemEnabled (2001, ! mine.isEmpty());
+    box.setItemEnabled (2002, ! mine.isEmpty());
 }
 
 void PresetBar::choose (int id)
@@ -306,6 +329,10 @@ void PresetBar::choose (int id)
     {
         askDelete();
     }
+    else if (id == 2002)
+    {
+        askManage();
+    }
 
     box.setSelectedId (0, juce::dontSendNotification);
 }
@@ -327,9 +354,78 @@ void PresetBar::askName()
     askForText ("Enregistrer mes réglages"_fr, "Nom du réglage (tu le retrouveras dans toutes tes sessions) :"_fr, "Ma voix", "Enregistrer",
                 [sp] (juce::String name)
     {
-        if (sp != nullptr && name.trim().isNotEmpty())
-            sp->saveAs (name.trim());
+        if (sp == nullptr || name.trim().isEmpty())
+            return;
+
+        juce::PopupMenu cats;
+        cats.addSectionHeader ("Catégorie (rôle vocal) :"_fr);
+        cats.addItem ("Sans catégorie"_fr, [sp, name]
+        {
+            if (sp != nullptr && PresetLibrary::savePreset (sp->plugin, name.trim(), {}))
+                sp->rebuildMenu();
+        });
+
+        for (auto& c : PresetLibrary::getCategories())
+            cats.addItem (c, [sp, name, c]
+            {
+                if (sp != nullptr && PresetLibrary::savePreset (sp->plugin, name.trim(), c))
+                    sp->rebuildMenu();
+            });
+
+        cats.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sp.getComponent()));
     });
+}
+
+void PresetBar::askManage()
+{
+    juce::Component::SafePointer<PresetBar> sp (this);
+    const auto key = Presets::getKey (plugin);
+    juce::PopupMenu m;
+
+    for (auto& info : PresetLibrary::listPresets ({}, {}, false, key))
+    {
+        juce::PopupMenu one;
+        const auto name = info.name;
+        one.addItem (info.favourite ? "Retirer des favoris" : "Mettre en favori", [sp, key, name, fav = info.favourite]
+        {
+            PresetLibrary::setPresetFavourite (key, name, ! fav);
+            if (sp != nullptr) sp->rebuildMenu();
+        });
+
+        juce::PopupMenu cats;
+
+        for (auto& c : PresetLibrary::getCategories())
+            cats.addItem (c, c == info.category, false, [sp, key, name, c]
+            {
+                PresetLibrary::setPresetCategory (key, name, c);
+                if (sp != nullptr) sp->rebuildMenu();
+            });
+
+        one.addSubMenu ("Catégorie"_fr, cats);
+        one.addItem ("Renommer...", [sp, key, name]
+        {
+            askForText ("Renommer le réglage"_fr, "Nouveau nom :"_fr, name, "Renommer",
+                        [sp, key, name] (juce::String n)
+            {
+                if (n.trim().isNotEmpty())
+                    PresetLibrary::renamePreset (key, name, n.trim());
+                if (sp != nullptr) sp->rebuildMenu();
+            });
+        });
+        one.addItem ("Dupliquer...", [sp, key, name]
+        {
+            askForText ("Dupliquer le réglage"_fr, "Nom de la copie :"_fr, name + " copie", "Dupliquer",
+                        [sp, key, name] (juce::String n)
+            {
+                if (n.trim().isNotEmpty())
+                    PresetLibrary::duplicatePreset (key, name, n.trim());
+                if (sp != nullptr) sp->rebuildMenu();
+            });
+        });
+        m.addSubMenu ((info.favourite ? "★ " : "") + name, one);
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
 }
 
 void PresetBar::askDelete()
@@ -342,10 +438,20 @@ void PresetBar::askDelete()
     for (auto& n : mine)
         m.addItem (n, [sp, type, n]
         {
-            Presets::remove (type, n);
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                              .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                              .withTitle ("Confirmer")
+                                              .withMessage ("Supprimer définitivement le réglage « "_fr + n + " » ?"_fr)
+                                              .withButton ("Supprimer", 1)
+                                              .withButton ("Annuler", 0),
+                                          [sp, type, n] (int result)
+            {
+                if (result == 1)
+                    Presets::remove (type, n);
 
-            if (sp != nullptr)
-                sp->rebuildMenu();
+                if (sp != nullptr)
+                    sp->rebuildMenu();
+            });
         });
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));

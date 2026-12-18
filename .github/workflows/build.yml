@@ -121,6 +121,7 @@ jobs:
           cp "$RUNNER_TEMP/selftest/capture-mix.png" "dist/Apercu-Proposer-un-mix-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-master.png" "dist/Apercu-Master-pour-le-streaming-Mac.png" || true
           cp "$RUNNER_TEMP/selftest/capture-master-effet.png" "dist/Apercu-DOC-ART-Master-Mac.png" || true
+          cp "$RUNNER_TEMP/selftest/capture-moteur.png" "dist/Apercu-Moteur-Mac.png" || true
           # Les fenêtres des effets DOC ART de la V6 (toutes, sans changer ce fichier à chaque effet)
           for f in "$RUNNER_TEMP"/selftest/capture-fx-*.png; do if [ -e "$f" ]; then cp "$f" "dist/Apercu-$(basename "$f" .png | sed 's/^capture-//')-Mac.png"; fi; done
           cp "$RUNNER_TEMP/selftest/report.txt" "dist/Test-Mac.txt" || true
@@ -157,9 +158,11 @@ jobs:
     needs: mac
     # Seulement si l'appli Mac est bien sur la page de l'étape (c'est là que ce Mac la récupère)
     if: needs.mac.outputs.page == 'ok'
-    # macos-14 = Mac M1 (Apple Silicon). Depuis le 12/12, aucune machine « macos-15 » Apple Silicon n'était
-    # attribuée à ce test (annulé au bout de 15 minutes d'attente, sans démarrer) : on passe sur macos-14.
-    runs-on: macos-14
+    # Mac Apple Silicon (M1, M2...). macos-15 puis macos-14 n'ont produit aucun rapport aux étapes 6 à 8
+    # (machine jamais attribuée, job annulé sans démarrer) : on passe sur macos-latest, l'image arm64
+    # courante de GitHub. Le job reste facultatif (continue-on-error) : il ne bloque ni la fabrication
+    # Mac/Windows ni la publication.
+    runs-on: macos-latest
     timeout-minutes: 25
     continue-on-error: true
     env:

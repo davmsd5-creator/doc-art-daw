@@ -71,8 +71,7 @@ PitchCorrectPlugin::PitchCorrectPlugin (te::PluginCreationInfo info) : te::Plugi
     key->attachToCurrentValue (keyValue);
     scale->attachToCurrentValue (scaleValue);
 
-    timerCallback();
-    startTimerHz (4);
+    timerCallback();    // le minuteur ne tourne que pendant que le plugin est initialisé (voir plus bas)
 }
 
 PitchCorrectPlugin::~PitchCorrectPlugin()
@@ -149,9 +148,16 @@ void PitchCorrectPlugin::initialise (const te::PluginInitialisationInfo& info)
     yinDiff.assign ((size_t) integration + 1, 0.0f);
     ring.assign ((size_t) bufferSize, 0.0f);
     reset();
+    timerCallback();
+    startTimerHz (4);
 }
 
-void PitchCorrectPlugin::deinitialise() {}
+// Sans ça, un plugin gardé en vie après la fermeture de sa session (copie d'export, historique)
+// continuait de lire la tonalité d'une session détruite : plantage.
+void PitchCorrectPlugin::deinitialise()
+{
+    stopTimer();
+}
 
 void PitchCorrectPlugin::reset()
 {

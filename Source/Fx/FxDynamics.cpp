@@ -567,6 +567,22 @@ const Descriptor& compDescriptor()
             { "Parallèle (New York)"_fr, { { "threshold", -35 }, { "ratio", 8 }, { "attack", 2 }, { "release", 100 }, { "mix", 40 } } },
             { "Beat : punch", { { "threshold", -14 }, { "ratio", 3 }, { "attack", 30 }, { "release", 120 }, { "sidechainHpf", 80 },
                                 { "detection", 0 } } },
+            // Rôles vocaux (cahier des charges V6, §9.3) : mêmes réglages que la bibliothèque centrale
+            { "Modern Lead", { { "threshold", -20 }, { "ratio", 3 }, { "attack", 12 }, { "release", 140 }, { "knee", 6 } } },
+            { "Afrobeat Lead", { { "threshold", -24 }, { "ratio", 4 }, { "attack", 5 }, { "release", 80 }, { "knee", 3 }, { "sidechainHpf", 90 } } },
+            { "Smooth Lead", { { "threshold", -18 }, { "ratio", 2 }, { "attack", 25 }, { "release", 250 }, { "knee", 9 } } },
+            { "Choir Compression", { { "threshold", -20 }, { "ratio", 2.5f }, { "attack", 30 }, { "release", 300 }, { "knee", 9 } } },
+            { "Harmony Control", { { "threshold", -22 }, { "ratio", 3.5f }, { "attack", 15 }, { "release", 180 }, { "knee", 6 } } },
+            { "Soft Backings", { { "threshold", -18 }, { "ratio", 2 }, { "attack", 30 }, { "release", 280 }, { "knee", 9 } } },
+            { "Present Backings", { { "threshold", -23 }, { "ratio", 3.5f }, { "attack", 10 }, { "release", 120 }, { "knee", 4 } } },
+            { "Aggressive Ad-libs", { { "threshold", -26 }, { "ratio", 6 }, { "attack", 3 }, { "release", 70 }, { "knee", 2 } } },
+            { "Smooth Ad-libs", { { "threshold", -20 }, { "ratio", 2.5f }, { "attack", 18 }, { "release", 200 }, { "knee", 8 } } },
+            { "Vocal Glue", { { "threshold", -16 }, { "ratio", 1.8f }, { "attack", 30 }, { "release", 300 }, { "autoRelease", 1 }, { "knee", 6 } } },
+            { "Vocal Density", { { "threshold", -28 }, { "ratio", 5 }, { "attack", 8 }, { "release", 110 }, { "mix", 55 }, { "knee", 4 } } },
+            { "Clean Speech", { { "threshold", -19 }, { "ratio", 2.5f }, { "attack", 8 }, { "release", 160 }, { "knee", 8 }, { "sidechainHpf", 100 } } },
+            { "Podcast Voice", { { "threshold", -21 }, { "ratio", 3 }, { "attack", 6 }, { "release", 130 }, { "knee", 6 }, { "sidechainHpf", 80 } } },
+            { "Parallel Vocal Punch", { { "threshold", -35 }, { "ratio", 8 }, { "attack", 2 }, { "release", 100 }, { "mix", 40 } } },
+            { "Afrobeat Vocal Density", { { "threshold", -32 }, { "ratio", 6 }, { "attack", 4 }, { "release", 90 }, { "mix", 45 }, { "sidechainHpf", 90 } } },
         };
         d.createProcessor = [] { return std::make_unique<CompProcessor> (compDescriptor()); };
         d.createDisplay = [] (EditorHost& h)

@@ -1,6 +1,6 @@
 # DOC ART STUDIO — Document de passation technique (HANDOFF)
 
-Dernière mise à jour : 13 décembre 2026, fin de la V6 étape 8 (export pro).
+Dernière mise à jour : 17 décembre 2026, phase Bibliothèque (presets, collections, chaînes vocales) terminée en local, après l'étape 9 (moteur). Étape 9 et phase Bibliothèque en attente de publication GitHub (accès en écriture bloqué, voir section 3).
 Dépôt : `github.com/davmsd5-creator/doc-art-daw`, branche de travail **`studio-voix`** (toutes les versions V1 à V6 y sont).
 
 > À lire en entier avant de toucher au code. Les sections 0 et 4 évitent les erreurs qui ont déjà coûté cher.
@@ -63,7 +63,8 @@ doc-art-daw/
     ├── Commands.h              Identifiants des commandes (CommandIDs)
     ├── EngineSetup.h           Création du moteur, AppSettings (réglages de l'appli), traductions françaises de JUCE
     ├── StartScreen.h           Écran d'accueil
-    ├── TransportBar.h          Barre de transport
+    ├── TransportBar.h          Barre de transport (dont l'indicateur processeur / décrochages)
+    ├── EngineMonitor.h         Surveillance du moteur : charge, décrochages, tampon, latence (étape 9)
     ├── Theme.h, DocArtCommon.h, FrenchText.h (suffixe _fr), Dialogs.h, AddTrackDialog.h, InputMeter.h
     ├── EditHelpers.h           Outils communs : insertAudioFile, formatTime, couleurs, menus d'effets par catégorie, chemins du projet
     ├── EditViewState.h         État de l'affichage (zoom, hauteurs des pistes, couloirs d'automation)
@@ -120,9 +121,10 @@ Détail complet pour l'utilisateur dans `README.md`. Résumé :
   5. Prises et édition : vrais fondus enchaînés aux raccords, récupérer une prise supprimée, repères, décalage fin, raccourcis personnalisables.
   6. Plugins externes : catégories, chaînes d'effets, réglages VST3 / AU, plugins introuvables.
   7. Projet : sauvegarde automatique, récupération après incident, historique, fichiers manquants, rassembler, nouvelle version.
-  8. **Export pro** (voir section 3) : groupes et retours d'effet exportés seuls, WAV / AIFF / FLAC, 16 / 24 / 32 bits flottant, 44,1 à 96 kHz, mix sans les effets du Master, zones entre repères, dossier à part, mesure des niveaux et rapport d'export.
+  8. **Export pro** : groupes et retours d'effet exportés seuls, WAV / AIFF / FLAC, 16 / 24 / 32 bits flottant, 44,1 à 96 kHz, mix sans les effets du Master, zones entre repères, dossier à part, mesure des niveaux et rapport d'export.
+  9. **Moteur** (voir section 3) : indicateur processeur / décrochages dans la barre de transport, tampon et latence affichés (fenêtre Carte son + barre d'état), lissage de tous les paramètres des effets DOC ART (~20 ms), enregistrement multipiste et test de charge (48 pistes, 144 effets) vérifiés par le test automatique.
 
-**Tests** : le test automatique complet (`--selftest`) compte **554 vérifications** (527 à l'étape 7, + 27 à l'étape 8), toutes « OK » en local (Linux, 13/12/2026). La CI l'exécute sur Windows et Mac à chaque version ; V6.5 : Windows et Mac réussis. Une vérification « [ECHEC] » fait échouer la fabrication (le rapport doit finir par `SELFTEST OK`).
+**Tests** : le test automatique complet (`--selftest`) compte **574 vérifications** (554 à l'étape 8, + 20 à l'étape 9, groupe `Moteur`), toutes « OK » en local (Linux, 17/12/2026). La CI l'exécute sur Windows et Mac à chaque version. Une vérification « [ECHEC] » fait échouer la fabrication (le rapport doit finir par `SELFTEST OK`).
 
 ---
 
@@ -135,7 +137,9 @@ Détail complet pour l'utilisateur dans `README.md`. Résumé :
 | `fb88bdf` | Correctif Mac (barre de menus qui retenait une piste) | V6.5 : Windows ✔, Mac ✔ (page `voix-v6-etape-5`) |
 | `2ee9b54` | V6, étape 6 : plugins externes | Windows ✔, Mac ✔ (page `voix-v6-etape-6`, 34 fichiers) |
 | `fd012c1` | V6, étape 7 : sécurité des projets | poussé avec l'étape 8 (sa page n'est pas fabriquée à part : l'étape 8 la contient) |
-| `1d308e8` | V6, étape 8 : export pro + ce HANDOFF.md | fabrication lancée le 13/12/2026 à 21:50 UTC (page `voix-v6-etape-8`) |
+| `1d308e8` + `0fcfb05` | V6, étape 8 : export pro + HANDOFF | page `voix-v6-etape-8` publiée le 13/12/2026, CI Mac/Windows verte (vérifié le 17/12) |
+| `42be33f` | V6, étape 9 : moteur | **local seulement** : push refusé (app GitHub en lecture seule, 403), pas de CI ni de page `voix-v6-etape-9` pour l'instant ; patch de secours hors dépôt |
+| phase Bibliothèque | Presets centraux, collections, chaînes vocales (§15, §21, §24) | **local seulement**, même blocage ; `.github/etape.env` inchangé tant que l'étape 9 n'est pas publiée |
 
 ### Étape 8 (export pro) — ce qui a été fait
 
@@ -150,7 +154,28 @@ Logique (dans `Export.cpp`) :
 - **Après l'export** : chaque fichier est mesuré dans un fil à part (`Loudness::analyseFile` : LUFS intégré, True Peak, crête, durée), puis `Rapport d'export.txt` est écrit dans le dossier (réglages, zone, format, chaque fichier, ce qu'il contient, ses niveaux, avertissements > 0 dBTP ou > -1 dBTP pour le mix). Le résumé (« Mix : -14,0 LUFS, crête vraie -1,0 dBTP ») s'affiche dans la fenêtre et dans le message de fin.
 - **Fenêtre Exporter** (680 × 720) : mix avec / sans les effets du Master, liste des pistes + groupes + retours d'effet avec « Tout » / « Aucune », zones (tout, boucle, sections, d'un repère au suivant), format / résolution / fréquence, dossier à part, rapport. Réglages gardés dans AppSettings (`exportType`, `exportMixMaster`, `exportOwnFolder`, `exportReport`, `exportSampleRate`…).
 
-Si la page de version de l'étape 8 n'existe pas encore sur GitHub, vérifier la fabrication (section 6, « Suivre la CI »).
+### Étape 9 (moteur) — ce qui a été fait
+
+Nouveau : `Source/EngineMonitor.h` (lecture seule, fil interface : charge CPU, décrochages `getXRunCount()`, tampon, latences entrée/sortie/aller-retour en ms, textes français avec virgule) et `Source/SelfTestEngine.cpp` (groupe `Moteur`, 20 vérifications). Modifiés : `TransportBar.h` (case PROCESSEUR cliquable → Carte son, rouge si décrochages ou CPU ≥ 85 %, compteur remis à zéro quand la carte change ; seuils de compacité relevés pour lui laisser la place à 1440 px), `Dialogs.h` (détail tampon/latence dans la fenêtre Carte son, rafraîchi 2×/s ; latence + décrochages dans la barre d'état), `Fx/FxCore.h` + `Fx/FxPlugin.*` (lissage `Fx::ParamSmoother` ~20 ms de tous les paramètres continus des effets DOC ART dans `applyToBuffer` ; les choix restent instantanés ; initialisé à la valeur courante dans `initialise`), `MainComponent.h/.cpp` (branchement moteur → barre de transport, `reopenSessionForTest()` pour les tests), `CMakeLists.txt`, `.github/workflows/build.yml` (job Apple Silicon : `macos-latest` au lieu de `macos-14`, toujours `continue-on-error`).
+
+Vérifications du groupe `Moteur` : instantané moteur et textes, conversion échantillons→ms, réponse du lissage (0,63 à 20 ms, sans dépassement), **enregistrement simultané de 4 pistes sur 4 entrées** (carte simulée portée à 8 entrées, session rouverte, fréquences et niveaux mesurés par piste), **charge** : 48 pistes × 3 effets DOC ART (EQ, Compresseur, Gate), lecture de 2 s mesurée (tête de lecture du graphe, délai de préparation avant de pomper l'audio) et rendu du mix de 3 s mesuré, capture `capture-moteur.png`.
+
+Correctif trouvé pendant l'étape 9 (plantage intermittent du test complet, backtrace gdb) : les minuteurs de DOC ART Justesse et des effets à tempo lisaient la session même après sa fermeture (plugin gardé en vie par une copie d'export ou l'historique). Ils ne tournent plus que pendant que le plugin est initialisé (`initialise`/`deinitialise`).
+
+Audit fil audio (étape 9) : aucune allocation, aucun verrou, aucun accès fichier dans les `applyToBuffer` maison (Voix, Justesse, Nettoyage, Master, effets DOC ART) ; analyses et chargements tournent sur des fils à part (`Thread::launch`, worker d'Accorder, export). Rien à corriger de ce côté.
+
+### Phase Bibliothèque (presets, collections, chaînes vocales) — ce qui a été fait
+
+Cahier des charges V6 §15 (moteur central de presets), §21 (Vocal Chain Manager), §24 (Personal Preset Collections), en étendant l'existant (`Presets` « mes réglages », `EffectChains` étape 6), sans casser les anciens fichiers ni les sessions `.docart`. **Local seulement** (même blocage GitHub que l'étape 9) ; test complet **596/596, SELFTEST OK** (574 avant, +22 vérifications du groupe `Bibliotheque`, capture `capture-bibliotheque.png` vérifiée à l'œil).
+
+Nouveau : `Source/PresetLibrary.h/.cpp` (moteur central + collections + fenêtre Bibliothèque) et `Source/SelfTestLibrary.cpp` (groupe `Bibliotheque`). Modifiés : `EffectChains.h/.cpp`, `Presets.h/.cpp` (barre de réglages : favoris, catégories, gérer), `MixerView.h/.cpp` (menu Chaînes enrichi), `MainComponent.h/.cpp` + `Commands.h` (Studio > Bibliothèque), `Fx/FxDynamics.cpp` et `VoiceChain.cpp` (presets d'usine par rôle vocal), `SelfTest.cpp`/`SelfTestKit.h`, `SelfTestPlugins.cpp` (noms simples), `CMakeLists.txt`.
+
+- **Presets (§15)** : métadonnées ajoutées au XML `DOCART_REGLAGE` existant (`category`, `favourite`, `version`, `created`, `modified`) ; anciens fichiers sans métadonnées lus tels quels (catégorie vide, version 1). Catégories Lead, Chœurs, Backs, Ad-libs, Bus vocal, Mastering, Voix parlée, Créatif. Recherche, filtre catégorie/favoris/effet, renommage, duplication (la copie n'hérite pas du favori), suppression avec confirmation dans l'interface, import/export XML validé. Réenregistrer archive l'ancienne version dans `Versions/<nom>.v<N>.xml` à côté du preset ; retour à une version possible (l'actuelle est archivée avant restauration). Paramètres réels sauvegardés (état complet pour VST3/AU via `Presets`).
+- **Collections (§24)** : dossier `Collections` sous la racine des presets, XML `DOCART_COLLECTION`, items (effet + nom + usine ou non). Création, renommage, duplication, suppression avec confirmation, favori, catégorie, recherche, versions archivées comme les presets, collections globales ou **par projet** (attribut `project` : visibles seulement dans ce projet, les globales partout). L'export embarque le XML réel des presets utilisateur ; l'import restaure collection **et** presets (versions existantes archivées). Un preset, une collection et une chaîne restent trois choses distinctes.
+- **Chaînes vocales (§21)** : `EffectChains` étendu (catégorie par rôle, favori, renommage, duplication, import/export, versions, réorganisation et contournement d'un effet **dans la chaîne enregistrée**, comparaison lisible : effets, ordre, nombre de réglages différents à position égale, `id` ignoré). 7 chaînes d'usine avec effets natifs et états réels : Afrobeat Lead Chain, Modern Lead Vocal, Smooth Vocal Chain, Wide Backing Vocals, Choir Bus, Aggressive Ad-libs, Clean Speech. Chargement sur la piste sélectionnée (remplacer/ajouter), Annuler pour revenir, aucune modification sans geste de l'utilisateur.
+- **Presets d'usine par rôle** : compresseur (Modern Lead, Afrobeat Lead, Smooth Lead, Choir Compression, Harmony Control, Soft/Present Backings, Aggressive/Smooth Ad-libs, Vocal Glue, Vocal Density, Clean Speech, Podcast Voice, Parallel Vocal Punch, Afrobeat Vocal Density) et Voix (Afrobeat/Modern/Smooth Lead, Choir Compression, Soft Backings, Aggressive Ad-libs, Clean Speech), mêmes valeurs dans la bibliothèque centrale et dans les fenêtres des effets, éditables comme les autres.
+- **Noms simples à l'affichage** dans les descriptions de chaînes et la Bibliothèque (Voix, Compresseur, EQ, Reverb…) ; identifiants internes inchangés (`docartVoix`, `docartComp`…), sessions compatibles.
+- Pièges de cette phase : un littéral accentué passé à `replaceWithText` sans `_fr` écrit du mojibake dans le fichier (et un XML sans déclaration d'encodage est relu de travers) ; `ninja -j 4` peut être tué par manque de mémoire sur la VM de développement, compiler en `-j 2` ; dans un test qui rouvre la session, libérer les `Ptr` de pistes/plugins de l'ancienne session avant la réouverture, sinon plantage à la fermeture.
 
 ---
 
@@ -161,7 +186,7 @@ Si la page de version de l'étape 8 n'existe pas encore sur GitHub, vérifier la
 2. **Barre de menus macOS** : elle garde les `PopupMenu` (et leurs lambdas) en vie. Une lambda de menu ne doit **jamais capturer un `te::Track::Ptr` ni un pointeur brut vers l'Edit** (plantage à la réouverture d'une session). Capturer `juce::Component::SafePointer<MainComponent>` + `te::EditItemID`, et retrouver la piste au clic. Un test garde-fou existe (« pl0 »).
 3. **Textes non ASCII** : tout littéral avec accents, « », etc. doit porter le suffixe **`_fr`** (`"Écrire"_fr`), sinon il s'affiche en mojibake (« Ã  »). Vérifier les captures du test.
 4. **CI et `build.yml`** : GitHub refuse (403) de créer la page de version d'un commit qui modifie `build.yml` si un commit plus récent est poussé pendant sa fabrication → après un commit qui touche `build.yml`, attendre la fin de sa fabrication avant de pousser à nouveau. La concurrence est `cancel-in-progress: false` : un push pendant une fabrication met le suivant en attente (un troisième push remplace celui en attente).
-5. **Test sur Mac Apple Silicon (job « Test sur Mac Apple Silicon », `needs: mac`)** : `macos-15` n'obtenait jamais de machine → passé sur `macos-14`, mais en V6.5 et V6.6 GitHub l'a encore **annulé une seconde après la fin du job Mac** (aucun pas exécuté). La version Mac **universelle** (arm64 + x86_64) est fabriquée et testée sur `macos-15-intel` ; elle n'est donc **pas encore testée automatiquement sur une puce M**. Piste : vérifier la disponibilité des runners arm64 pour ce dépôt (`macos-14` / `macos-latest`) ou rendre ce job facultatif.
+5. **Test sur Mac Apple Silicon (job « Test sur Mac Apple Silicon », `needs: mac`)** : `macos-15` puis `macos-14` n'ont jamais produit de rapport (étapes 6 à 8 : machine non attribuée, job annulé sans démarrer). La version Mac **universelle** (arm64 + x86_64) est fabriquée et testée sur `macos-15-intel` ; elle n'est donc **pas encore testée automatiquement sur une puce M**. À l'étape 9, le job est passé sur `macos-latest` (image arm64 courante), toujours facultatif (`continue-on-error`) : vérifier si un rapport `Test-Mac-Apple-Silicon.txt` apparaît enfin sur la page de l'étape 9.
 6. **Rendu Tracktion** : voir section 3 (sortie « none » ignorée au rendu ; entrées des groupes ajoutées automatiquement même si non autorisées).
 7. **Automation** : pendant la lecture, les valeurs automatisées sont écrites dans l'état des plugins de façon asynchrone ; `ArrangeView` ignore les changements de propriétés des plugins sauf `busNum` / `enabled` (sinon redessin permanent). En mode Écriture, Tracktion passe la piste en Latch à la fin.
 8. **Couloirs de prises** : les fondus enchaînés sont de petits clips cachés (« crossfade clips ») ; `Lanes::audioClips()` et `ClipEdit::isEditable` les excluent ; toute opération de montage commence par `removeCrossfades` et finit par `tidy` (qui les recrée).
@@ -172,27 +197,20 @@ Si la page de version de l'étape 8 n'existe pas encore sur GitHub, vérifier la
 - **Pas d'export MP3 / AAC** (aucun encodeur libre intégré à JUCE ; LAME demanderait un programme externe).
 - **Automation du Master** : pas encore de couloir d'automation pour la piste Master.
 - **Écoute d'un couloir de prise en solo** : petits artefacts possibles aux bords (préexistant, mineur).
-- **Phase 2.1 du cahier des charges V6** (enregistrement multipiste : plusieurs entrées simultanées, moniteur, latence) : existe en partie depuis la V1 (une entrée par piste, armement de plusieurs pistes), mais n'a pas eu de vérification dédiée « beaucoup de pistes en même temps » → à couvrir à l'étape 9.
+- **Enregistrement multipiste** : vérifié à l'étape 9 sur carte simulée (4 entrées simultanées) ; reste à valider sur la vraie carte son du propriétaire (beaucoup d'entrées en même temps).
 - Les effets DOC ART ne sont pas encore disponibles en VST3 / AU pour d'autres logiciels (étape 10).
 
 ---
 
 ## 5. Prochaines étapes (feuille de route)
 
-Le cahier des charges V6 (« DAW professionnelle et écosystème de plugins natifs ») est découpé en 10 étapes ; 1 à 8 sont faites.
+Le cahier des charges V6 (« DAW professionnelle et écosystème de plugins natifs ») est découpé en 10 étapes ; 1 à 9 sont faites.
 
-1. **Publier l'étape 8** si ce n'est pas fait : vérifier la fabrication et la page `voix-v6-etape-8` (fichiers Mac et Windows + captures).
-2. **Étape 9 — Moteur** (PHASE 7 du cahier des charges) :
-   - indicateur de charge processeur et de décrochages (xruns) dans la barre de transport ; latence et taille de buffer affichées (Studio > Carte son) ;
-   - test de charge automatique : beaucoup de pistes (ex. 48) avec plusieurs effets DOC ART chacune, lecture et rendu sans erreur, temps de rendu mesuré ;
-   - vérifier que les réglages glissent sans clic sur tous les effets (lissage), et qu'aucun travail lourd ne tourne sur le fil audio (analyses, chargements → fils à part) ;
-   - enregistrement de plusieurs pistes à la fois (entrées simultanées) vérifié par un test ;
-   - mettre à jour README (étape 9 « terminée »), `.github/etape.env` (`voix-v6-etape-9`), `release-notes.md`.
-3. **Étape 10 — Les effets DOC ART en VST3 / AU** (PHASE 3 du cahier des charges, « étudier puis faire ») :
+1. **Étape 10 — Les effets DOC ART en VST3 / AU** (PHASE 3 du cahier des charges, « étudier puis faire ») :
    - nouvelle cible CMake séparée (`juce_add_plugin`, formats VST3 + AU) qui réutilise les processeurs et l'interface de `Source/Fx/` ;
    - séparer `Theme.h` de ses dépendances au moteur (il inclut `DocArtCommon.h` / Tracktion) pour que la cible plugin compile sans Tracktion ;
    - fabriquer et tester les plugins séparément (validation, chargement dans DOC ART STUDIO comme plugins externes, état sauvegardé / rechargé) ; respecter les licences (JUCE, VST3 SDK).
-4. **Livrables finaux au propriétaire** (en français) : liste des fonctions ajoutées, améliorées, tests et résultats, problèmes restants, lien de la version Mac.
+2. **Livrables finaux au propriétaire** (en français) : liste des fonctions ajoutées, améliorées, tests et résultats, problèmes restants, lien de la version Mac.
 
 À chaque étape : coder → compiler → test du groupe (`DOCART_SELFTEST_GROUPS=…`) → test complet → README + `etape.env` + `release-notes.md` → commit « V6, étape N : … » → push → suivre la CI.
 
@@ -218,7 +236,7 @@ git submodule update --init --recursive     # Tracktion Engine + JUCE
   sudo apt install build-essential cmake ninja-build ccache pkg-config \
     libasound2-dev libjack-jackd2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
     libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libcurl4-openssl-dev \
-    libwebkit2gtk-4.1-dev libgtk-3-dev xvfb
+    libwebkit2gtk-4.1-dev libgtk-3-dev xvfb ladspa-sdk
   ```
 
 ### Configurer et compiler

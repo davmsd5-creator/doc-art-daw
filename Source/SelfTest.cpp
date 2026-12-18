@@ -2212,6 +2212,18 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                         [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                         [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // V6, étape 9 : le moteur
+    if (wantGroup ("Moteur"))
+        SelfTestKit::addEngineTests (*this, steps->list,
+                                     [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                     [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // Bibliothèque : presets, collections, chaînes vocales (cahier des charges V6, §15, §21, §24)
+    if (wantGroup ("Bibliotheque"))
+        SelfTestKit::addLibraryTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {

@@ -32,6 +32,7 @@ public:
     /** Les chaînes d'effets (V6, étape 6) : enregistrer les effets de la piste, en recharger une. */
     void addChainItems (juce::PopupMenu&);
     void loadChain (const juce::String& name, bool replace);
+    void loadChainNamed (const juce::String& name, bool replace, bool factory);
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;

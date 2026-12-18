@@ -57,6 +57,7 @@ public:
     juce::ApplicationCommandManager& getCommandManager()        { return commandManager; }
     te::Engine& getEngine()                                     { return engine; }
     juce::File getSessionFile() const                           { return projectFile; }
+    bool reopenSessionForTest()                                 { return openProjectFile (projectFile); }
     NoteEditor* getNoteEditor() const                           { return noteEditor.getComponent(); }
     const BeatAnalysis::Result& getLastBeatAnalysis() const     { return lastBeatAnalysis; }
     const AutoMix::Plan& getLastMixPlan() const                 { return lastMixPlan; }
@@ -196,6 +197,7 @@ private:
     void showCountInMenu();
     void onRecordingStopped();
     void showStudioSetup();
+    void showLibraryPanel();
     void showAbout();
 
     juce::File getProjectFolder() const     { return projectFile.getParentDirectory(); }

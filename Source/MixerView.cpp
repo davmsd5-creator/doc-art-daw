@@ -1,6 +1,7 @@
 #include "MixerView.h"
 #include "EffectChains.h"
 #include "Presets.h"
+#include "PresetLibrary.h"
 #include "Dialogs.h"
 #include "Commands.h"
 
@@ -234,31 +235,115 @@ void InsertList::addChainItems (juce::PopupMenu& m)
         return;
 
     juce::PopupMenu chains;
-    const auto names = EffectChains::getNames();
     const bool hasInserts = ! Mixer::getInserts (*list).isEmpty();
 
-    for (auto& n : names)
+    auto loadItems = [sp, hasInserts] (juce::PopupMenu& menu, const juce::String& n, bool factory)
+    {
+        menu.addItem ("Remplacer les effets de la piste", [sp, n, factory]
+        {
+            if (sp != nullptr)
+                sp->loadChainNamed (n, true, factory);
+        });
+        menu.addItem ("Ajouter à la suite"_fr, hasInserts, false, [sp, n, factory]
+        {
+            if (sp != nullptr)
+                sp->loadChainNamed (n, false, factory);
+        });
+    };
+
+    // Chaînes d'usine par rôle vocal
+    chains.addSectionHeader ("Chaînes d'usine (rôles vocaux)"_fr);
+
+    for (auto& c : EffectChains::listFactoryChains())
     {
         juce::PopupMenu one;
-        one.addItem ("Remplacer les effets de la piste", [sp, n] { if (sp != nullptr) sp->loadChain (n, true); });
-        one.addItem ("Ajouter à la suite"_fr, hasInserts, false, [sp, n] { if (sp != nullptr) sp->loadChain (n, false); });
+        one.addSectionHeader (c.describe);
+        loadItems (one, c.name, true);
+        chains.addSubMenu (c.name + "  ·  " + c.category, one);
+    }
+
+    // Mes chaînes, favoris d'abord puis par catégorie
+    auto mine = EffectChains::listChains();
+    chains.addSectionHeader ("Mes chaînes"_fr);
+
+    if (mine.isEmpty())
+        chains.addItem ("(aucune pour l'instant)", false, false, [] {});
+
+    for (auto& c : mine)
+    {
+        juce::PopupMenu one;
+        const auto n = c.name;
+        one.addSectionHeader (c.describe);
+        loadItems (one, n, false);
+        one.addSeparator();
+        one.addItem (c.favourite ? "Retirer des favoris" : "Mettre en favori", [sp, n, fav = c.favourite]
+        {
+            EffectChains::setChainFavourite (n, ! fav);
+        });
+
+        juce::PopupMenu cats;
+
+        for (auto& cat : PresetLibrary::getCategories())
+            cats.addItem (cat, cat == c.category, false, [n, cat] { EffectChains::setChainCategory (n, cat); });
+
+        one.addSubMenu ("Catégorie"_fr, cats);
+        one.addItem ("Renommer...", [sp, n]
+        {
+            askForText ("Renommer la chaîne"_fr, "Nouveau nom :"_fr, n, "Renommer",
+                        [n] (juce::String name)
+            {
+                if (name.trim().isNotEmpty())
+                    EffectChains::renameChain (n, name.trim());
+            });
+        });
+        one.addItem ("Dupliquer...", [sp, n]
+        {
+            askForText ("Dupliquer la chaîne"_fr, "Nom de la copie :"_fr, n + " copie", "Dupliquer",
+                        [n] (juce::String name)
+            {
+                if (name.trim().isNotEmpty())
+                    EffectChains::duplicateChain (n, name.trim());
+            });
+        });
+        one.addItem ("Comparer avec une autre chaîne..."_fr, [sp, n]
+        {
+            juce::PopupMenu others;
+
+            for (auto& o : EffectChains::listChains())
+                if (o.name != n)
+                    others.addItem (o.name, [sp, n, other = o.name]
+                    {
+                        if (sp != nullptr && sp->showMessage)
+                            sp->showMessage (EffectChains::compareChains (n, other));
+                    });
+
+            if (sp != nullptr)
+                others.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sp.getComponent()));
+        });
         one.addSeparator();
         one.addItem ("Supprimer cette chaîne"_fr, [sp, n]
         {
-            EffectChains::remove (n);
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                              .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                              .withTitle ("Confirmer")
+                                              .withMessage ("Supprimer définitivement la chaîne « "_fr + n + " » ?"_fr)
+                                              .withButton ("Supprimer", 1)
+                                              .withButton ("Annuler", 0),
+                                          [sp, n] (int result)
+            {
+                if (result == 1)
+                {
+                    EffectChains::remove (n);
 
-            if (sp != nullptr && sp->showMessage)
-                sp->showMessage ("Chaîne « "_fr + n + " » supprimée."_fr);
+                    if (sp != nullptr && sp->showMessage)
+                        sp->showMessage ("Chaîne « "_fr + n + " » supprimée."_fr);
+                }
+            });
         });
 
-        if (hasInserts)
-            chains.addSubMenu (n, one);
-        else
-            chains.addItem (n, [sp, n] { if (sp != nullptr) sp->loadChain (n, true); });
+        chains.addSubMenu ((c.favourite ? "★ " : "") + n
+                               + (c.category.isNotEmpty() ? "  ·  " + c.category : ""), one);
     }
-
-    if (names.isEmpty())
-        chains.addItem ("(aucune pour l'instant)", false, false, [] {});
 
     chains.addSeparator();
     chains.addItem ("Enregistrer les effets de cette piste comme chaîne..."_fr, hasInserts, false, [sp]
@@ -272,13 +357,33 @@ void InsertList::addChainItems (juce::PopupMenu& m)
             if (sp == nullptr || name.trim().isEmpty())
                 return;
 
-            if (auto l = sp->getList(); l != nullptr && EffectChains::save (*l, name))
+            juce::PopupMenu cats;
+            cats.addSectionHeader ("Catégorie (rôle vocal) :"_fr);
+
+            auto saveWith = [sp, name] (const juce::String& category)
             {
-                if (sp->showMessage)
-                    sp->showMessage ("Chaîne « "_fr + name.trim() + " » enregistrée : " + EffectChains::describe (*l)
-                                       + ". Clic sur une case vide d'une autre piste > Chaînes d'effets pour la recharger."_fr);
-            }
+                if (sp == nullptr)
+                    return;
+
+                if (auto l = sp->getList(); l != nullptr && EffectChains::save (*l, name, category))
+                {
+                    if (sp->showMessage)
+                        sp->showMessage ("Chaîne « "_fr + name.trim() + " » enregistrée : "_fr + EffectChains::describe (*l)
+                                           + ". Clic sur une case vide d'une autre piste > Chaînes d'effets pour la recharger."_fr);
+                }
+            };
+
+            cats.addItem ("Sans catégorie"_fr, [saveWith] { saveWith ({}); });
+
+            for (auto& c : PresetLibrary::getCategories())
+                cats.addItem (c, [saveWith, c] { saveWith (c); });
+
+            cats.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sp.getComponent()));
         });
+    });
+    chains.addItem ("Ouvrir la bibliothèque (presets, collections, chaînes)..."_fr, []
+    {
+        runCommand (CommandIDs::showPresetLibrary);
     });
 
     m.addSubMenu ("Chaînes d'effets"_fr, chains);
@@ -286,17 +391,23 @@ void InsertList::addChainItems (juce::PopupMenu& m)
 
 void InsertList::loadChain (const juce::String& name, bool replace)
 {
+    loadChainNamed (name, replace, false);
+}
+
+void InsertList::loadChainNamed (const juce::String& name, bool replace, bool factory)
+{
     auto list = getList();
 
     if (list == nullptr)
         return;
 
     edit.getUndoManager().beginNewTransaction ("Chaîne d'effets : "_fr + name);
-    const int added = EffectChains::load (*list, name, replace);
+    const int added = factory ? EffectChains::loadFactoryChain (*list, name, replace)
+                              : EffectChains::load (*list, name, replace);
     repaint();
 
     if (showMessage)
-        showMessage (added > 0 ? "Chaîne « "_fr + name + " » chargée : " + EffectChains::describe (*list) + ". "
+        showMessage (added > 0 ? "Chaîne « "_fr + name + " » chargée : "_fr + EffectChains::describe (*list) + ". "
                                    #if JUCE_MAC
                                      + juce::String ("Cmd+Z")
                                    #else
@@ -421,7 +532,7 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
             presets.addItem (n, [p, sp, n]
             {
                 if (Presets::load (*p, n) && sp != nullptr && sp->showMessage)
-                    sp->showMessage ("Réglage « "_fr + n + " » chargé sur " + EditHelpers::getPluginDisplayName (*p) + ".");
+                    sp->showMessage ("Réglage « "_fr + n + " » chargé sur "_fr + EditHelpers::getPluginDisplayName (*p) + ".");
             });
 
         if (mine.isEmpty())
@@ -433,7 +544,7 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
                         [p, sp] (juce::String name)
             {
                 if (name.trim().isNotEmpty() && Presets::save (*p, name) && sp != nullptr && sp->showMessage)
-                    sp->showMessage ("Réglage « "_fr + name.trim() + " » enregistré pour " + EditHelpers::getPluginDisplayName (*p) + ".");
+                    sp->showMessage ("Réglage « "_fr + name.trim() + " » enregistré pour "_fr + EditHelpers::getPluginDisplayName (*p) + ".");
             });
         });
 
@@ -469,13 +580,13 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
                     const bool ok = Presets::loadVstPresetFile (*p, f);
 
                     if (sp != nullptr && sp->showMessage)
-                        sp->showMessage (ok ? "Réglage « "_fr + f.getFileNameWithoutExtension() + " » chargé."
+                        sp->showMessage (ok ? "Réglage « "_fr + f.getFileNameWithoutExtension() + " » chargé."_fr
                                             : "Ce fichier de réglage n'a pas pu être chargé sur ce plugin."_fr);
                 });
             });
         }
 
-        m.addSubMenu ("Réglages", presets);
+        m.addSubMenu ("Réglages"_fr, presets);
     }
 
     addChainItems (m);

@@ -64,6 +64,7 @@ private:
     std::vector<te::AutomatableParameter::Ptr> params;
     std::vector<std::unique_ptr<Handle>> handles;
     std::vector<float> current;
+    std::vector<Fx::ParamSmoother> smoothers;   // un par paramètre : les réglages glissent sans clic (étape 9)
 
     std::unique_ptr<Fx::Processor> processor;
     std::unique_ptr<Fx::SampleFifo> analyzer;

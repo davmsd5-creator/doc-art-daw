@@ -32,6 +32,42 @@ namespace EffectChains
     void setRootFolderForTests (const juce::File&);
 
     //==============================================================================
+    // Gestionnaire de chaînes vocales (cahier des charges V6, §21)
+    struct ChainInfo
+    {
+        juce::String name, category, describe;
+        bool favourite = false;
+        bool factory = false;
+        int version = 1;
+        juce::StringArray pluginNames;
+    };
+
+    /** Chaînes utilisateur filtrées (recherche, catégorie par rôle vocal, favoris). Anciens fichiers lus tels quels. */
+    juce::Array<ChainInfo> listChains (const juce::String& search = {}, const juce::String& category = {},
+                                       bool favouritesOnly = false);
+    bool save (te::PluginList&, const juce::String& name, const juce::String& category);
+    bool renameChain (const juce::String& oldName, const juce::String& newName);
+    bool duplicateChain (const juce::String& name, const juce::String& newName);
+    bool setChainFavourite (const juce::String& name, bool favourite);
+    bool setChainCategory (const juce::String& name, const juce::String& category);
+    bool exportChain (const juce::String& name, const juce::File& destination);
+    juce::String importChain (const juce::File& source);
+    juce::Array<int> listChainVersions (const juce::String& name);
+    bool restoreChainVersion (const juce::String& name, int version);
+    /** Noms des effets d'une chaîne enregistrée, dans l'ordre. */
+    juce::StringArray chainPluginNames (const juce::String& name);
+    /** Réorganise les effets d'une chaîne enregistrée (nouvelle version archivée). */
+    bool movePluginInChain (const juce::String& name, int from, int to);
+    /** Active / contourne un effet dans une chaîne enregistrée. */
+    bool setPluginEnabledInChain (const juce::String& name, int index, bool enabled);
+    /** Comparaison lisible de deux chaînes : effets, ordre, activations, réglages différents. */
+    juce::String compareChains (const juce::String& a, const juce::String& b);
+
+    /** Chaînes d'usine par rôle vocal, construites avec les effets natifs et leurs réglages réels. */
+    juce::Array<ChainInfo> listFactoryChains (const juce::String& search = {}, const juce::String& category = {});
+    int loadFactoryChain (te::PluginList&, const juce::String& name, bool replace);
+
+    //==============================================================================
     struct Missing
     {
         juce::String track, plugin, vendor, format;
