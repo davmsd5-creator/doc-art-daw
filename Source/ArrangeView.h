@@ -400,6 +400,7 @@ private:
     te::EditItemID hoverClipID;
     void paintFades (juce::Graphics&, te::Clip&, juce::Rectangle<float> body, bool showHandles);
     void paintEditPreview (juce::Graphics&, const std::vector<EditViewState::Row>&);
+    void paintSilencePreview (juce::Graphics&, const std::vector<EditViewState::Row>&);
     void finishClipDrag (const juce::MouseEvent&);
     const EditViewState::Row* rowForTrack (const std::vector<EditViewState::Row>&, const te::Track*) const;
 

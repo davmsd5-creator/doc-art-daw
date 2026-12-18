@@ -90,6 +90,7 @@ set(DOCART_SOURCES
     Source/Loudness.cpp
     Source/Master.cpp
     Source/AutoMaster.cpp
+    Source/SilenceCut.cpp
     Source/Fx/FxCore.cpp
     Source/Fx/FxUi.cpp
     Source/Fx/FxPlugin.cpp
@@ -120,7 +121,8 @@ set(DOCART_SOURCES
     Source/SelfTestExportPro.cpp
     Source/SelfTestEngine.cpp
     Source/SelfTestLibrary.cpp
-    Source/SelfTestFoundations.cpp)
+    Source/SelfTestFoundations.cpp
+    Source/SelfTestSilence.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

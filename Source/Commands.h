@@ -104,6 +104,9 @@ namespace CommandIDs
         trackHeightUp,
         trackHeightDown,
         allTracksHeightUp,
-        allTracksHeightDown
+        allTracksHeightDown,
+
+        // Phase 2B : la coupe automatique des silences
+        cutSilences
     };
 }

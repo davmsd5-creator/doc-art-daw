@@ -90,6 +90,9 @@ namespace SelfTestKit
         prises sur la piste, clic droit dans la zone vide, hauteur des pistes au clavier. */
     void addFoundationFixTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Phase 2B : couper les silences après l'enregistrement (aperçu, réglages, fondus, annulation). */
+    void addSilenceTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

@@ -311,6 +311,7 @@ void MainComponent::closeEdit()
     closeExportDialog();
     closeNoteEditor (false);
     closeMasterPanel();
+    closeSilencePanel();
     automationWriter.reset();
     autosaveTimer.stopTimer();
     ProjectSafety::markClosed();
@@ -1302,6 +1303,65 @@ void MainComponent::closeMasterPanel()
     if (masterPanel != nullptr)
         if (auto* dw = masterPanel->findParentComponentOfClass<juce::DialogWindow>())
             delete dw;
+}
+
+//==============================================================================
+// Couper les silences (phase 2B)
+//==============================================================================
+void MainComponent::openSilencePanel (const juce::Array<te::Clip*>& clips, bool afterRecording)
+{
+    if (edit == nullptr || arrangeView == nullptr)
+        return;
+
+    auto eligible = SilenceCut::eligibleClips (clips);
+
+    if (eligible.isEmpty())
+    {
+        if (! afterRecording)
+            showMessage ("Rien à couper : choisis d'abord un clip de voix enregistré, puis Alt+S."_fr);
+
+        return;
+    }
+
+    closeSilencePanel();
+    auto* panel = new SilencePanel (*edit, arrangeView->getViewState(), eligible, afterRecording,
+                                    [sp = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& text)
+                                    {
+                                        if (sp != nullptr)
+                                            sp->showMessage (text);
+                                    });
+    silencePanel = panel;
+    showPanelWindow ("Couper les silences", panel, this, false);
+}
+
+void MainComponent::closeSilencePanel()
+{
+    if (silencePanel != nullptr)
+    {
+        silencePanel->dismissQuietly();
+
+        if (auto* dw = silencePanel->findParentComponentOfClass<juce::DialogWindow>())
+            delete dw;
+        else
+            delete silencePanel.getComponent();
+    }
+}
+
+void MainComponent::cutSilencesOnSelection()
+{
+    if (edit == nullptr)
+        return;
+
+    auto clips = ClipEdit::getSelected (selectionManager);
+
+    // Aucun clip choisi : les clips joués de la piste sélectionnée
+    if (clips.isEmpty())
+        if (auto* at = dynamic_cast<te::AudioTrack*> (getSelectedTrackItem()))
+            for (auto c : at->getClips())
+                if (! c->isMuted())
+                    clips.add (c);
+
+    openSilencePanel (clips, false);
 }
 
 void MainComponent::analyseBeatFromMenu()
@@ -2573,6 +2633,20 @@ void MainComponent::onRecordingStopped()
                                          "glisser pour garder un passage, S pour écouter une prise seule."_fr
                                        : "Prise enregistrée, session sauvegardée. Pas contente ? Cmd+Z l'efface."_fr);
         sp->updateTitle();
+
+        // Phase 2B : proposer tout de suite de couper les silences de la nouvelle prise (aperçu, rien n'est appliqué sans accord)
+        if (SilenceCut::isProposedAfterRecording() && (! sp->selfTestMode || sp->silenceProposalInTests))
+        {
+            juce::Array<te::Clip*> recorded;
+
+            for (auto* t : te::getAudioTracks (*sp->edit))
+                for (auto c : t->getClips())
+                    if (! snapshot.clipIDsBefore.contains (c->itemID) && ! c->isMuted())
+                        recorded.add (c);
+
+            if (! SilenceCut::eligibleClips (recorded).isEmpty())
+                sp->openSilencePanel (recorded, true);
+        }
     });
 }
 
@@ -2674,7 +2748,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     addMarker, nextMarker, previousMarker, nudgeLeft, nudgeRight, nudgeLeftGrid, nudgeRightGrid, editShortcuts,
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
-                                    trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown,
+                                    trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2776,6 +2850,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.addDefaultKeypress ('l', juce::ModifierKeys::altModifier); info.setActive (working); break;
         case reduceBreaths:     info.setInfo ("Baisser les respirations", "Trouve les respirations des clips choisis et les baisse de 12 dB"_fr, "Édition"_fr, 0);
                                 info.addDefaultKeypress ('b', juce::ModifierKeys::altModifier); info.setActive (working); break;
+        case cutSilences:       info.setInfo ("Couper les silences...", "Enlève les silences entre les phrases des clips choisis, avec aperçu avant d'appliquer"_fr, "Édition"_fr, 0);
+                                info.addDefaultKeypress ('s', juce::ModifierKeys::altModifier); info.setActive (working); break;
         case analyseBeat:       info.setInfo ("Trouver le tempo et la tonalité du beat"_fr, "Écoute le beat et propose de régler la session comme lui"_fr, "Projet", 0);
                                 info.setActive (working); break;
         case proposeMix:        info.setInfo ("Proposer un mix des voix", "Volumes, panoramiques, effets et envois des voix, réglés et expliqués"_fr, "Projet", 0);
@@ -2947,6 +3023,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case tuneClip:          tuneSelectedClip(); break;
         case alignClips:        alignSelectedOnLead(); break;
         case reduceBreaths:     reduceSelectedBreaths (-12.0f); break;
+        case cutSilences:       cutSilencesOnSelection(); break;
         case analyseBeat:       analyseBeatFromMenu(); break;
         case proposeMix:        proposeVocalMix(); break;
         case prepareMaster:     showMasterPanel(); break;
@@ -3105,6 +3182,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, tuneClip);
             m.addCommandItem (cm, alignClips);
             m.addCommandItem (cm, reduceBreaths);
+            m.addCommandItem (cm, cutSilences);
             m.addSeparator();
             m.addCommandItem (cm, nudgeLeft);
             m.addCommandItem (cm, nudgeRight);

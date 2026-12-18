@@ -11,6 +11,7 @@
 #include "BeatAnalysis.h"
 #include "AutoMix.h"
 #include "AutoMaster.h"
+#include "SilencePanel.h"
 
 //==============================================================================
 /** Le cœur de l'application : la session ouverte, l'écran d'accueil, les menus et les raccourcis. */
@@ -79,6 +80,13 @@ public:
     AutoMaster::Panel* getMasterPanel() const                   { return masterPanel.getComponent(); }
     void closeMasterPanel();
 
+    /** Couper les silences (phase 2B) : ouvre la fenêtre d'aperçu pour ces clips. `afterRecording` : proposée après une prise. */
+    void openSilencePanel (const juce::Array<te::Clip*>& clips, bool afterRecording);
+    void closeSilencePanel();
+    SilencePanel* getSilencePanelForTest() const                { return silencePanel.getComponent(); }
+    /** Les tests n'ont pas la proposition après enregistrement, sauf s'ils la demandent. */
+    void setSilenceProposalInTests (bool shouldPropose)         { silenceProposalInTests = shouldPropose; }
+
     /** Ouvre l'éditeur de notes « Accorder » pour ce clip (une seule fenêtre à la fois). */
     void showNoteEditor (te::Clip&);
     /** Ferme l'éditeur de notes ; `applyChanges` : applique d'abord les corrections pas encore appliquées. */
@@ -128,6 +136,9 @@ private:
     // Le master pour le streaming (V5, étape 3)
     void showMasterPanel();
     juce::Component::SafePointer<AutoMaster::Panel> masterPanel;
+    juce::Component::SafePointer<SilencePanel> silencePanel;
+    bool silenceProposalInTests = false;
+    void cutSilencesOnSelection();
     void askForTempo();
     void showKeyMenu();
 

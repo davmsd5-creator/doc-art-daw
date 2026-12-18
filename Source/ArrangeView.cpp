@@ -2748,6 +2748,7 @@ void ArrangeCanvas::paint (juce::Graphics& g)
             paintAutomation (g, row);
 
     paintRecordings (g, rows);
+    paintSilencePreview (g, rows);
     paintEditPreview (g, rows);
 
     // Repère de dépôt
@@ -3925,6 +3926,18 @@ juce::PopupMenu ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMou
         m.addSeparator();
     }
 
+    m.addItem ("Couper les silences... (Alt+S)", [sp, clip]
+    {
+        if (sp == nullptr || clip->getParent() == nullptr)
+            return;
+
+        if (! sp->viewState.selectionManager.isSelected (clip.get()))
+            sp->viewState.selectionManager.selectOnly (clip.get());
+
+        runCommand (CommandIDs::cutSilences);
+    });
+    m.addSeparator();
+
     m.addItem ("Scinder ici (Alt+clic)", [clip, mouseTime]
     {
         if (clip->getParent() == nullptr)
@@ -4958,6 +4971,58 @@ void TrackHeadersPanel::mouseDown (const juce::MouseEvent& e)
     // Clic droit dans la colonne des en-têtes, sous la dernière piste : créer des pistes
     if (e.mods.isPopupMenu())
         showCreateTracksMenu (viewState, *this);
+}
+
+//==============================================================================
+// Aperçu de la coupe des silences (phase 2B) : ce qui serait enlevé est hachuré, la voix reste claire
+//==============================================================================
+void ArrangeCanvas::paintSilencePreview (juce::Graphics& g, const std::vector<EditViewState::Row>& rows)
+{
+    if (viewState.silencePreview.empty())
+        return;
+
+    for (auto& z : viewState.silencePreview)
+    {
+        auto c = te::findClipForID (edit, z.clip);
+
+        if (c == nullptr || c->isMuted())
+            continue;
+
+        auto row = rowForTrack (rows, ClipEdit::getTrack (*c));
+
+        if (row == nullptr)
+            continue;
+
+        const float x1 = viewState.timeToX (z.range.getStart());
+        const float x2 = viewState.timeToX (z.range.getEnd());
+        auto r = juce::Rectangle<float> (x1, (float) (row->y - viewState.scrollY) + 2.0f, juce::jmax (1.0f, x2 - x1), (float) row->mainHeight - 4.0f);
+
+        if (r.getRight() < 0.0f || r.getX() > (float) getWidth())
+            continue;
+
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRect (r);
+
+        {
+            juce::Graphics::ScopedSaveState save (g);
+            g.reduceClipRegion (r.toNearestInt());
+            g.setColour (Theme::record.withAlpha (0.45f));
+
+            for (float x = r.getX() - r.getHeight(); x < r.getRight(); x += 8.0f)
+                g.drawLine (x, r.getBottom(), x + r.getHeight(), r.getY(), 1.0f);
+        }
+
+        g.setColour (Theme::record.withAlpha (0.9f));
+        g.fillRect (juce::Rectangle<float> (r.getX(), r.getY(), 1.5f, r.getHeight()));
+        g.fillRect (juce::Rectangle<float> (r.getRight() - 1.5f, r.getY(), 1.5f, r.getHeight()));
+
+        if (r.getWidth() > 46.0f)
+        {
+            g.setColour (Theme::text);
+            g.setFont (Theme::font (10.5f, true));
+            g.drawText ("coupé"_fr, r.toNearestInt(), juce::Justification::centred, false);
+        }
+    }
 }
 
 void ArrangeCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)

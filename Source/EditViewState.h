@@ -158,6 +158,22 @@ public:
         return minTrackHeight;
     }
 
+    /** L'aperçu de la coupe des silences (phase 2B) : les zones qui seraient enlevées, dessinées sur les clips.
+        Rien n'est coupé tant qu'on n'a pas validé. */
+    struct SilencePreviewZone
+    {
+        te::EditItemID clip;
+        te::TimeRange range;
+    };
+
+    std::vector<SilencePreviewZone> silencePreview;
+
+    void setSilencePreview (std::vector<SilencePreviewZone> zones)
+    {
+        silencePreview = std::move (zones);
+        notify();
+    }
+
     /** Agrandir (+1) ou réduire (-1) la piste d'un cran. */
     void stepTrackHeight (te::AudioTrack& t, int direction)     { setTrackHeight (t, nextHeightStep (getMainHeightFor (t), direction)); }
 
