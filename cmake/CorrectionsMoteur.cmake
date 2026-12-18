@@ -41,6 +41,13 @@
 #     effet) change vraiment le son : le moteur remettait bien l'ancienne valeur
 #     dans la session, mais l'effet gardait la nouvelle (on voyait le fader
 #     revenir sans rien entendre de différent).
+#
+#  7) Enregistrer en boucle en partant avant la boucle (élan) :
+#     - boucle allumée et curseur placé avant elle : la tête part du curseur,
+#       on entend l'avance, puis elle entre dans la boucle et l'enregistrement
+#       commence au début de la boucle (le moteur sautait directement dedans).
+#     - la prise commence bien au début de la boucle (pas au curseur), pour que
+#       chaque passage soit découpé au bon endroit.
 # =============================================================================
 
 # docart_corriger(<fichier> <marqueur> <correction> [<correction> ...])
@@ -557,3 +564,46 @@ set(AP_ANNULER_APRES [==[
 docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp"
                 "DOCART-ANNULER-REGLAGE"
                 AP_ANNULER)
+
+# -----------------------------------------------------------------------------
+#  7) Enregistrer en boucle en partant avant la boucle (TransportControl)
+# -----------------------------------------------------------------------------
+set(TC_ELAN_AVANT [==[
+                    // If this changes, that will also need to change.
+                }
+]==])
+
+set(TC_ELAN_APRES [==[
+                    // If this changes, that will also need to change.
+                }
+
+                // DOCART-ENREG-AVANCE: in loop mode, a cursor placed before the loop gives a run-up:
+                // the play head starts at the cursor and rolls into the loop, where recording starts
+                if (looping && position.get() < prerollStart)
+                    prerollStart = position.get();
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/tracktion_TransportControl.cpp"
+                "DOCART-ENREG-AVANCE"
+                TC_ELAN)
+
+# La prise commence toujours au début de la boucle, même quand la tête part avant (élan) :
+# sinon le moteur faisait commencer le fichier au curseur, et les passages étaient découpés au mauvais endroit
+set(EU_ELAN_AVANT [==[
+    else if (context.isLooping())
+    {
+        params.punchRange = params.punchRange.withStart (context.getLoopTimes().getStart());
+    }
+]==])
+
+set(EU_ELAN_APRES [==[
+    else if (context.isLooping())
+    {
+        // DOCART-ENREG-AVANCE-BOUCLE: with a run-up before the loop, recording still starts at the loop start
+        params.punchRange = params.punchRange.withStart (std::max (context.getLoopTimes().getStart(), punchIn));
+    }
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/edit/tracktion_EditUtilities.cpp"
+                "DOCART-ENREG-AVANCE-BOUCLE"
+                EU_ELAN)

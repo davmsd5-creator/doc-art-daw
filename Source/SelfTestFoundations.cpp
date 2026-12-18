@@ -777,7 +777,9 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
     struct FixState
     {
         juce::File folder;
-        te::EditItemID voix;
+        te::EditItemID voix, chant, prise2;
+        std::map<int, TakePlace> chantBefore;
+        int tracksBefore = 0;
     };
 
     auto st = std::make_shared<FixState>();
@@ -911,6 +913,7 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
         auto& vs = av->getViewState();
         auto& canvas = av->getCanvas();
         auto& um = edit->getUndoManager();
+        auto undo = [&um, edit] { um.undo(); Lanes::syncEngine (*edit); };   // comme Cmd+Z : le son suit le montage tout de suite
         vs.setPixelsPerSecond (60.0, 0.0f);
         vs.setViewStart (0.0);
         av->getHeaders().resized();
@@ -948,19 +951,19 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
         auto tracks = te::getAudioTracks (*edit);
         auto* nt = tracks.size() == 2 ? tracks[1] : nullptr;
         auto ntPlaces = nt != nullptr ? takePlaces (*nt) : std::map<int, TakePlace>();
-        check (nt != nullptr && nt->getName().contains ("Prise 3") && ntPlaces.size() == 1 && ntPlaces.count (3) > 0
+        check (nt != nullptr && nt->getName() == "Prise 3" && ntPlaces.size() == 1 && ntPlaces.count (3) > 0
                  && samePlace (before.at (3), ntPlaces[3]),
                "Glisser la prise sous les pistes : une nouvelle piste indépendante avec la Prise 3, à la même place ("_fr
                  + (nt != nullptr ? nt->getName() : juce::String ("aucune")) + ")");
 
         auto afterSend = takePlaces (*track);
-        bool originalsStay = afterSend.size() == before.size() && Lanes::getNumLanes (*track) == 3;
+        bool originalsStay = afterSend.size() == before.size() - 1 && afterSend.count (3) == 0;
 
         for (auto& [n, place] : before)
-            if (afterSend.count (n) == 0 || ! samePlace (place, afterSend[n]))
+            if (n != 3 && (afterSend.count (n) == 0 || ! samePlace (place, afterSend[n])))
                 originalsStay = false;
 
-        check (originalsStay, "La prise d'origine et les autres prises restent sur la piste Voix, à leur place"_fr);
+        check (originalsStay, "La Prise 3 quitte la piste Voix (rien n'est copié) ; les autres prises restent sur Voix, à leur place"_fr);
 
         // Sur sa nouvelle piste, elle bouge seule (glisser d'une seconde)
         if (nt != nullptr)
@@ -972,15 +975,15 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
             bool alone = moved.count (3) > 0 && samePlace (before.at (3), moved[3], 1.0);
 
             for (auto& [n, place] : before)
-                if (orig.count (n) == 0 || ! samePlace (place, orig[n]))
+                if (n != 3 && (orig.count (n) == 0 || ! samePlace (place, orig[n])))
                     alone = false;
 
             check (alone && audioTracks() == 2, "Sur sa nouvelle piste, la prise glissée d'une seconde bouge seule : rien ne bouge sur Voix"_fr);
         }
 
         // Cmd+Z : le déplacement, puis la nouvelle piste, s'annulent
-        um.undo();
-        um.undo();
+        undo();
+        undo();
         auto undone = takePlaces (*track);
         bool undoneOk = audioTracks() == 1 && undone.size() == before.size();
 
@@ -997,16 +1000,16 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
         auto shifted = tracks.size() == 2 ? takePlaces (*tracks[1]) : std::map<int, TakePlace>();
         check (shifted.count (3) > 0 && samePlace (before.at (3), shifted[3], 2.0),
                "Glisser sous les pistes en décalant de 2 s : la prise arrive décalée de 2 s sur sa nouvelle piste"_fr);
-        um.undo();
+        undo();
 
         // En secours : clic droit sur le clip, « Envoyer vers une nouvelle piste »
         bool sentByMenu = false;
 
         if (auto* c = heardClipAt (*track, 3.0))
-            sentByMenu = invokeMenuItem (canvas.showClipMenu (*c, 3.0, false), "Envoyer vers une nouvelle piste");
+            sentByMenu = invokeMenuItem (canvas.showClipMenu (*c, 3.0, false), "Descendre sur une nouvelle piste");
 
-        check (sentByMenu && audioTracks() == 2, "Clic droit sur le clip : « Envoyer vers une nouvelle piste » crée la même nouvelle piste"_fr);
-        um.undo();
+        check (sentByMenu && audioTracks() == 2, "Clic droit sur le clip : « Descendre sur une nouvelle piste » crée la même nouvelle piste"_fr);
+        undo();
 
         // Et depuis l'étiquette, pour une autre prise (la Prise 2, qui n'est pas jouée)
         bool sentTake2 = false;
@@ -1016,13 +1019,26 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
 
         tracks = te::getAudioTracks (*edit);
         check (sentTake2 && tracks.size() == 2 && takePlaces (*tracks[1]).count (2) > 0,
-               "Étiquette des prises, « Envoyer vers une nouvelle piste », Prise 2 : elle part seule sur une nouvelle piste"_fr);
-        um.undo();
+               "Étiquette des prises, « Descendre une prise sur une nouvelle piste », Prise 2 : elle part seule sur une nouvelle piste"_fr);
+        undo();
 
         // Une prise cachée restée sélectionnée ne suit jamais celle qu'on glisse
         auto* hidden = firstPieceOfTake (*track, 1);
         auto* visible = heardClipAt (*track, 3.0);
         bool onlyIt = false;
+        juce::String why;
+
+        auto describePlaces = [] (const std::map<int, TakePlace>& m)
+        {
+            juce::StringArray parts;
+
+            for (auto& [n, p] : m)
+                parts.add ("P" + juce::String (n) + " " + juce::String (p.start, 2) + "-" + juce::String (p.end, 2) + (p.anchorsAgree ? "" : " !"));
+
+            return parts.joinIntoString (", ");
+        };
+
+        why << "avant : " << describePlaces (takePlaces (*track)) << " ; cachée "_fr << (hidden != nullptr && hidden->isMuted() ? "oui" : "non");
 
         if (hidden != nullptr && visible != nullptr && hidden->isMuted())
         {
@@ -1031,16 +1047,18 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
             sp->getSelectionManager().addToSelection (visible);
             dragMouse (canvas, clipBodyPoint (vs, *track, 3.0), clipBodyPoint (vs, *track, 3.5));
             auto after = takePlaces (*track);
+            why << " ; jouée P"_fr << visibleTake << " ; après : "_fr << describePlaces (after);
             onlyIt = after.count (visibleTake) > 0 && samePlace (before.at (visibleTake), after[visibleTake], 0.5);
 
             for (auto& [n, place] : before)
                 if (n != visibleTake && (after.count (n) == 0 || ! samePlace (place, after[n])))
                     onlyIt = false;
 
-            um.undo();
+            undo();
         }
 
-        check (onlyIt, "Glisser la prise jouée d'une demi-seconde : elle seule bouge, même si une prise cachée était aussi sélectionnée"_fr);
+        check (onlyIt, "Glisser la prise jouée d'une demi-seconde : elle seule bouge, même si une prise cachée était aussi sélectionnée"_fr
+                         + (onlyIt ? juce::String() : " (" + why + ")"));
         next();
     });
 
@@ -1171,5 +1189,314 @@ void SelfTestKit::addFoundationFixTests (MainComponent& mc, std::vector<Step>& s
                      check (changed && vs.getMainHeightFor (*track) == 76, "Touche Alt + flèche haut au clavier : la piste choisie grandit d'un cran (64 -> 76)"_fr);
                      next();
                  });
+    });
+
+    //==============================================================================
+    // Correction A, 1) Trois prises en boucle : Prise 1, 2, 3 ; une seule descend, sans multiplier les pistes
+    steps.push_back ([sp, st, check, info] (std::function<void()> next)
+    {
+        info ("--- Correction A, 1) : une seule prise descend, les prises s'appellent Prise 1, 2, 3 ---"_fr);
+        auto* edit = sp->getEdit();
+        auto* chant = edit != nullptr ? EditHelpers::addAudioTrack (*edit, nullptr, "Chant") : nullptr;
+
+        if (chant == nullptr)
+        {
+            check (false, "Correction A : la piste Chant est créée"_fr);
+            next();
+            return;
+        }
+
+        st->chant = chant->itemID;
+        edit->getTransport().looping = false;
+        juce::Array<juce::File> passes;
+
+        for (int i = 0; i < 3; ++i)
+        {
+            auto f = st->folder.getChildFile ("chant-passe" + juce::String (i + 1) + ".wav");
+            writeTone (f, 262.0 + 66.0 * i, 4.0, 0.3f);
+            passes.add (f);
+        }
+
+        sp->simulateRecordingForTest ([chant, passes] { layLoopRecording (*chant, passes, 2.0); });
+        waitFor ([sp, st]
+                 {
+                     auto t = sp->getEdit() != nullptr ? te::findAudioTrackForID (*sp->getEdit(), st->chant) : nullptr;
+                     return t != nullptr && Lanes::getNumLanes (*t) >= 3;
+                 }, 3.0, [next] (bool) { next(); });
+    });
+
+    steps.push_back ([sp, st, check] (std::function<void()> next)
+    {
+        auto* edit = sp->getEdit();
+        auto* chant = edit != nullptr ? te::findAudioTrackForID (*edit, st->chant) : nullptr;
+        auto* av = sp->getArrangeView();
+
+        if (chant == nullptr || av == nullptr)
+        {
+            check (false, "Correction A : les 3 prises sont posées sur Chant"_fr);
+            next();
+            return;
+        }
+
+        // Les noms, dans l'ordre où on a chanté
+        juce::StringArray names;
+        bool named = true;
+
+        for (int n = 1; n <= 3; ++n)
+        {
+            auto* c = firstPieceOfTake (*chant, n);
+            auto* wc = dynamic_cast<te::WaveAudioClip*> (c);
+            names.add (c != nullptr ? c->getName() : juce::String ("?"));
+            named = named && c != nullptr && c->getName() == "Prise " + juce::String (n) && wc != nullptr
+                      && wc->getSourceFileReference().getFile().getFileNameWithoutExtension().contains ("passe" + juce::String (n));
+        }
+
+        check (named, "Trois passages en boucle : les prises s'appellent Prise 1, Prise 2, Prise 3, dans l'ordre chanté ("_fr
+                        + names.joinIntoString (", ") + ")");
+        check (Lanes::peekNextTakeNumber (*chant) == 4 && Lanes::peekNextTakeNumber (*chant) == 4,
+               "La prochaine prise de Chant sera la Prise 4 (on peut le lire sans rien changer)"_fr);
+
+        auto& vs = av->getViewState();
+        auto& canvas = av->getCanvas();
+        vs.setPixelsPerSecond (60.0, 0.0f);
+        vs.setViewStart (0.0);
+        vs.setScrollY (0);
+        av->getHeaders().resized();
+
+        // On choisit d'entendre la Prise 2, puis on la glisse sous les pistes
+        if (auto* heard = heardClipAt (*chant, 3.0))
+            invokeMenuItem (canvas.getTakeMenu (*heard), "Jouer la Prise 2");
+
+        st->chantBefore = takePlaces (*chant);
+        st->tracksBefore = te::getAudioTracks (*edit).size();
+        sp->getSelectionManager().deselectAll();
+        dragMouse (canvas, clipBodyPoint (vs, *chant, 3.0), belowLastRow (vs, 3.0));
+
+        auto tracks = te::getAudioTracks (*edit);
+        auto* nt = tracks.size() == st->tracksBefore + 1 ? tracks.getLast() : nullptr;
+        auto ntPlaces = nt != nullptr ? takePlaces (*nt) : std::map<int, TakePlace>();
+        st->prise2 = nt != nullptr ? nt->itemID : te::EditItemID();
+
+        check (nt != nullptr && nt->getName() == "Prise 2" && ntPlaces.size() == 1 && ntPlaces.count (2) > 0
+                 && st->chantBefore.count (2) > 0 && samePlace (st->chantBefore.at (2), ntPlaces[2]),
+               "Descendre la Prise 2 : une seule nouvelle piste, nommée « Prise 2 », avec la Prise 2 seule, à la même place ("_fr
+                 + juce::String (tracks.size() - st->tracksBefore) + " piste créée, « "_fr + (nt != nullptr ? nt->getName() : juce::String ("aucune")) + " »)"_fr);
+
+        auto left = takePlaces (*chant);
+        bool othersStay = left.size() == 2 && left.count (2) == 0;
+
+        for (int n : { 1, 3 })
+            othersStay = othersStay && left.count (n) > 0 && st->chantBefore.count (n) > 0 && samePlace (st->chantBefore.at (n), left[n]);
+
+        check (othersStay && heardClipAt (*chant, 3.0) != nullptr,
+               "Les Prises 1 et 3 ne viennent pas avec elle : elles restent sur Chant, à leur place, et Chant joue toujours"_fr);
+
+        // Le moteur range ses clips un peu plus tard : on attend comme sur un Mac avant de lire l'étape d'annulation
+        juce::Timer::callAfterDelay (600, next);
+    });
+
+    steps.push_back ([sp, st, check] (std::function<void()> next)
+    {
+        auto* edit = sp->getEdit();
+        auto* chant = edit != nullptr ? te::findAudioTrackForID (*edit, st->chant) : nullptr;
+        auto* nt = edit != nullptr ? te::findAudioTrackForID (*edit, st->prise2) : nullptr;
+        auto* av = sp->getArrangeView();
+
+        if (chant == nullptr || nt == nullptr || av == nullptr)
+        {
+            check (false, "Correction A : la piste « Prise 2 » existe"_fr);
+            next();
+            return;
+        }
+
+        auto& um = edit->getUndoManager();
+        auto undo = [&um, edit] { um.undo(); Lanes::syncEngine (*edit); };   // comme Cmd+Z
+        auto& vs = av->getViewState();
+        auto& canvas = av->getCanvas();
+        auto& sm = sp->getSelectionManager();
+        av->getHeaders().resized();
+
+        check (um.getUndoDescription() == juce::String ("Descendre la prise sur une nouvelle piste"_fr),
+               "Une seule étape à annuler : « "_fr + um.getUndoDescription() + " »"_fr);
+
+        // La redescendre : elle est déjà seule, aucune piste de plus (par le geste, puis par le clic droit)
+        const auto ntBefore = takePlaces (*nt);
+        dragMouse (canvas, clipBodyPoint (vs, *nt, 3.0), belowLastRow (vs, 3.0));
+        const int afterGesture = te::getAudioTracks (*edit).size();
+        bool menuFound = false;
+
+        if (auto* c = heardClipAt (*nt, 3.0))
+            menuFound = invokeMenuItem (canvas.showClipMenu (*c, 3.0, false), "Descendre sur une nouvelle piste");
+
+        auto ntAfter = takePlaces (*nt);
+        check (afterGesture == st->tracksBefore + 1 && te::getAudioTracks (*edit).size() == st->tracksBefore + 1 && menuFound
+                 && ntAfter.size() == 1 && ntAfter.count (2) > 0 && samePlace (ntBefore.at (2), ntAfter[2]),
+               "Redescendre la Prise 2, déjà seule sur sa piste : aucune piste créée en plus (geste et clic droit), elle ne bouge pas"_fr);
+
+        // Un simple glisser ne bouge que la prise prise en main, même si un autre bloc était choisi
+        auto* chantClip = heardClipAt (*chant, 3.0);
+        auto* ntClip = heardClipAt (*nt, 3.0);
+        const auto chantNow = takePlaces (*chant);
+        const int chantTake = chantClip != nullptr ? Lanes::getTakeNumber (*chantClip) : -1;
+        bool onlyClicked = false, shiftMovesAll = false, shiftClickDeselects = false;
+
+        if (chantClip != nullptr && ntClip != nullptr)
+        {
+            sm.selectOnly (chantClip);
+            sm.addToSelection (ntClip);
+            dragMouse (canvas, clipBodyPoint (vs, *nt, 3.0), clipBodyPoint (vs, *nt, 4.0));
+            auto a = takePlaces (*nt);
+            auto b = takePlaces (*chant);
+            onlyClicked = a.count (2) > 0 && samePlace (ntBefore.at (2), a[2], 1.0) && b.size() == chantNow.size();
+
+            for (auto& [n, place] : chantNow)
+                onlyClicked = onlyClicked && b.count (n) > 0 && samePlace (place, b[n]);
+
+            undo();
+
+            // Maj + glisser : tout le choix bouge ensemble
+            chantClip = heardClipAt (*chant, 3.0);
+            ntClip = heardClipAt (*nt, 3.0);
+
+            if (chantClip != nullptr && ntClip != nullptr)
+            {
+                sm.selectOnly (chantClip);
+                sm.addToSelection (ntClip);
+                dragMouse (canvas, clipBodyPoint (vs, *nt, 3.0), clipBodyPoint (vs, *nt, 4.0), juce::ModifierKeys::shiftModifier);
+                auto c = takePlaces (*nt);
+                auto d = takePlaces (*chant);
+                shiftMovesAll = c.count (2) > 0 && samePlace (ntBefore.at (2), c[2], 1.0)
+                                  && d.count (chantTake) > 0 && samePlace (chantNow.at (chantTake), d[chantTake], 1.0);
+                undo();
+            }
+
+            // Maj + clic (sans glisser) sur un bloc choisi : il sort du choix
+            ntClip = heardClipAt (*nt, 3.0);
+
+            if (ntClip != nullptr)
+            {
+                sm.selectOnly (ntClip);
+                clickMouse (canvas, clipBodyPoint (vs, *nt, 3.0), juce::ModifierKeys::shiftModifier);
+                shiftClickDeselects = ! sm.isSelected (ntClip);
+            }
+        }
+
+        check (onlyClicked, "Glisser la Prise 2 d'une seconde : elle seule bouge, l'autre bloc choisi sur Chant ne bouge pas"_fr);
+        check (shiftMovesAll, "Maj + glisser : les blocs choisis bougent ensemble (d'une seconde)"_fr);
+        check (shiftClickDeselects, "Maj + clic sur un bloc choisi, sans glisser : il sort du choix"_fr);
+
+        // Cmd+Z : la descente s'annule d'un coup, les 3 prises reviennent sur Chant
+        undo();
+        auto back = takePlaces (*chant);
+        bool undone = te::getAudioTracks (*edit).size() == st->tracksBefore && back.size() == 3;
+
+        for (auto& [n, place] : st->chantBefore)
+            undone = undone && back.count (n) > 0 && samePlace (place, back[n]);
+
+        check (undone, "Cmd+Z : la piste « Prise 2 » disparaît et la Prise 2 revient sur Chant, à sa place"_fr);
+        sm.deselectAll();
+        next();
+    });
+
+    //==============================================================================
+    // Correction A, 2) Pendant l'enregistrement en boucle : la prise finie reste visible pendant la suivante
+    steps.push_back ([check, info] (std::function<void()> next)
+    {
+        info ("--- Correction A, 2) : en boucle, la prise finie reste visible ---"_fr);
+        auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-6; };
+
+        auto first = ArrangeCanvas::getRecordingBands (4.0, 5.0, true, 4.0, 6.5);
+        check (first.size() == 1 && first[0].live && first[0].pass == 1 && near (first[0].from, 4.0) && near (first[0].to, 5.0),
+               "1er passage de la boucle : une seule bande, celle qu'on chante"_fr);
+
+        auto second = ArrangeCanvas::getRecordingBands (4.0, 7.5, true, 4.0, 6.5);
+        check (second.size() == 2 && ! second[0].live && second[0].pass == 1 && near (second[0].from, 4.0) && near (second[0].to, 6.5)
+                 && near (second[0].source, 0.0) && second[1].live && second[1].pass == 2 && near (second[1].from, 4.0)
+                 && near (second[1].to, 5.0) && near (second[1].source, 2.5),
+               "2e passage : la prise 1 terminée reste affichée sur toute la boucle, au-dessus de la prise 2 en cours"_fr);
+
+        auto third = ArrangeCanvas::getRecordingBands (4.0, 9.5, true, 4.0, 6.5);
+        check (third.size() == 2 && ! third[0].live && third[0].pass == 2 && near (third[0].source, 2.5)
+                 && third[1].live && third[1].pass == 3 && near (third[1].to, 4.5) && near (third[1].source, 5.0),
+               "3e passage : c'est la prise 2 (celle qui vient de finir) qui reste affichée, son propre son"_fr);
+
+        auto plain = ArrangeCanvas::getRecordingBands (1.0, 3.0, false, 4.0, 6.5);
+        check (plain.size() == 1 && plain[0].live && plain[0].pass == 0 && near (plain[0].from, 1.0) && near (plain[0].to, 3.0),
+               "Sans boucle : une seule bande, du début de l'enregistrement à la tête de lecture"_fr);
+        next();
+    });
+
+    //==============================================================================
+    // Correction A, 3) Allumer / éteindre la boucle directement sur la règle : double-clic sur la zone de boucle
+    steps.push_back ([sp, check, info] (std::function<void()> next)
+    {
+        info ("--- Correction A, 3) : allumer / éteindre la boucle sur la règle ---"_fr);
+        auto* edit = sp->getEdit();
+        auto* av = sp->getArrangeView();
+
+        if (edit == nullptr || av == nullptr)
+        {
+            check (false, "Boucle sur la règle : la session est ouverte"_fr);
+            next();
+            return;
+        }
+
+        auto& vs = av->getViewState();
+        auto& ruler = av->getRuler();
+        auto& tr = edit->getTransport();
+        vs.setPixelsPerSecond (60.0, 0.0f);
+        vs.setViewStart (0.0);
+        tr.setLoopRange ({ te::TimePosition::fromSeconds (4.0), te::TimePosition::fromSeconds (8.0) });
+        tr.looping = true;
+        tr.setPosition (te::TimePosition::fromSeconds (0.5));
+
+        // Un vrai double-clic : deux clics (le 2e compte 2), puis le double-clic
+        auto doubleClick = [&ruler] (juce::Point<float> p)
+        {
+            auto send = [&ruler, p] (int what, int clicks)
+            {
+                const auto mods = what == 1 ? juce::ModifierKeys() : juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+                const auto now = juce::Time::getCurrentTime();
+                juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), p, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    &ruler, &ruler, now, p, now, clicks, false);
+
+                if (what == 0) ruler.mouseDown (e);
+                else if (what == 1) ruler.mouseUp (e);
+                else ruler.mouseDoubleClick (e);
+            };
+
+            send (0, 1); send (1, 1);
+            send (0, 2); send (1, 2); send (2, 2);
+        };
+
+        auto rangeIs = [&tr] (double a, double b) { return std::abs (tr.getLoopRange().getStart().inSeconds() - a) < 0.002
+                                                             && std::abs (tr.getLoopRange().getEnd().inSeconds() - b) < 0.002; };
+        const juce::Point<float> inside (vs.timeToX (6.0), 12.0f);
+
+        doubleClick (inside);
+        check (! tr.looping.get() && rangeIs (4.0, 8.0) && std::abs (tr.getPosition().inSeconds() - 0.5) < 0.01,
+               "Double-clic sur la boucle : elle s'éteint, la zone reste, la tête de lecture ne bouge pas"_fr);
+
+        doubleClick (inside);
+        check (tr.looping.get() && rangeIs (4.0, 8.0) && std::abs (tr.getPosition().inSeconds() - 0.5) < 0.01,
+               "Double-clic à nouveau (boucle éteinte) : elle se rallume, même zone"_fr);
+
+        // Le reste ne change pas : glisser déplace, tirer un bord redimensionne, un simple clic place la tête
+        const double barSeconds = edit->tempoSequence.toTime (te::BeatPosition::fromBeats ((double) EditHelpers::getTimeSigNumerator (*edit))).inSeconds();
+        dragMouse (ruler, inside, { vs.timeToX (6.0 + barSeconds) + 2.0f, 12.0f });
+        const auto moved = tr.getLoopRange();
+        check (tr.looping.get() && std::abs (moved.getLength().inSeconds() - 4.0) < 0.002 && moved.getStart().inSeconds() > 4.5,
+               "Après le double-clic, glisser la boucle la déplace toujours (même longueur)"_fr);
+
+        dragMouse (ruler, { vs.timeToX (moved.getEnd().inSeconds()) - 1.0f, 12.0f }, { vs.timeToX (moved.getEnd().inSeconds() + barSeconds) + 2.0f, 12.0f });
+        check (tr.getLoopRange().getLength().inSeconds() > 4.5 && std::abs (tr.getLoopRange().getStart().inSeconds() - moved.getStart().inSeconds()) < 0.002,
+               "Tirer le bord droit l'agrandit toujours"_fr);
+
+        clickMouse (ruler, { vs.timeToX (tr.getLoopRange().getStart().inSeconds() + 1.0), 12.0f });
+        check (tr.looping.get() && std::abs (tr.getPosition().inSeconds() - (tr.getLoopRange().getStart().inSeconds() + 1.0)) < 0.05,
+               "Un simple clic dans la boucle place la tête de lecture, la boucle reste allumée"_fr);
+
+        tr.looping = false;
+        next();
     });
 }

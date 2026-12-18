@@ -23,6 +23,7 @@ namespace Lanes
     //==============================================================================
     int getLane (const te::Clip&);                  // 0 = le premier couloir
     int getTakeNumber (const te::Clip&);            // 1, 2, 3... (0 = pas une prise enregistrée)
+    int peekNextTakeNumber (const te::AudioTrack&); // le numéro que portera la prochaine prise de la piste (sans rien changer)
     bool isActive (const te::Clip&);                // morceau gardé dans le montage
 
     /** Nombre de couloirs de la piste (0 si elle est vide). */
@@ -167,6 +168,10 @@ namespace Lanes
     //==============================================================================
     /** À l'ouverture d'une session : convertit les prises des versions précédentes, puis met le moteur à jour. */
     void prepareEdit (te::Edit&);
+
+    /** Range tout de suite les clips de la piste dans l'ordre, dans l'action en cours (sinon le moteur le fait plus tard,
+        et sur un Mac ce rangement peut devenir une étape d'annulation invisible). */
+    void sortClipsNow (te::Track&);
 
     /** Rend muets, dans le moteur audio, les morceaux qui ne sont pas joués. */
     void syncEngine (te::AudioTrack&);

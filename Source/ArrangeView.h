@@ -46,6 +46,7 @@ private:
     LoopGrab loopGrab = LoopGrab::none;     // déplacer ou redimensionner la boucle existante
     bool loopMoved = false;
     te::TimeRange loopAtGrab;               // la boucle quand on l'a prise
+    te::TimePosition positionBeforeLoopClick;   // la tête de lecture avant un clic sur la boucle (double-clic : on la remet)
     te::TimeRange lastLoopRange;
     bool lastLooping = false;
 
@@ -296,6 +297,11 @@ public:
         La prise d'origine reste sur la piste. Une seule étape d'annulation. Renvoie la nouvelle piste. */
     te::AudioTrack* sendTakeToNewTrack (te::Clip&, double delta = 0.0);
 
+    // Ce qu'on dessine pendant l'enregistrement : en boucle, le passage en cours ET celui qui vient de finir.
+    // from/to : où sur la ligne du temps ; source : où dans le fichier enregistré ; pass : 1, 2, 3... (0 hors boucle)
+    struct RecordingBand { double from, to, source; int pass; bool live; };
+    static std::vector<RecordingBand> getRecordingBands (double punchIn, double now, bool looping, double loopStart, double loopEnd);
+
     /** Le menu du clic droit dans la zone vide des pistes (sous la dernière piste) : créer des pistes. */
     void showEmptyAreaMenu();
     juce::PopupMenu getEmptyAreaMenu();
@@ -394,6 +400,7 @@ private:
         int trackDelta = 0;         // aperçu du déplacement (pistes)
         double trimTime = 0.0;      // aperçu du nouveau bord
         bool toNewTrack = false;    // lâché dans la zone vide sous les pistes : la prise part sur une nouvelle piste
+        bool deselectOnClick = false;   // Maj/Cmd + clic sur un clip déjà choisi : il est retiré du choix (s'il n'a pas bougé)
     };
 
     ClipDrag clipDrag;

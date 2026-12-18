@@ -394,7 +394,7 @@ namespace
 
         const auto whole = take >= 0 ? "toute la "_fr + takeName : "tout le couloir"_fr;
 
-        // Comme glisser la prise sous les pistes : une nouvelle piste indépendante, la prise d'origine reste ici
+        // Comme glisser la prise sous les pistes : elle descend seule sur une nouvelle piste indépendante
         if (take >= 0)
             if (auto* canvas = dynamic_cast<ArrangeCanvas*> (&target))
                 if (auto* clipOfTake = [&] { for (auto c : Lanes::getClipsOnLane (track, lane))
@@ -403,7 +403,7 @@ namespace
                 {
                     te::Clip::Ptr keep (clipOfTake);
                     juce::Component::SafePointer<ArrangeCanvas> sc (canvas);
-                    m.addItem ("Envoyer la "_fr + takeName + " vers une nouvelle piste (ou la glisser sous les pistes)", [sc, keep]
+                    m.addItem ("Descendre la "_fr + takeName + " sur une nouvelle piste (ou la glisser sous les pistes)", [sc, keep]
                     {
                         if (sc != nullptr && keep->getParent() != nullptr)
                             sc->sendTakeToNewTrack (*keep);
@@ -572,9 +572,9 @@ void TimeRuler::mouseMove (const juce::MouseEvent& e)
     if (onMarker)
         tip = "Clic : aller au repère. Glisser : le déplacer. Double-clic : le renommer. Clic droit : menu."_fr;
     else if (grab == LoopGrab::whole)
-        tip = "Glisser : déplacer toute la boucle (calée sur les mesures ; Cmd : sur la grille). Clic : placer la tête de lecture."_fr;
+        tip = "Double-clic : allumer / éteindre la boucle. Glisser : déplacer toute la boucle (calée sur les mesures ; Cmd : sur la grille). Clic : placer la tête de lecture."_fr;
     else if (grab != LoopGrab::none)
-        tip = "Glisser : allonger ou raccourcir la boucle (calée sur les mesures ; Cmd : sur la grille)."_fr;
+        tip = "Glisser : allonger ou raccourcir la boucle (calée sur les mesures ; Cmd : sur la grille). Double-clic : allumer / éteindre la boucle."_fr;
     else
         tip = "Clic : placer la tête de lecture. Glisser : dessiner une boucle (elle s'allume toute seule). Clic droit : poser un repère (ou touche M)."_fr;
 
@@ -624,6 +624,24 @@ void TimeRuler::mouseDoubleClick (const juce::MouseEvent& e)
                 }
             }
         });
+
+        return;
+    }
+
+    // Double-clic sur la zone de boucle : on l'allume ou on l'éteint, sans déplacer la tête de lecture
+    if (loopGrabAt (e.position) != LoopGrab::none)
+    {
+        auto& transport = viewState.edit.getTransport();
+        transport.setPosition (positionBeforeLoopClick);
+        transport.looping = ! transport.looping.get();
+        loopGrab = LoopGrab::none;
+        loopMoved = false;
+
+        if (viewState.showMessage)
+            viewState.showMessage (transport.looping.get() ? "Boucle allumée (double-clic sur la boucle pour l'éteindre)."_fr
+                                                           : "Boucle éteinte (double-clic sur la boucle pour la rallumer)."_fr);
+
+        repaint();
     }
 }
 
@@ -757,6 +775,10 @@ void TimeRuler::mouseDown (const juce::MouseEvent& e)
     if (loopGrab != LoopGrab::none)
     {
         loopAtGrab = viewState.edit.getTransport().getLoopRange();
+
+        if (e.getNumberOfClicks() < 2)
+            positionBeforeLoopClick = viewState.edit.getTransport().getPosition();
+
         return;
     }
 
@@ -861,10 +883,12 @@ void TimeRuler::mouseUp (const juce::MouseEvent& e)
         const auto grab = loopGrab;
         loopGrab = LoopGrab::none;
 
-        // Un simple clic au centre de la boucle : la tête de lecture y va
+        // Un simple clic au centre de la boucle : la tête de lecture y va (pas au 2e clic d'un double-clic)
         if (! loopMoved)
         {
-            movePlayhead ((float) e.x);
+            if (e.getNumberOfClicks() < 2)
+                movePlayhead ((float) e.x);
+
             return;
         }
 
@@ -3504,6 +3528,13 @@ void ArrangeCanvas::finishClipDrag (const juce::MouseEvent&)
         return;
     }
 
+    if (d.deselectOnClick && ! d.moved && d.clip != nullptr)
+    {
+        viewState.selectionManager.deselect (d.clip.get());
+        repaint();
+        return;
+    }
+
     if (d.clip == nullptr || d.clip->getParent() == nullptr)
     {
         repaint();
@@ -3810,7 +3841,7 @@ void ArrangeCanvas::paintEditPreview (juce::Graphics& g, const std::vector<EditV
         g.setColour (Theme::text);
         g.setFont (Theme::font (11.0f, true));
         g.drawText ("Nouvelle piste : "_fr + (take > 0 ? "Prise " + juce::String (take) : c.getName())
-                      + " (l'originale reste sur sa piste)",
+                      + " (elle quitte sa piste, les autres prises restent)",
                     juce::Rectangle<float> (r.getX() + 6.0f, r.getY() + 4.0f, juce::jmax (260.0f, r.getWidth()), 14.0f).toNearestInt(),
                     juce::Justification::centredLeft, false);
         return;
@@ -3903,7 +3934,7 @@ juce::PopupMenu ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMou
     // Envoyer cette prise sur une nouvelle piste (comme la glisser sous les pistes) ; choisir une autre prise ici
     if (t != nullptr && ! Lanes::isCrossfadeClip (clicked))
     {
-        m.addItem ("Envoyer vers une nouvelle piste (ou glisser la prise sous les pistes)", [sp, clip]
+        m.addItem ("Descendre sur une nouvelle piste (ou glisser la prise sous les pistes)", [sp, clip]
         {
             if (sp != nullptr && clip->getParent() != nullptr)
                 sp->sendTakeToNewTrack (*clip);
@@ -4312,52 +4343,94 @@ void ArrangeCanvas::paintRecordings (juce::Graphics& g, const std::vector<EditVi
                     thumb = edit.engine.getRecordingThumbnailManager().getThumbnailFor (file);
             }
 
-            // En boucle : on montre le passage en cours (une prise par passage)
-            double t1 = punchIn.inSeconds(), t2 = now.inSeconds(), sourceStart = 0.0;
-            int pass = 0;
             const auto loop = transport.getLoopRange();
+            const auto bands = getRecordingBands (punchIn.inSeconds(), now.inSeconds(), epc->isLooping(),
+                                                  loop.getStart().inSeconds(), loop.getEnd().inSeconds());
 
-            if (epc->isLooping() && loop.getLength() > te::TimeDuration::fromSeconds (0.05) && t2 > loop.getEnd().inSeconds())
-            {
-                const double length = loop.getLength().inSeconds();
-                const double sinceStart = t2 - loop.getStart().inSeconds();
-                const int loopsDone = (int) std::floor (sinceStart / length);
-                pass = loopsDone + 1;
-                t1 = loop.getStart().inSeconds();
-                t2 = t1 + (sinceStart - loopsDone * length);
-                sourceStart = loop.getStart().inSeconds() + loopsDone * length - punchIn.inSeconds();
-            }
-            else if (epc->isLooping())
-            {
-                pass = 1;
-            }
-
-            const float x1 = viewState.timeToX (t1);
-            const float x2 = viewState.timeToX (t2);
             const float y = (float) (row.y - viewState.scrollY);
-            juce::Rectangle<float> r (x1, y + 3.0f, juce::jmax (2.0f, x2 - x1), (float) row.mainHeight - 6.0f);
+            auto area = juce::Rectangle<float> (0.0f, y + 3.0f, 0.0f, (float) row.mainHeight - 6.0f);
+            const int firstTake = Lanes::peekNextTakeNumber (*row.track);   // les passages deviendront Prise N, N+1...
 
-            g.setColour (Theme::record.withAlpha (0.25f));
-            g.fillRoundedRectangle (r, 4.0f);
-
-            auto header = r.removeFromTop (juce::jmin (16.0f, r.getHeight() * 0.3f));
-            g.setColour (Theme::record.withAlpha (0.85f));
-            g.fillRoundedRectangle (header.withHeight (header.getHeight() + 4.0f), 4.0f);
-            g.setColour (juce::Colours::white);
-            g.setFont (Theme::font (11.0f, true));
-            g.drawText (juce::String::fromUTF8 ("\xe2\x97\x8f ") + "Enregistrement" + (pass > 0 ? " - prise " + juce::String (pass) : juce::String()),
-                        header.reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
-
-            if (thumb != nullptr && thumb->thumb != nullptr && t2 > t1)
+            auto drawPass = [&] (juce::Rectangle<float> band, double from, double to, double source, const juce::String& label, bool live)
             {
-                g.setColour (juce::Colours::white.withAlpha (0.85f));
-                thumb->thumb->drawChannels (g, r.reduced (0.0f, 2.0f).toNearestInt(), sourceStart, sourceStart + (t2 - t1), 1.0f);
-            }
+                const float x1 = viewState.timeToX (from), x2 = viewState.timeToX (to);
+                auto r = band.withX (x1).withWidth (juce::jmax (2.0f, x2 - x1));
+                const auto colour = live ? Theme::record : Theme::record.withSaturation (0.35f);
 
-            g.setColour (Theme::record);
-            g.drawRoundedRectangle (r.withTop (header.getY()).reduced (0.5f), 4.0f, 1.4f);
+                g.setColour (colour.withAlpha (live ? 0.25f : 0.18f));
+                g.fillRoundedRectangle (r, 4.0f);
+
+                auto header = r.removeFromTop (juce::jmin (16.0f, r.getHeight() * 0.3f));
+                g.setColour (colour.withAlpha (live ? 0.85f : 0.6f));
+                g.fillRoundedRectangle (header.withHeight (header.getHeight() + 4.0f), 4.0f);
+                g.setColour (juce::Colours::white);
+                g.setFont (Theme::font (11.0f, true));
+                g.drawText (label, header.reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+
+                if (thumb != nullptr && thumb->thumb != nullptr && to > from && source >= 0.0)
+                {
+                    g.setColour (juce::Colours::white.withAlpha (live ? 0.85f : 0.6f));
+                    thumb->thumb->drawChannels (g, r.reduced (0.0f, 2.0f).toNearestInt(), source, source + (to - from), 1.0f);
+                }
+
+                g.setColour (colour);
+                g.drawRoundedRectangle (r.withTop (header.getY()).reduced (0.5f), 4.0f, live ? 1.4f : 1.0f);
+            };
+
+            const auto dot = juce::String::fromUTF8 ("\xe2\x97\x8f ");
+
+            // En boucle, à partir du 2e passage : la prise qui vient de finir reste visible au-dessus de celle qu'on chante
+            const bool split = bands.size() > 1;
+            auto previous = split ? area.removeFromTop (area.getHeight() * 0.5f) : juce::Rectangle<float>();
+
+            if (split)
+                area.removeFromTop (1.0f);
+
+            for (auto& b : bands)
+            {
+                const int takeNumber = firstTake + b.pass - 1;
+
+                if (b.live)
+                    drawPass (area, b.from, b.to, b.source,
+                              dot + "Enregistrement" + (b.pass > 0 ? " - Prise " + juce::String (takeNumber) : juce::String()), true);
+                else
+                    drawPass (previous, b.from, b.to, b.source,
+                              "Prise " + juce::String (takeNumber) + juce::String::fromUTF8 (" (termin\xc3\xa9" "e)"), false);
+            }
         }
     }
+}
+
+std::vector<ArrangeCanvas::RecordingBand> ArrangeCanvas::getRecordingBands (double punchIn, double now, bool looping,
+                                                                           double loopStart, double loopEnd)
+{
+    std::vector<RecordingBand> bands;
+
+    if (now <= punchIn)
+        return bands;
+
+    const double length = loopEnd - loopStart;
+
+    if (! looping || length <= 0.05)
+    {
+        bands.push_back ({ punchIn, now, 0.0, 0, true });
+        return bands;
+    }
+
+    if (now <= loopEnd)
+    {
+        bands.push_back ({ punchIn, now, 0.0, 1, true });
+        return bands;
+    }
+
+    // Une prise par passage : le passage en cours, et celui qui vient de finir (toute la boucle)
+    const double sinceStart = now - loopStart;
+    const int loopsDone = (int) std::floor (sinceStart / length);
+    const double currentSource = loopStart + loopsDone * length - punchIn;
+
+    bands.push_back ({ loopStart, loopEnd, currentSource - length, loopsDone, false });
+    bands.push_back ({ loopStart, loopStart + (sinceStart - loopsDone * length), currentSource, loopsDone + 1, true });
+    return bands;
 }
 
 void ArrangeCanvas::paintClip (juce::Graphics& g, te::Clip& c, juce::Rectangle<float> r, juce::Colour colour, bool selected)
@@ -4700,23 +4773,24 @@ void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
                 return;
             }
 
+            // Un simple clic : ce clip seul (il bougera seul, jamais tous les blocs ensemble).
+            // Maj/Cmd + clic : on ajoute au choix (ou on retire, si on lâche sans glisser) ; Maj/Cmd + glisser : tout le choix bouge.
+            bool deselectOnClick = false;
+
             if (e.mods.isShiftDown() || e.mods.isCommandDown())
             {
                 if (sm.isSelected (c))
-                {
-                    sm.deselect (c);
-                    repaint();
-                    return;
-                }
-
-                sm.addToSelection (c);
+                    deselectOnClick = true;
+                else
+                    sm.addToSelection (c);
             }
-            else if (! sm.isSelected (c))
+            else
             {
                 sm.selectOnly (c);
             }
 
             clipDrag = {};
+            clipDrag.deselectOnClick = deselectOnClick;
             clipDrag.clip = c;
             clipDrag.zone = getClipZone (*c, bounds, e.position);
             clipDrag.start = clipDrag.current = e.position;
@@ -4897,7 +4971,7 @@ juce::PopupMenu ArrangeCanvas::getTakeMenu (te::Clip& clicked)
     }
 
     m.addSeparator();
-    m.addSubMenu ("Envoyer vers une nouvelle piste", send);
+    m.addSubMenu ("Descendre une prise sur une nouvelle piste", send);
     m.addItem (viewState.isLanesOpen (*t) ? "Cacher les couloirs de prises" : "Afficher les couloirs de prises (facultatif)",
                [sp, track] { if (sp != nullptr) sp->viewState.setLanesOpen (*track, ! sp->viewState.isLanesOpen (*track)); });
     return m;
@@ -4913,14 +4987,30 @@ te::AudioTrack* ArrangeCanvas::sendTakeToNewTrack (te::Clip& c, double delta)
     const int lane = Lanes::getLane (c), take = Lanes::getTakeNumber (c);
     const auto takeName = take > 0 ? "Prise " + juce::String (take) : c.getName();
 
-    // Une prise enregistrée part en entier ; un son importé (pas une prise) part seulement ce morceau-là
+    // Déjà seule sur sa piste : on ne crée pas une piste de plus (aucune prise n'est multipliée)
+    bool alone = true;
+
+    for (auto x : t->getClips())
+        if (! Lanes::isCrossfadeClip (*x) && (Lanes::getLane (*x) != lane || Lanes::getTakeNumber (*x) != take || (take <= 0 && x != &c)))
+            alone = false;
+
+    if (alone)
+    {
+        if (viewState.showMessage)
+            viewState.showMessage ("« "_fr + takeName + " » est déjà seule sur sa piste « "_fr + t->getName()
+                                     + " » : glisse-la à gauche ou à droite pour la déplacer."_fr);
+        return nullptr;
+    }
+
+    // La prise choisie DESCEND : elle quitte la piste (rien n'est copié) ; les autres prises restent.
+    // Une prise enregistrée part en entier ; un son importé (pas une prise) part seulement ce morceau-là.
     std::optional<te::TimeRange> passage;
 
     if (take <= 0)
         passage = c.getEditTimeRange();
 
-    edit.getUndoManager().beginNewTransaction ("Envoyer vers une nouvelle piste");
-    auto* nt = Lanes::sendToNewTrack (*t, lane, passage, false, take > 0 ? take : -1);
+    edit.getUndoManager().beginNewTransaction ("Descendre la prise sur une nouvelle piste"_fr);
+    auto* nt = Lanes::sendToNewTrack (*t, lane, passage, true, take > 0 ? take : -1);
 
     if (nt == nullptr)
     {
@@ -4939,6 +5029,10 @@ te::AudioTrack* ArrangeCanvas::sendTakeToNewTrack (te::Clip& c, double delta)
     if (std::abs (delta) > 1.0e-6 && ! sent.isEmpty())
         sent = ClipEdit::move (edit, sent, te::TimeDuration::fromSeconds (delta), 0, false);
 
+    // Tout dans cette seule action : un Cmd+Z annule bien la descente, pas un rangement invisible
+    Lanes::sortClipsNow (*t);
+    Lanes::sortClipsNow (*nt);
+
     viewState.selectionManager.deselectAll();
 
     for (auto x : sent)
@@ -4947,8 +5041,8 @@ te::AudioTrack* ArrangeCanvas::sendTakeToNewTrack (te::Clip& c, double delta)
     viewState.setSelectedTrack (nt);
 
     if (viewState.showMessage)
-        viewState.showMessage ("« "_fr + takeName + " » est sur une nouvelle piste, « "_fr + nt->getName() + " », juste sous « "_fr + t->getName()
-                                 + " » : elle bouge maintenant seule. La prise d'origine reste sur « "_fr + t->getName() + " ». "_fr
+        viewState.showMessage ("« "_fr + takeName + " » est descendue sur sa propre piste, « "_fr + nt->getName() + " », juste sous « "_fr + t->getName()
+                                 + " » : elle bouge maintenant seule. Les autres prises restent sur « "_fr + t->getName() + " ». "_fr
                                  + undoKeys() + " pour annuler.");
 
     viewState.notify();

@@ -1,5 +1,6 @@
 #include "SilenceCut.h"
 #include "EngineSetup.h"
+#include "Lanes.h"
 
 namespace SilenceCut
 {
@@ -34,16 +35,17 @@ void saveSettings (const Settings& s)
 
 bool isProposedAfterRecording()
 {
+    // Nouvelle clé : l'ancienne (« oui » par défaut) ne compte plus, la fenêtre ne s'ouvre plus toute seule
     if (auto a = AppSettings::get())
-        return a->getBool ("silenceProposeAfterRecording", true);
+        return a->getBool ("silenceAskAfterRecording", false);
 
-    return true;
+    return false;
 }
 
 void setProposedAfterRecording (bool shouldPropose)
 {
     if (auto a = AppSettings::get())
-        a->setBool ("silenceProposeAfterRecording", shouldPropose);
+        a->setBool ("silenceAskAfterRecording", shouldPropose);
 }
 
 //==============================================================================
@@ -121,6 +123,35 @@ std::vector<juce::Range<double>> findVoice (const Envelope& env, const Settings&
 
         while (j < env.db.size() && env.db[j] > s.thresholdDb)
             ++j;
+
+        // La phrase est suivie plus bas que le seuil (attaque douce avant, fin de phrase qui s'éteint après)
+        const float follow = s.thresholdDb - Settings::followDb;
+
+        constexpr size_t hang = 6;     // un creux de moins de 30 ms ne termine pas la phrase
+
+        {
+            size_t quiet = 0, start = i;
+
+            for (size_t k = i; k-- > 0;)
+            {
+                if (env.db[k] > follow)     { start = k; quiet = 0; }
+                else if (++quiet > hang)    break;
+            }
+
+            i = start;
+        }
+
+        {
+            size_t quiet = 0, end = j;
+
+            for (size_t k = j; k < env.db.size(); ++k)
+            {
+                if (env.db[k] > follow)     { end = k + 1; quiet = 0; }
+                else if (++quiet > hang)    break;
+            }
+
+            j = end;
+        }
 
         const double a = juce::jmax (0.0, (double) i * hop - s.marginBefore);
         const double b = juce::jmin (length, (double) j * hop + s.marginAfter);
@@ -257,47 +288,6 @@ Plan Analyser::makePlan (const Settings& s) const
     return plan;
 }
 
-//==============================================================================
-/** Remet tout de suite les clips de la piste dans l'ordre (même règle que le moteur), dans l'action en cours.
-    Sinon le moteur le fait un peu plus tard, et sur un Mac ce rangement peut devenir une étape d'annulation
-    invisible à part : Cmd+Z l'annulait au lieu d'annuler la coupe. */
-static void sortTrackItems (te::Track& t)
-{
-    struct Sorter
-    {
-        static int getPriority (const juce::Identifier& i)
-        {
-            if (i == te::IDs::AUTOMATIONTRACK)  return 0;
-            if (te::Clip::isClipState (i))      return 1;
-            if (i == te::IDs::PLUGIN)           return 2;
-            if (i == te::IDs::OUTPUTDEVICES)    return 3;
-            if (i == te::IDs::LFOS)             return 4;
-
-            return -1;
-        }
-
-        int compareElements (const juce::ValueTree& first, const juce::ValueTree& second) const noexcept
-        {
-            auto priority = getPriority (first.getType()) - getPriority (second.getType());
-
-            if (priority != 0)
-                return priority;
-
-            if (te::Clip::isClipState (first) && te::Clip::isClipState (second))
-            {
-                double t1 = first[te::IDs::start];
-                double t2 = second[te::IDs::start];
-                return t1 < t2 ? -1 : (t2 < t1 ? 1 : 0);
-            }
-
-            return 0;
-        }
-    };
-
-    Sorter sorter;
-    t.state.sort (sorter, &t.edit.getUndoManager(), true);
-}
-
 juce::String apply (te::Edit& edit, const Plan& plan, const Settings& s)
 {
     if (plan.numCuts == 0)
@@ -387,7 +377,7 @@ juce::String apply (te::Edit& edit, const Plan& plan, const Settings& s)
     for (auto& cp : plan.clips)
         if (! cp.cut.empty())
             if (auto t = te::findTrackForID (edit, cp.track))
-                sortTrackItems (*t);
+                Lanes::sortClipsNow (*t);
 
     juce::String text;
     text << cutsDone << (cutsDone > 1 ? " silences coupés ("_fr : " silence coupé ("_fr) << juce::String (plan.cutSeconds, 1).replaceCharacter ('.', ',')

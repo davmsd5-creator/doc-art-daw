@@ -25,14 +25,16 @@ namespace SilenceCut
         double minSilence = 0.30;       // un vide plus court reste (on ne hache pas la voix)
         double fadeSeconds = 0.010;     // fondus anti-clic aux coupes
 
-        static constexpr double hop = 0.010;    // une mesure toutes les 10 ms
+        static constexpr double hop = 0.005;            // une mesure toutes les 5 ms
+        static constexpr float followDb = 10.0f;        // une phrase est suivie tant qu'elle reste à moins de 10 dB sous le seuil
+                                                        // (attaques et fins de phrase douces : jamais coupées)
     };
 
     /** Les réglages gardés d'une fois sur l'autre (et ceux par défaut s'il n'y en a pas). */
     Settings loadSettings();
     void saveSettings (const Settings&);
 
-    /** Proposer la coupe des silences tout de suite après chaque enregistrement (oui par défaut). */
+    /** Proposer la coupe des silences tout de suite après chaque enregistrement (non par défaut : c'est l'utilisateur qui choisit). */
     bool isProposedAfterRecording();
     void setProposedAfterRecording (bool);
 

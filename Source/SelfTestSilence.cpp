@@ -1,14 +1,15 @@
 // =============================================================================
 //  Test automatique de la phase 2B : couper les silences après l'enregistrement
 //  Une prise de 6 s : bruit de fond (-60 dB), phrase A (avec une petite pause de
-//  150 ms au milieu), long silence, phrase B finie par une consonne douce (-40 dB),
-//  long silence. Seuls les trois longs silences sont proposés ; la voix (pause et
+//  150 ms au milieu), long silence, phrase B finie par une consonne douce (-40 dB)
+//  puis une fin de phrase qui s'éteint (-50 dB, sous le seuil), long silence. Seuls les trois longs silences sont proposés ; la voix (pause et
 //  consonne comprises) n'est jamais coupée ; aperçu sans rien changer ; réglages ;
 //  Annuler ; Appliquer avec fondus anti-clic ; Cmd+Z ; proposition après une prise.
 // =============================================================================
 
 #include "SelfTestKit.h"
 #include "SilenceCut.h"
+#include "EngineSetup.h"
 #include "ClipEdit.h"
 
 using namespace SelfTestKit;
@@ -61,6 +62,7 @@ namespace
         addTone (1.35, 0.45, 494.0, 0.3f);      // phrase A, après une pause de 150 ms
         addTone (3.20, 1.00, 392.0, 0.3f);      // phrase B
         addTone (4.20, 0.20, 3000.0, 0.014f);   // sa consonne douce, vers -40 dB (au-dessus du seuil de -45 dB)
+        addTone (4.40, 0.35, 220.0, 0.0045f);   // puis la fin de phrase qui s'éteint, vers -50 dB (sous le seuil)
         return writeWav (f, b);
     }
 
@@ -142,7 +144,13 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
         sp->createSessionForTest (s, dir);
 
         st->proposalBefore = SilenceCut::isProposedAfterRecording();
-        SilenceCut::setProposedAfterRecording (true);
+
+        // Le réglage par défaut (jamais touché) : pas de fenêtre automatique après un enregistrement
+        if (auto a = AppSettings::get())
+            a->getProps().removeValue ("silenceAskAfterRecording");
+
+        check (! SilenceCut::isProposedAfterRecording(),
+               "Par défaut, « Me le proposer après chaque enregistrement » est décoché"_fr);
         SilenceCut::saveSettings ({});          // les réglages par défaut
 
         st->take = dir.getChildFile ("Prise silences.wav");
@@ -160,8 +168,8 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             where.add (juce::String (v.getStart(), 2) + "-" + juce::String (v.getEnd(), 2));
 
         check (voice.size() == 2 && near (voice[0].getStart(), 0.70) && near (voice[0].getEnd(), 2.00)
-                 && near (voice[1].getStart(), 3.10) && near (voice[1].getEnd(), 4.60),
-               "Réglages par défaut (-45 dB, marges 100 / 200 ms) : deux phrases gardées, 0,70-2,00 et 3,10-4,60 s ("_fr
+                 && near (voice[1].getStart(), 3.10) && near (voice[1].getEnd(), 4.95),
+               "Réglages par défaut (-45 dB, marges 100 / 200 ms) : deux phrases gardées, 0,70-2,00 et 3,10-4,95 s ("_fr
                  + where.joinIntoString (", ") + ")");
 
         // Jamais de coupe dans la voix : chaque mesure au-dessus du seuil est gardée avec ses deux marges
@@ -186,6 +194,10 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
                                + juce::String (outside) + " hors zone)");
         check (voice.size() == 2 && voice[0].contains (1.27), "La petite pause de 150 ms au milieu de la phrase n'est pas coupée"_fr);
         check (voice.size() == 2 && voice[1].contains (4.35), "La consonne douce (-40 dB) en fin de phrase est gardée"_fr);
+        check (voice.size() == 2 && voice[1].getEnd() >= 4.75 + settings.marginAfter - 0.03,
+               "Précision : la fin de phrase qui s'éteint sous le seuil (-50 dB) est suivie jusqu'au bout, plus la marge après ("_fr
+                 + juce::String (voice.size() == 2 ? voice[1].getEnd() : 0.0, 2) + " s)");
+        check (SilenceCut::Settings::hop <= 0.005, "Précision : le niveau est mesuré toutes les 5 ms"_fr);
 
         auto noiseVoice = SilenceCut::findVoice (SilenceCut::measure (st->noise, 0.0, 3.0), settings, 3.0);
         check (noiseVoice.empty(), "Une prise sans voix au-dessus du seuil : aucune voix trouvée"_fr);
@@ -238,7 +250,7 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
         check (plan.numCuts == 3 && cuts.size() == 3
                  && near (cuts[0].getStart().inSeconds(), clipStart) && near (cuts[0].getEnd().inSeconds(), clipStart + 0.70)
                  && near (cuts[1].getStart().inSeconds(), clipStart + 2.00) && near (cuts[1].getEnd().inSeconds(), clipStart + 3.10)
-                 && near (cuts[2].getStart().inSeconds(), clipStart + 4.60) && near (cuts[2].getEnd().inSeconds(), clipStart + takeLength),
+                 && near (cuts[2].getStart().inSeconds(), clipStart + 4.95) && near (cuts[2].getEnd().inSeconds(), clipStart + takeLength),
                "Alt+S : la fenêtre s'ouvre et propose 3 silences : le début, entre les phrases, la fin ("_fr + describeRanges (cuts) + ")");
         check (vs.silencePreview.size() == 3, "Aperçu : les 3 zones à couper sont hachurées sur la piste ("_fr + juce::String ((int) vs.silencePreview.size()) + ")");
         check (p->getSummaryText().startsWith ("3 silences"), "Le résumé l'explique : « "_fr + p->getSummaryText() + " »"_fr);
@@ -291,9 +303,9 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
         check (near (firstEnd, clipStart + 0.50), "Marge avant à 300 ms : la voix est gardée dès 300 ms avant la phrase ("_fr + juce::String (firstEnd - clipStart, 2) + " s)");
         p->getMarginBeforeSlider().setValue (100.0, juce::sendNotificationSync);
 
-        // Silence minimum : 1,2 s → le silence entre les phrases (1,1 s) reste
-        p->getMinimumSlider().setValue (1200.0, juce::sendNotificationSync);
-        check (p->getPlan().numCuts == 1, "Silence minimum à 1,2 s : seul le silence de la fin (1,4 s) reste proposé ("_fr + juce::String (p->getPlan().numCuts) + ")");
+        // Silence minimum : 1 s → le silence du début (0,7 s) reste
+        p->getMinimumSlider().setValue (1000.0, juce::sendNotificationSync);
+        check (p->getPlan().numCuts == 2, "Silence minimum à 1 s : le silence du début (0,7 s) n'est plus proposé, les deux autres oui ("_fr + juce::String (p->getPlan().numCuts) + ")");
         p->getMinimumSlider().setValue (300.0, juce::sendNotificationSync);
 
         // Marges à zéro : la pause de 150 ms au milieu de la phrase n'est toujours pas coupée
@@ -365,12 +377,13 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             const bool two = clips.size() == 2;
 
             check (two && near (clips[0]->getPosition().getStart().inSeconds(), clipStart + 0.70) && near (clips[0]->getPosition().getEnd().inSeconds(), clipStart + 2.00)
-                     && near (clips[1]->getPosition().getStart().inSeconds(), clipStart + 3.10) && near (clips[1]->getPosition().getEnd().inSeconds(), clipStart + 4.60),
+                     && near (clips[1]->getPosition().getStart().inSeconds(), clipStart + 3.10) && near (clips[1]->getPosition().getEnd().inSeconds(), clipStart + 4.95),
                    "Appliquer : les 3 silences sont enlevés, les 2 phrases restent à leur place ("_fr + describeClips (*t) + ")");
             check (two && near (fadeIn (clips[0]), 0.010, 0.001) && near (fadeOut (clips[0]), 0.010, 0.001)
                      && near (fadeIn (clips[1]), 0.010, 0.001) && near (fadeOut (clips[1]), 0.010, 0.001),
                    "Fondus anti-clic de 10 ms à chaque coupe"_fr);
-            check (two && near (clips[0]->getPosition().getOffset().inSeconds(), 0.70, 0.002) && near (clips[1]->getPosition().getOffset().inSeconds(), 3.10, 0.002),
+            check (two && near (clips[0]->getPosition().getOffset().inSeconds(), clips[0]->getPosition().getStart().inSeconds() - clipStart, 0.001)
+                     && near (clips[1]->getPosition().getOffset().inSeconds(), clips[1]->getPosition().getStart().inSeconds() - clipStart, 0.001),
                    "Chaque morceau joue le bon passage de la prise (pas de décalage)"_fr);
             check (st->take.getSize() == st->takeSize && st->take.getLastModificationTime() == st->takeModified,
                    "Le fichier enregistré n'est jamais modifié : seuls les clips sont coupés"_fr);
@@ -389,7 +402,7 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             sp->getCommandManager().invokeDirectly (CommandIDs::redo, false);
             auto again = t->getClips();
             check (again.size() == 2 && near (again[0]->getPosition().getStart().inSeconds(), clipStart + 0.70)
-                     && near (again[1]->getPosition().getEnd().inSeconds(), clipStart + 4.60),
+                     && near (again[1]->getPosition().getEnd().inSeconds(), clipStart + 4.95),
                    "Cmd+Maj+Z : la coupe des silences revient ("_fr + describeClips (*t) + ")");
 
             juce::Timer::callAfterDelay (300, [sp, check, next]
@@ -415,7 +428,7 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             const float voiceBefore = peakBetween (e, st->take, 1.45, 1.70), voiceAfter = peakBetween (e, f, clipStart + 1.45, clipStart + 1.70);
             const float voiceB = peakBetween (e, st->take, 3.4, 4.0), voiceBAfter = peakBetween (e, f, clipStart + 3.4, clipStart + 4.0);
             const float gap = rmsBetween (e, f, clipStart + 2.1, clipStart + 3.0), start = rmsBetween (e, f, clipStart + 0.05, clipStart + 0.6);
-            const float end = rmsBetween (e, f, clipStart + 4.7, clipStart + 5.9);
+            const float end = rmsBetween (e, f, clipStart + 5.05, clipStart + 5.9);
 
             check (ok && std::abs (voiceAfter - voiceBefore) < 0.01f && std::abs (voiceBAfter - voiceB) < 0.01f,
                    "Rendu : les phrases sonnent comme avant (crêtes "_fr + juce::String (voiceAfter, 3) + " / " + juce::String (voiceBefore, 3) + ")");
@@ -478,7 +491,7 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     //==============================================================================
-    // s8) Après un enregistrement : la fenêtre s'ouvre toute seule, pour la nouvelle prise seulement
+    // s8) Après un enregistrement : pas de fenêtre par défaut ; si l'option est cochée, pour la nouvelle prise seulement
     steps.push_back ([sp, st, check, track, panel] (std::function<void()> next)
     {
         auto* t = track();
@@ -489,8 +502,17 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             next();
             return;
         }
+        // Par défaut : une prise enregistrée n'ouvre aucune fenêtre (l'élan n'est pas coupé)
         sp->setSilenceProposalInTests (true);
         sp->simulateRecordingForTest ([t, st] { EditHelpers::insertAudioFile (*t, st->take, te::TimePosition::fromSeconds (30.0)); });
+
+        juce::Timer::callAfterDelay (1300, [sp, st, check, t, panel, next]
+        {
+        check (panel() == nullptr, "Par défaut, aucune fenêtre ne s'ouvre après un enregistrement"_fr);
+
+        // Option cochée par l'utilisateur : la fenêtre est proposée pour la nouvelle prise
+        SilenceCut::setProposedAfterRecording (true);
+        sp->simulateRecordingForTest ([t, st] { EditHelpers::insertAudioFile (*t, st->take, te::TimePosition::fromSeconds (50.0)); });
 
         waitFor ([panel] { return panel() != nullptr; }, 3.0, [sp, check, panel, next] (bool opened)
         {
@@ -499,16 +521,17 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
 
             if (p != nullptr && p->getPlan().clips.size() == 1)
                 if (auto c = te::findClipForID (*sp->getEdit(), p->getPlan().clips[0].clip))
-                    onlyNew = near (c->getPosition().getStart().inSeconds(), 30.0, 0.001);
+                    onlyNew = near (c->getPosition().getStart().inSeconds(), 50.0, 0.001);
 
             check (opened && onlyNew && p->getPlan().numCuts == 3,
-                   "Après l'enregistrement, la fenêtre s'ouvre toute seule, pour la nouvelle prise seulement (3 silences proposés)"_fr);
+                   "Option cochée : après l'enregistrement, la fenêtre s'ouvre pour la nouvelle prise seulement (3 silences proposés)"_fr);
 
             // Rien n'est appliqué sans accord : on ferme
             if (p != nullptr)
                 p->cancel();
 
             juce::Timer::callAfterDelay (300, next);
+        });
         });
     });
 
@@ -523,7 +546,7 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             next();
             return;
         }
-        check (t->getClips().size() == 2, "Fermée sans appliquer : la nouvelle prise est entière ("_fr + describeClips (*t) + ")");
+        check (t->getClips().size() == 3, "Fermée sans appliquer : les nouvelles prises sont entières ("_fr + describeClips (*t) + ")");
 
         SilenceCut::setProposedAfterRecording (false);
         sp->simulateRecordingForTest ([t, st] { EditHelpers::insertAudioFile (*t, st->take, te::TimePosition::fromSeconds (40.0)); });

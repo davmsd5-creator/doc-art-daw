@@ -27,6 +27,9 @@ namespace
         Export::Result result;
         bool done = false;
         double renderSeconds = 0.0;
+        Lanes::Snapshot runUpSnap;
+        double runUpStartPos = -1.0, runUpMidPos = -1.0;
+        int runUpClipsBefore = 0;
     };
 }
 
@@ -276,6 +279,163 @@ void SelfTestKit::addEngineTests (MainComponent& mc, std::vector<Step>& steps, C
         edit.setCountInMode (te::Edit::CountIn::oneBar);
         edit.clickTrackEnabled = false;
         info ("Multipiste : 4 entrées enregistrées en même temps pendant 3 s"_fr);
+        next();
+    });
+
+    //==============================================================================
+    // m2b) Correction A, 3) : en boucle, partir AVANT la boucle (un élan), puis entrer dans la boucle en enregistrant
+    steps.push_back ([sp, st, check, info] (std::function<void()> next)
+    {
+        info ("--- Correction A, 3) : enregistrer en boucle en partant avant la boucle ---"_fr);
+        auto& edit = *sp->getEdit();
+        auto* t = st->recordTracks.isEmpty() ? nullptr : te::findAudioTrackForID (edit, st->recordTracks[0]);
+
+        if (t == nullptr)
+        {
+            check (false, "Élan avant la boucle : la piste Multi 1 existe"_fr);
+            next();
+            return;
+        }
+
+        edit.setCountInMode (te::Edit::CountIn::none);
+        edit.clickTrackEnabled = false;
+        EditHelpers::setArmed (*t, true);
+        st->runUpClipsBefore = t->getClips().size();
+        edit.dispatchPendingUpdatesSynchronously();
+
+        auto& tc = edit.getTransport();
+        tc.setLoopRange ({ te::TimePosition::fromSeconds (4.0), te::TimePosition::fromSeconds (6.5) });
+        tc.looping = true;
+        tc.setPosition (te::TimePosition::fromSeconds (1.0));     // la tête de lecture, 3 s avant la boucle
+        edit.getTransport().ensureContextAllocated();
+        juce::Timer::callAfterDelay (1000, next);    // la piste est armée avant d'enregistrer, comme dans le studio
+    });
+
+    steps.push_back ([sp, st, check] (std::function<void()> next)
+    {
+        auto& edit = *sp->getEdit();
+        auto& tc = edit.getTransport();
+        st->runUpSnap = Lanes::takeSnapshot (edit);
+        tc.record (false, false);
+        st->runUpStartPos = tc.getPosition().inSeconds();
+        check (tc.isRecording(), "Élan avant la boucle : enregistrement lancé, boucle allumée (4 s - 6,5 s), tête à 1 s"_fr);
+        juce::Timer::callAfterDelay (1000, next);
+    });
+
+    steps.push_back ([sp, st] (std::function<void()> next)
+    {
+        // 3 s d'élan (on chantonne à 330 Hz : ce n'est pas enregistré), puis 2 passages : 440 Hz puis 550 Hz
+        auto done = std::make_shared<juce::int64> (0);
+        const juce::int64 runUp = 3 * 44100, loopSamples = (juce::int64) (2.5 * 44100.0), total = runUp + 2 * loopSamples - 600;
+        auto phase = std::make_shared<double> (0.0);
+        auto pump = std::make_shared<std::function<void()>>();
+
+        *pump = [sp, st, done, runUp, loopSamples, total, phase, pump, next]
+        {
+            auto& hosted = sp->getEngine().getDeviceManager().getHostedAudioDeviceInterface();
+            juce::AudioBuffer<float> block (8, 512);
+            juce::MidiBuffer midi;
+
+            for (int b = 0; b < 22 && *done < total; ++b)
+            {
+                block.clear();
+
+                for (int i = 0; i < 512; ++i)
+                {
+                    const auto n = *done + i;
+                    const double f = n < runUp ? 330.0 : (n < runUp + loopSamples ? 440.0 : 550.0);
+                    block.setSample (2, i, 0.2f * (float) std::sin (*phase));
+                    *phase += juce::MathConstants<double>::twoPi * f / 44100.0;
+                }
+
+                hosted.processBlock (block, midi);
+                midi.clear();
+                *done += 512;
+
+                // Au milieu de l'élan : où est la tête de lecture ?
+                if (st->runUpMidPos < 0.0 && *done >= 44100)
+                    if (auto* epc = sp->getEdit()->getTransport().getCurrentPlaybackContext())
+                        st->runUpMidPos = epc->getUnloopedPosition().inSeconds();
+            }
+
+            if (*done < total)
+                juce::Timer::callAfterDelay (60, *pump);
+            else
+                next();
+        };
+
+        (*pump)();
+    });
+
+    steps.push_back ([sp, st, check] (std::function<void()> next)
+    {
+        auto& engine = sp->getEngine();
+        auto& edit = *sp->getEdit();
+        auto& tc = edit.getTransport();
+        tc.stop (false, false);
+        tc.looping = false;
+        juce::StringArray raw;
+
+        if (auto* t0 = te::findAudioTrackForID (edit, st->recordTracks[0]))
+            for (auto c : t0->getClips())
+                if (! st->runUpSnap.clipIDsBefore.contains (c->itemID))
+                    raw.add (juce::String (c->getPosition().getStart().inSeconds(), 2) + "-" + juce::String (c->getPosition().getEnd().inSeconds(), 2)
+                               + " off " + juce::String (c->getPosition().getOffset().inSeconds(), 2)
+                               + " takes " + juce::String (dynamic_cast<te::WaveAudioClip*> (c) != nullptr ? dynamic_cast<te::WaveAudioClip*> (c)->getNumTakes (true) : -1));
+
+        Lanes::adoptRecording (edit, st->runUpSnap);
+        auto* t = te::findAudioTrackForID (edit, st->recordTracks[0]);
+
+        check (std::abs (st->runUpStartPos - 1.0) < 0.01 && st->runUpMidPos > 1.5 && st->runUpMidPos < 3.9,
+               "Élan : la tête de lecture ne saute pas dans la boucle, elle part de 1 s et roule vers la boucle (à "_fr
+                 + juce::String (st->runUpMidPos, 2) + " s après 1 s de son)"_fr);
+
+        int newTakes = 0;
+        bool inLoop = true;
+        te::Clip* heard = nullptr;
+
+        if (t != nullptr)
+        {
+            for (auto c : t->getClips())
+            {
+                if (Lanes::isCrossfadeClip (*c) || c->getPosition().getStart().inSeconds() < 3.5)
+                    continue;
+
+                ++newTakes;
+                inLoop = inLoop && c->getPosition().getStart().inSeconds() > 3.99 && c->getPosition().getEnd().inSeconds() < 6.51;
+
+                if (! c->isMuted())
+                    heard = c;
+            }
+
+            EditHelpers::setArmed (*t, false);
+        }
+
+        juce::StringArray seen;
+
+        if (t != nullptr)
+            for (auto c : t->getClips())
+                seen.add (juce::String (c->getPosition().getStart().inSeconds(), 2) + "-" + juce::String (c->getPosition().getEnd().inSeconds(), 2)
+                            + (c->isMuted() ? " (muet)" : ""));
+
+        check (newTakes == 2 && inLoop,
+               "Élan : 2 passages enregistrés = 2 prises, posées dans la boucle (4 s - 6,5 s) ; rien avant la boucle ("_fr
+                 + juce::String (newTakes) + " prises"
+                 + (newTakes == 2 && inLoop ? juce::String() : " ; clips : " + seen.joinIntoString (", ") + " ; moteur : " + raw.joinIntoString (", ")) + ")");
+
+        double heardHz = 0.0;
+
+        if (auto* wc = dynamic_cast<te::WaveAudioClip*> (heard))
+        {
+            const double offset = wc->getPosition().getOffset().inSeconds();
+            heardHz = frequencyBetween (engine, wc->getSourceFileReference().getFile(), offset + 0.5, offset + 2.0);
+        }
+
+        check (std::abs (heardHz - 550.0) < 550.0 * 0.03,
+               "Élan : la prise jouée est le 2e passage (550 Hz), l'élan chanté avant la boucle n'est pas dans les prises ("_fr
+                 + juce::String (heardHz, 0) + " Hz)");
+
+        edit.setCountInMode (te::Edit::CountIn::oneBar);
         next();
     });
 
