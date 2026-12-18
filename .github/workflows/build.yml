@@ -234,7 +234,13 @@ jobs:
         run: |
           $exe = "build/DocArtStudio_artefacts/Release/DOC ART STUDIO.exe"
           $out = Join-Path $env:RUNNER_TEMP "selftest"
-          Start-Process -FilePath $exe -ArgumentList "--selftest", $out -Wait
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest", $out -Wait -PassThru
+          if (-not (Test-Path (Join-Path $out "report.txt"))) {
+            # Le studio s'est arrêté pendant le test : son code de sortie et les derniers tests passés
+            Write-Output "::error title=Test automatique::Le studio s'est arrêté pendant le test (code de sortie $($p.ExitCode), voir les dernières lignes ci-dessous)"
+            Get-Content (Join-Path $out "report-en-cours.txt") -Tail 30 -ErrorAction SilentlyContinue
+            exit 1
+          }
           Get-Content (Join-Path $out "report.txt")
           if (-not (Select-String -Path (Join-Path $out "report.txt") -Pattern "SELFTEST OK" -Quiet)) { exit 1 }
 

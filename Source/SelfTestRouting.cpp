@@ -78,6 +78,24 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     auto track = [sp] (te::EditItemID id) { return sp->getEdit() != nullptr ? te::findAudioTrackForID (*sp->getEdit(), id) : nullptr; };
     auto voice = [st, track] (int i) { return i < st->voices.size() ? track (st->voices[i]) : nullptr; };
 
+    // Ce qu'il faut pour la suite (sinon le test est sauté avec un échec, sans faire planter le studio)
+    auto ready = [sp, st, track, voice, check] (int level, const juce::String& step)
+    {
+        bool ok = sp != nullptr && sp->getEdit() != nullptr && sp->getArrangeView() != nullptr;
+
+        for (int i = 0; i < 4; ++i)
+            ok = ok && voice (i) != nullptr;
+
+        ok = ok && (level < 2 || track (st->group) != nullptr);
+        ok = ok && (level < 3 || (track (st->reverb) != nullptr && st->reverbBus >= 0));
+        ok = ok && (level < 4 || track (st->groupB) != nullptr);
+
+        if (! ok)
+            check (false, "Routage, "_fr + step + " : sauté, une piste ou un groupe de l'étape d'avant manque"_fr);
+
+        return ok;
+    };
+
     // r1) Un projet vide : aucun groupe ni bus ; puis 4 pistes (3 avec un clip, une vide)
     steps.push_back ([sp, st, check, info, vsOf, outDir] (std::function<void()> next)
     {
@@ -185,8 +203,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r3) Créer un groupe pour les pistes sélectionnées : nom et couleur choisis, routage automatique, une seule action
-    steps.push_back ([sp, st, check, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (1, "r3"))
+        {
+            next();
+            return;
+        }
+
         auto& vs = vsOf();
         auto& edit = vs.edit;
         auto& um = edit.getUndoManager();
@@ -218,8 +242,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r4) Le groupe est une vraie tranche : couper, solo, volume, panoramique, vumètre, inserts, envois ; sortie affichée
-    steps.push_back ([sp, st, check, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (2, "r4"))
+        {
+            next();
+            return;
+        }
+
         auto* g = track (st->group);
         auto& cm = sp->getCommandManager();
 
@@ -300,8 +330,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r5) Aucune boucle de son : refusée, avec un message clair
-    steps.push_back ([sp, st, check, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (2, "r5"))
+        {
+            next();
+            return;
+        }
+
         auto& vs = vsOf();
         auto* g = track (st->group);
         vs.edit.getUndoManager().beginNewTransaction();
@@ -321,8 +357,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r6) Groupe d'effets : Reverb pour Voix 1 et 2, envois à -12 dB, retour affiché et changeable
-    steps.push_back ([sp, st, check, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (2, "r6"))
+        {
+            next();
+            return;
+        }
+
         auto& vs = vsOf();
         auto& um = vs.edit.getUndoManager();
         um.beginNewTransaction();
@@ -382,8 +424,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r7) Envois : éteint puis rallumé au même niveau (aussi au clic dans la console), pré/post-fader, copie d'envoi
-    steps.push_back ([sp, st, check, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (3, "r7"))
+        {
+            next();
+            return;
+        }
+
         auto& vs = vsOf();
         auto& um = vs.edit.getUndoManager();
         const int bus = st->reverbBus;
@@ -450,8 +498,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r8) Supprimer les pistes inutilisées : compte exact, confirmation, Cmd+Z
-    steps.push_back ([sp, st, check, info, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, info, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (3, "r8"))
+        {
+            next();
+            return;
+        }
+
         auto& vs = vsOf();
         auto& um = vs.edit.getUndoManager();
         um.beginNewTransaction();
@@ -511,8 +565,14 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // r9) Cmd+G et le menu Projet ; gardé dans la session (enregistrer, rouvrir)
-    steps.push_back ([sp, st, check, vsOf, voice, track] (std::function<void()> next)
+    steps.push_back ([sp, st, check, vsOf, voice, track, ready] (std::function<void()> next)
     {
+        if (! ready (4, "r9"))
+        {
+            next();
+            return;
+        }
+
         auto& cm = sp->getCommandManager();
         const auto keys = cm.getKeyMappings()->getKeyPressesAssignedToCommand (CommandIDs::groupSelectedTracks);
         auto projet = sp->getMenuForIndex (2, "Projet");
