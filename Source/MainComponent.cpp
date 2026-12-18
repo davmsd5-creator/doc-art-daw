@@ -2781,7 +2781,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
                                     trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
-                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector,
+                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector, toggleChannelRack,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2895,6 +2895,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case toggleInspector:   info.setInfo ("Inspecteur", "Inspecteur de piste à gauche : les réglages de la piste choisie (Alt+I)"_fr, "Fenêtre"_fr, 0);
                                 info.addDefaultKeypress ('i', juce::ModifierKeys::altModifier); info.setActive (working);
                                 info.setTicked (working && inspectorShown && ! mixerShown); break;
+        case toggleChannelRack: info.setInfo ("Réglages de la voie"_fr, "Console : inserts, EQ et envois de la piste choisie, en haut (E)"_fr, "Fenêtre"_fr, 0);
+                                info.addDefaultKeypress ('e', 0); info.setActive (working);
+                                info.setTicked (working && mixerShown && mixerView != nullptr && mixerView->isRackShown()); break;
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Fenêtre"_fr, 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
                                 info.setTicked (working && mixerShown); break;
@@ -3072,6 +3075,19 @@ bool MainComponent::perform (const InvocationInfo& info)
         case proposeMix:        proposeVocalMix(); break;
         case prepareMaster:     showMasterPanel(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
+        case toggleChannelRack:
+            if (mixerView != nullptr)
+            {
+                // Console fermée : elle s'ouvre avec les réglages de la voie ; ouverte : on les affiche ou on les masque
+                const bool show = ! (mixerShown && mixerView->isRackShown());
+
+                if (! mixerShown)
+                    setMixerShown (true);
+
+                mixerView->setRackShown (show);
+                commandManager.commandStatusChanged();
+            }
+            break;
         case toggleInspector:   setInspectorShown (! (inspectorShown && ! mixerShown)); break;
 
         case playStop:
@@ -3395,6 +3411,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             auto sp = juce::Component::SafePointer<MainComponent> (this);
             m.addCommandItem (cm, toggleInspector);
             m.addCommandItem (cm, toggleMixer);
+            m.addCommandItem (cm, toggleChannelRack);
             m.addCommandItem (cm, showHistory);
             m.addCommandItem (cm, showPresetLibrary);
             m.addSeparator();

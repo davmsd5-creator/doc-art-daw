@@ -118,7 +118,8 @@ InsertList::InsertList (te::Edit& e, std::function<te::PluginList*()> listGetter
     : edit (e), getList (std::move (listGetter)), showMessage (std::move (message))
 {
     setTooltip ("Effets en insert : clic sur une case vide pour ajouter un effet (intégré, VST3 ou AU), clic sur un effet pour "
-                "ouvrir sa fenêtre, clic sur le petit rond pour le contourner (bypass), clic droit pour le reste."_fr);
+                "ouvrir sa fenêtre, glisser pour changer l'ordre, clic sur le petit rond pour le contourner (bypass), "
+                "clic droit pour le reste (supprimer, monter, descendre, réglages)."_fr);
 }
 
 int InsertList::slotAt (int y) const
@@ -179,6 +180,14 @@ void InsertList::paint (juce::Graphics& g)
             }
         }
     }
+
+    // L'effet glissé : où il va arriver
+    if (dropSlot >= 0 && dropSlot != pressedSlot)
+    {
+        g.setColour (Theme::gold);
+        const int y = dropSlot > pressedSlot ? (dropSlot + 1) * slotHeight - 1 : dropSlot * slotHeight;
+        g.fillRect (0, y - 1, getWidth(), 2);
+    }
 }
 
 void InsertList::mouseDown (const juce::MouseEvent& e)
@@ -216,7 +225,9 @@ void InsertList::mouseDown (const juce::MouseEvent& e)
         }
         else
         {
-            p->showWindowExplicitly();
+            // Clic : sa fenêtre s'ouvre au lâcher ; glisser : l'effet change de place
+            pressedSlot = slot;
+            dropSlot = -1;
         }
 
         repaint();
@@ -224,6 +235,62 @@ void InsertList::mouseDown (const juce::MouseEvent& e)
     }
 
     chooseEffectForSlot (juce::jmin (slot, inserts.size()));
+}
+
+void InsertList::mouseDrag (const juce::MouseEvent& e)
+{
+    auto list = getList();
+
+    if (pressedSlot < 0 || list == nullptr || e.getDistanceFromDragStart() < 5)
+        return;
+
+    const int target = juce::jlimit (0, juce::jmax (0, Mixer::getInserts (*list).size() - 1), slotAt (e.y));
+
+    if (target != dropSlot)
+    {
+        dropSlot = target;
+        repaint();
+    }
+}
+
+void InsertList::mouseUp (const juce::MouseEvent&)
+{
+    const int from = pressedSlot, to = dropSlot;
+    pressedSlot = dropSlot = -1;
+    auto list = getList();
+
+    if (from < 0 || list == nullptr)
+        return;
+
+    if (to >= 0)
+    {
+        if (to != from && moveEffect (from, to) && showMessage)
+            showMessage ("Effet déplacé en case "_fr + juce::String (to + 1) + " (Cmd+Z pour annuler)");
+    }
+    else if (auto* p = Mixer::getInserts (*list)[from])
+    {
+        p->showWindowExplicitly();
+    }
+
+    repaint();
+}
+
+bool InsertList::moveEffect (int from, int to)
+{
+    auto list = getList();
+
+    if (list == nullptr)
+        return false;
+
+    auto* p = Mixer::getInserts (*list)[from];
+
+    if (p == nullptr || from == to)
+        return false;
+
+    edit.getUndoManager().beginNewTransaction ("Déplacer l'effet"_fr);
+    const bool moved = Mixer::moveInsert (*p, to - from);
+    repaint();
+    return moved;
 }
 
 void InsertList::addChainItems (juce::PopupMenu& m)
@@ -640,9 +707,16 @@ int SendList::getNumRows() const
     return getFxTracks().size();
 }
 
+int SendList::getNameWidth() const
+{
+    // Dans la tranche : 46 px ; dans les réglages de la voie (plus large) : le nom en entier
+    return juce::jlimit (46, 130, getWidth() / 3);
+}
+
 juce::Rectangle<int> SendList::getBarArea (int row) const
 {
-    return { 46, row * rowHeight + 2, getWidth() - 46, rowHeight - 4 };
+    const int nameWidth = getNameWidth();
+    return { nameWidth, row * rowHeight + 2, getWidth() - nameWidth, rowHeight - 4 };
 }
 
 void SendList::paint (juce::Graphics& g)
@@ -668,7 +742,7 @@ void SendList::paint (juce::Graphics& g)
 
         g.setColour (on ? Theme::text : Theme::textFaint);
         g.setFont (Theme::font (10.5f, on));
-        g.drawText (fx->getName(), juce::Rectangle<int> (0, row * rowHeight, 44, rowHeight), juce::Justification::centredLeft, true);
+        g.drawText (fx->getName(), juce::Rectangle<int> (0, row * rowHeight, getNameWidth() - 2, rowHeight), juce::Justification::centredLeft, true);
 
         auto bar = getBarArea (row).toFloat();
         g.setColour (Theme::surface2);
@@ -763,7 +837,7 @@ void SendList::mouseDown (const juce::MouseEvent& e)
 
     track.edit.getUndoManager().beginNewTransaction ("Envoi");
 
-    if (e.x < 46)
+    if (e.x < getNameWidth())
     {
         // Clic sur le nom : couper ou rallumer l'envoi
         const float db = Tracks::getSendDb (track, bus);
@@ -787,7 +861,7 @@ void SendList::mouseDoubleClick (const juce::MouseEvent& e)
     const auto fxTracks = getFxTracks();
     const int row = e.y / rowHeight;
 
-    if (e.x >= 46 && juce::isPositiveAndBelow (row, fxTracks.size()))
+    if (e.x >= getNameWidth() && juce::isPositiveAndBelow (row, fxTracks.size()))
     {
         track.edit.getUndoManager().beginNewTransaction ("Envoi");
         Tracks::setSendDb (track, Tracks::getFxBus (*fxTracks[row]), 0.0f);
@@ -1103,10 +1177,92 @@ void ChannelStrip::resized()
     fader.setBounds (f);
 }
 
-void ChannelStrip::mouseDown (const juce::MouseEvent&)
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
 {
     viewState.setSelectedTrack (&track);
     repaint();
+
+    if (e.mods.isPopupMenu())
+        createStripMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
+juce::PopupMenu ChannelStrip::createStripMenu()
+{
+    juce::PopupMenu m;
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (&track);
+    juce::Component::SafePointer<ChannelStrip> sp (this);
+    m.addSectionHeader (track.getName());
+
+    m.addItem ("Renommer...", [t]
+    {
+        askForText ("Renommer la piste", "Nouveau nom :", t->getName(), "Renommer", [t] (juce::String name)
+        {
+            if (name.trim().isNotEmpty())
+            {
+                t->edit.getUndoManager().beginNewTransaction ("Renommer la piste");
+                Tracks::rename (*t, name.trim());
+            }
+        });
+    });
+
+    juce::PopupMenu colours;
+    const auto names = Theme::trackColourNames();
+    const auto current = Tracks::getColour (track);
+
+    for (int i = 0; i < names.size(); ++i)
+    {
+        const auto c = Theme::trackColour (i);
+        colours.addItem (juce::PopupMenu::Item (names[i]).setColour (c).setTicked (current == c).setAction ([t, c, sp]
+        {
+            t->edit.getUndoManager().beginNewTransaction ("Couleur de la piste");
+            Tracks::setColour (*t, c);
+            if (sp != nullptr) sp->repaint();
+        }));
+    }
+
+    m.addSubMenu ("Couleur", colours);
+    m.addSeparator();
+    m.addItem (juce::PopupMenu::Item ("Couper (M)").setTicked (track.isMuted (false)).setAction ([t] { t->setMute (! t->isMuted (false)); }));
+    m.addItem (juce::PopupMenu::Item ("Solo (S)").setTicked (track.isSolo (false)).setAction ([t] { t->setSolo (! t->isSolo (false)); }));
+
+    if (holdsClips())
+    {
+        m.addItem (juce::PopupMenu::Item ("Armer pour enregistrer (R)").setTicked (EditHelpers::isArmed (track))
+                     .setAction ([sp] { if (sp != nullptr) sp->armButton.triggerClick(); }));
+        m.addItem (juce::PopupMenu::Item ("Écoute de l'entrée"_fr).setTicked (EditHelpers::isMonitoring (track))
+                     .setAction ([t] { EditHelpers::setMonitoring (*t, ! EditHelpers::isMonitoring (*t)); }));
+    }
+
+    m.addSeparator();
+
+    if (auto vol = track.getVolumePlugin())
+    {
+        te::Plugin::Ptr v (vol);
+        m.addItem ("Volume à 0 dB (double-clic sur le fader)"_fr, [v]
+        {
+            if (auto vp = dynamic_cast<te::VolumeAndPanPlugin*> (v.get()))
+            {
+                vp->edit.getUndoManager().beginNewTransaction ("Volume");
+                vp->setVolumeDb (0.0f);
+            }
+        });
+        m.addItem ("Panoramique au centre"_fr, [v]
+        {
+            if (auto vp = dynamic_cast<te::VolumeAndPanPlugin*> (v.get()))
+            {
+                vp->edit.getUndoManager().beginNewTransaction ("Panoramique"_fr);
+                vp->setPan (0.0f);
+            }
+        });
+    }
+
+    if (onShowRack)
+    {
+        m.addSeparator();
+        m.addItem ("Réglages de la voie : inserts, EQ, envois (E)"_fr, [sp] { if (sp != nullptr && sp->onShowRack) sp->onShowRack(); });
+    }
+
+    return m;
 }
 
 void ChannelStrip::mouseDoubleClick (const juce::MouseEvent& e)
@@ -1366,6 +1522,29 @@ void MasterStrip::paint (juce::Graphics& g)
     g.drawText ("INSERTS", inserts.getBounds().translated (0, -14).withHeight (13), juce::Justification::centredLeft, false);
 }
 
+void MasterStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        createMasterMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
+juce::PopupMenu MasterStrip::createMasterMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Master");
+    te::Plugin::Ptr v (edit.getMasterVolumePlugin().get());
+    m.addItem ("Volume à 0 dB (double-clic sur le fader)"_fr, [v]
+    {
+        if (auto vp = dynamic_cast<te::VolumeAndPanPlugin*> (v.get()))
+        {
+            vp->edit.getUndoManager().beginNewTransaction ("Volume");
+            vp->setVolumeDb (0.0f);
+        }
+    });
+    m.addItem ("Sortie de la carte son (Configuration du studio)...", [] { runCommand (CommandIDs::studioSetup); });
+    return m;
+}
+
 void MasterStrip::resized()
 {
     auto r = getLocalBounds().reduced (7, 6);
@@ -1401,6 +1580,19 @@ MixerView::MixerView (EditViewState& vs) : viewState (vs), edit (vs.edit)
     closeButton.onClick = [] { runCommand (CommandIDs::toggleMixer); };
     addAndMakeVisible (scanButton);
     addAndMakeVisible (closeButton);
+
+    styleSmallButton (rackButton);
+    rackButton.setButtonText ("Voie : inserts, EQ, envois (E)");
+    rackButton.setTooltip ("Afficher ou masquer les réglages de la voie sélectionnée, en haut de la console (touche E)"_fr);
+    rackButton.setClickingTogglesState (false);
+    rackButton.setColour (juce::TextButton::buttonOnColourId, Theme::goldDim);
+    rackButton.onClick = [this] { setRackShown (! isRackShown()); };
+    addAndMakeVisible (rackButton);
+
+    // Ancien projet (sans ce réglage) : les réglages de la voie sont affichés
+    addChildComponent (rack);
+    rack.setVisible ((int) edit.state.getProperty ("docartMixerRack", 1) != 0);
+    rackButton.setToggleState (rack.isVisible(), juce::dontSendNotification);
 
     edit.state.addListener (this);
     rebuild();
@@ -1455,6 +1647,13 @@ void MixerView::rebuild()
     {
         auto s = strips.add (new ChannelStrip (viewState, *t));
         s->onScanRequested = scan;
+        s->onShowRack = [this, sp = juce::Component::SafePointer<ChannelStrip> (s)]
+        {
+            if (sp != nullptr)
+                viewState.setSelectedTrack (&sp->getTrack());
+
+            setRackShown (true);
+        };
         holder.addAndMakeVisible (s);
     }
 
@@ -1465,6 +1664,15 @@ void MixerView::rebuild()
         addAndMakeVisible (*master);
     }
 
+    resized();
+}
+
+void MixerView::setRackShown (bool shouldShow)
+{
+    // Gardé dans la session, sans entrer dans l'historique (ce n'est pas une modification du son)
+    edit.state.setProperty ("docartMixerRack", shouldShow ? 1 : 0, nullptr);
+    rack.setVisible (shouldShow);
+    rackButton.setToggleState (shouldShow, juce::dontSendNotification);
     resized();
 }
 
@@ -1511,12 +1719,20 @@ void MixerView::resized()
     closeButton.setBounds (header.removeFromRight (150));
     header.removeFromRight (8);
     scanButton.setBounds (header.removeFromRight (250));
+    header.removeFromRight (8);
+    rackButton.setBounds (header.removeFromRight (220));
 
     r.removeFromTop (6);
     r.removeFromBottom (4);
 
     if (master != nullptr)
         master->setBounds (r.removeFromRight (MasterStrip::stripWidth).withTrimmedRight (6).withTrimmedBottom (12));
+
+    if (rack.isVisible())
+    {
+        rack.setBounds (r.removeFromTop (ConsoleRack::rackHeight).withTrimmedLeft (4).withTrimmedRight (6));
+        r.removeFromTop (6);
+    }
 
     viewport.setBounds (r.withTrimmedLeft (4));
 

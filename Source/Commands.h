@@ -115,6 +115,9 @@ namespace CommandIDs
         waveZoomReset,
 
         // L'inspecteur de piste (Alt+I)
-        toggleInspector
+        toggleInspector,
+
+        // Les réglages de la voie dans la console (E)
+        toggleChannelRack
     };
 }

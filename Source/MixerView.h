@@ -36,6 +36,11 @@ public:
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    /** Déplace l'effet de la case `from` vers la case `to` (glisser dans la liste), en une action à annuler. */
+    bool moveEffect (int from, int to);
 
     /** Ouvre le menu des effets pour une case vide. */
     void chooseEffectForSlot (int slot);
@@ -47,6 +52,8 @@ public:
 private:
     int slotAt (int y) const;
     void showPluginMenu (te::Plugin&, int slot);
+
+    int pressedSlot = -1, dropSlot = -1;     // l'effet cliqué ; la case visée quand on le glisse
 
     te::Edit& edit;
     std::function<te::PluginList*()> getList;
@@ -71,6 +78,7 @@ public:
 
     juce::Array<te::AudioTrack*> getFxTracks() const;
     juce::Rectangle<int> getBarArea (int row) const;
+    int getNameWidth() const;
 
 private:
     void setFromX (int row, int x);
@@ -143,6 +151,10 @@ public:
     static constexpr int stripWidth = 112;
 
     std::function<void()> onScanRequested;
+    std::function<void()> onShowRack;       // « Réglages de la voie » (dans la console)
+
+    /** Le menu du clic droit sur la tranche (actions existantes seulement). */
+    juce::PopupMenu createStripMenu();
 
 private:
     void timerCallback() override;
@@ -208,6 +220,9 @@ public:
     InsertList& getInserts()        { return inserts; }
     std::function<void()> onScanRequested;
 
+    void mouseDown (const juce::MouseEvent&) override;
+    juce::PopupMenu createMasterMenu();
+
 private:
     void timerCallback() override;
     void playbackContextChanged() override      { attachMeter(); }
@@ -217,6 +232,49 @@ private:
     InsertList inserts;
     juce::TextButton outputButton;
     te::EditPlaybackContext* registeredContext = nullptr;
+};
+
+//==============================================================================
+/** Les réglages de la voie sélectionnée, en haut de la console (touche E), comme les réglages de voie de Cubase :
+    inserts à gauche, EQ au centre, envois à droite. Rien d'inventé : ce sont les vrais inserts et envois de la piste ;
+    au centre, l'EQ placé dans ses inserts (il n'y a pas d'EQ intégré à chaque tranche). */
+class ConsoleRack  : public juce::Component,
+                     private EditViewState::Listener,
+                     private juce::Timer
+{
+public:
+    explicit ConsoleRack (EditViewState&);
+    ~ConsoleRack() override;
+
+    static constexpr int rackHeight = 196;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    te::AudioTrack* getTrack() const                { return track.get(); }
+    InsertList* getInserts() const                  { return inserts.get(); }
+    SendList* getSends() const                      { return sends.get(); }
+
+    /** L'EQ de la piste : le premier EQ dans ses inserts (EQ DOC ART ou égaliseur 4 bandes), sinon nullptr. */
+    te::Plugin* findEq() const;
+
+    // Les boutons de l'EQ (clics et test automatique)
+    juce::TextButton& getEqPowerButton()            { return eqPower; }
+    juce::TextButton& getEqOpenButton()             { return eqOpen; }
+    juce::TextButton& getEqAddButton()              { return eqAdd; }
+
+private:
+    void viewStateChanged() override;
+    void timerCallback() override;
+    void rebuild();
+    void refresh();
+
+    EditViewState& viewState;
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> track;
+    std::unique_ptr<InsertList> inserts;
+    std::unique_ptr<SendList> sends;
+    juce::TextButton eqPower, eqOpen, eqAdd;
+    juce::Rectangle<int> insertArea, eqArea, sendArea;
 };
 
 //==============================================================================
@@ -243,6 +301,12 @@ public:
     int getNumInputStrips() const                       { return inputStrips.size(); }
     int getNumChannelStrips() const                     { return strips.size(); }
 
+    /** Les réglages de la voie (en haut, touche E) : affichés ou non, gardé dans la session (« docartMixerRack »). */
+    bool isRackShown() const                            { return rack.isVisible(); }
+    void setRackShown (bool);
+    ConsoleRack& getRack()                              { return rack; }
+    juce::TextButton& getRackButton()                   { return rackButton; }
+
     /** Ouvre la recherche des plugins VST3 / AU. */
     static void showPluginScanner (te::Engine&, juce::Component* parent);
 
@@ -263,6 +327,7 @@ private:
     juce::OwnedArray<InputStrip> inputStrips;
     juce::OwnedArray<ChannelStrip> strips;
     std::unique_ptr<MasterStrip> master;
-    juce::TextButton scanButton, closeButton;
+    juce::TextButton scanButton, closeButton, rackButton;
+    ConsoleRack rack { viewState };
     juce::String lastLayout;
 };

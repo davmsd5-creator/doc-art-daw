@@ -77,6 +77,7 @@ set(DOCART_SOURCES
     Source/ClipEdit.cpp
     Source/Sections.cpp
     Source/MixerView.cpp
+    Source/ConsoleRack.cpp
     Source/Export.cpp
     Source/VoiceChain.cpp
     Source/PitchCorrect.cpp
@@ -127,7 +128,8 @@ set(DOCART_SOURCES
     Source/SelfTestFoundations.cpp
     Source/SelfTestSilence.cpp
     Source/SelfTestCorrectionB.cpp
-    Source/SelfTestInspector.cpp)
+    Source/SelfTestInspector.cpp
+    Source/SelfTestConsole.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)
