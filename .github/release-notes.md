@@ -1,25 +1,23 @@
-## Correction A — prises, boucle et coupe des silences
+## Correction B — menus, formes d'onde, export MP3, justesse en direct
 
-Cette version est la plus récente. Elle corrige ce que tu as trouvé en testant la phase 2B sur ton Mac.
+Cette version est la plus récente. Elle apporte la correction B, demandée après ton test Mac de la correction A.
 
 ### Ce qui est corrigé
-- **Prises nommées** : les passages d'une boucle s'appellent **Prise 1, Prise 2, Prise 3**, dans l'ordre où tu as chanté.
-- **Descendre une seule prise** : glisse une prise sous la dernière piste. **Elle seule** part sur une nouvelle piste, qui porte son nom (par exemple « Prise 2 ») ; les autres prises restent sur leur piste. Une prise déjà seule sur sa piste ne crée plus de piste en plus. **Cmd+Z** annule d'un coup. En secours : clic droit sur le clip > **Descendre sur une nouvelle piste**.
-- **Déplacer à gauche ou à droite** : un simple glisser ne bouge que le bloc que tu tiens. Pour bouger plusieurs blocs ensemble : **Maj + glisser**.
-- **Prise précédente visible en boucle** : pendant l'enregistrement en boucle, à partir du 2e passage, la prise qui vient de finir reste affichée en haut de la ligne (« Prise 1 (terminée) »), celle que tu chantes en dessous.
-- **Boucle sur la règle** : **double-clic** sur la zone de boucle pour l'allumer ou l'éteindre. La zone et la tête de lecture ne bougent pas. Glisser le milieu, tirer les bords et le simple clic marchent comme avant.
-- **Départ avant la boucle** : boucle allumée, place le curseur avant la boucle et lance l'enregistrement. La tête part du curseur, tu entends l'avance, puis elle entre dans la boucle. Attention : ce que tu chantes pendant l'avance **n'est pas enregistré**, la prise commence au début de la boucle.
-- **Coupe des silences** : plus de fenêtre automatique après un enregistrement (l'option existe toujours, décochée). L'outil reste sur **Alt+S** et dans le clic droit sur le clip. Mesure plus fine (toutes les 5 ms) : la fin d'une phrase qui s'éteint doucement n'est plus coupée.
+- **Menus** : Fichier, Édition, Projet, Audio, Média, Transport, Studio, Espaces de travail, Fenêtre, Aide. Le menu **Audio** reprend les vraies fonctions des clips : silences, scinder, accorder, aligner, respirations, fondus, volume du clip, normaliser. Fondus et volume sont grisés tant qu'aucun clip n'est choisi. **Espaces de travail** : « Montage » (les pistes en grand) ou « Mixage » (avec la console). Le clic droit reste le raccourci rapide.
+- **Formes d'onde** : vraies, centrées, à leur volume réel (volume du clip compris). En zoomant très fort, ce sont les vrais échantillons, plus de blocs. **Zoom vertical** séparé : **Alt + molette** ou **Maj + Alt + flèches**. Bleues par défaut ; pour changer : clic droit sur la piste > **Couleur des formes d'onde** (Cmd+Z annule).
+- **Noms des effets** sans « DOC ART » devant (EQ, Reverb, Voix, Master...).
+- **Export** : **WAV ou MP3** (128 à 320 kbps ; AIFF et FLAC restent). Pistes et groupes séparés avec un **départ au choix** : début du morceau, début de chaque piste, ou sélection de temps (la boucle de la règle). Mix : **tout le morceau ou seulement la boucle**.
+- **Accorder (justesse)** : quand tu glisses une note, **tu l'entends changer en direct**, avant d'appliquer. **N** : écouter la note. **O** : comparer avec la prise d'origine (O encore pour revenir). Dans la fenêtre : retour au début de la note, **Lecture / Stop**, **Boucle** et l'heure. Lecture applique d'abord tes corrections ; Cmd+Z les annule.
 
 ### Vérifié par les tests
-- **729 tests automatiques réussis sur 729**, dont des nouveaux pour les 4 points (dont un vrai enregistrement en boucle avec départ avant la boucle, sur une carte son simulée).
+- **760 tests automatiques réussis sur 760**, dont 31 nouveaux pour les 4 points (dont un MP3 relu à la bonne hauteur et à la bonne durée, et une note glissée entendue à la bonne hauteur).
 
 ### À vérifier sur ton Mac
-1. **Prises** : enregistre 3 prises en boucle. Vérifie les noms Prise 1, 2, 3. Descends la Prise 2 sous les pistes : une seule piste « Prise 2 » apparaît, les autres prises restent. Puis Cmd+Z.
-2. **En boucle** : pendant le 2e passage, la prise finie doit rester visible au-dessus de celle en cours.
-3. **Règle** : double-clic sur la boucle (elle s'éteint), encore (elle se rallume). Puis curseur avant la boucle et enregistrement : écoute l'avance, vérifie que la prise commence au début de la boucle.
-4. **Silences** : après un enregistrement, aucune fenêtre ne doit s'ouvrir. Alt+S l'ouvre.
-5. **Rien de cassé** : clic droit dans la zone vide sous les pistes, déplacer la boucle sur la règle, Cmd+Z, Alt + flèches et Cmd + Alt + flèches pour la hauteur.
+1. **Menus** : ouvre chaque menu. Choisis un clip, puis menu Audio > Fondu d'entrée et Volume du clip ; Cmd+Z.
+2. **Formes d'onde** : sur une vraie voix, zoome fort, puis Alt + molette pour le zoom vertical ; change la couleur d'une piste.
+3. **Export** : un mix en MP3, puis des pistes séparées avec les trois départs ; un mix « seulement la boucle ».
+4. **Accorder** : glisse une note en l'écoutant, puis N, O, Lecture et Boucle sans quitter la fenêtre.
+5. **Rien de cassé** : prises, boucle, départ avant la boucle, clic droit dans la zone vide, Cmd+Z, hauteur des pistes au clavier, Alt+S, normaliser, automation, export WAV.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
