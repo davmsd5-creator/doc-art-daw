@@ -1,23 +1,30 @@
-## Correction B — menus, formes d'onde, export MP3, justesse en direct
+## Inspecteur de piste
 
-Cette version est la plus récente. Elle apporte la correction B, demandée après ton test Mac de la correction A.
+Cette version est la plus récente. Elle ajoute l'inspecteur de piste, à gauche des pistes.
 
-### Ce qui est corrigé
-- **Menus** : Fichier, Édition, Projet, Audio, Média, Transport, Studio, Espaces de travail, Fenêtre, Aide. Le menu **Audio** reprend les vraies fonctions des clips : silences, scinder, accorder, aligner, respirations, fondus, volume du clip, normaliser. Fondus et volume sont grisés tant qu'aucun clip n'est choisi. **Espaces de travail** : « Montage » (les pistes en grand) ou « Mixage » (avec la console). Le clic droit reste le raccourci rapide.
-- **Formes d'onde** : vraies, centrées, à leur volume réel (volume du clip compris). En zoomant très fort, ce sont les vrais échantillons, plus de blocs. **Zoom vertical** séparé : **Alt + molette** ou **Maj + Alt + flèches**. Bleues par défaut ; pour changer : clic droit sur la piste > **Couleur des formes d'onde** (Cmd+Z annule).
-- **Noms des effets** sans « DOC ART » devant (EQ, Reverb, Voix, Master...).
-- **Export** : **WAV ou MP3** (128 à 320 kbps ; AIFF et FLAC restent). Pistes et groupes séparés avec un **départ au choix** : début du morceau, début de chaque piste, ou sélection de temps (la boucle de la règle). Mix : **tout le morceau ou seulement la boucle**.
-- **Accorder (justesse)** : quand tu glisses une note, **tu l'entends changer en direct**, avant d'appliquer. **N** : écouter la note. **O** : comparer avec la prise d'origine (O encore pour revenir). Dans la fenêtre : retour au début de la note, **Lecture / Stop**, **Boucle** et l'heure. Lecture applique d'abord tes corrections ; Cmd+Z les annule.
+### Ce qui est nouveau
+- **Afficher / masquer** : bouton dans la barre du haut, **Alt+I**, ou menu **Fenêtre**. Ton choix est gardé dans la session. Les anciens projets s'ouvrent avec l'inspecteur affiché. La console (F3) prend toute la place ; l'inspecteur revient quand tu la fermes.
+- **Il suit la piste choisie** : clique sur une piste ou un dossier, ses réglages s'affichent.
+- **Nom** (double-clic) et **couleur**, avec Cmd+Z.
+- **Couper, solo, armement, écoute, volume, panoramique** : les vrais réglages de la console.
+- **Automation** : mode (Lecture, Touch, Latch, Écriture), bouton **Lire**, bouton **Courbes**.
+- **Entrée et sortie actuelles**, avec les choix qui existent déjà.
+- **Inserts** : un clic ouvre l'effet sans ouvrir la console. **Envois** visibles.
+- **Préréglages de piste** : les chaînes d'effets existantes.
+- Pas encore dans le logiciel : le délai de piste, et les préréglages de piste complets (seulement les chaînes d'effets).
 
 ### Vérifié par les tests
-- **760 tests automatiques réussis sur 760**, dont 31 nouveaux pour les 4 points (dont un MP3 relu à la bonne hauteur et à la bonne durée, et une note glissée entendue à la bonne hauteur).
+- **776 tests automatiques réussis**, dont 18 nouveaux pour l'inspecteur. Un seul test, ancien et instable (la récupération de la sauvegarde automatique), a échoué une fois sur deux ; relancé seul, il réussit.
 
 ### À vérifier sur ton Mac
-1. **Menus** : ouvre chaque menu. Choisis un clip, puis menu Audio > Fondu d'entrée et Volume du clip ; Cmd+Z.
-2. **Formes d'onde** : sur une vraie voix, zoome fort, puis Alt + molette pour le zoom vertical ; change la couleur d'une piste.
-3. **Export** : un mix en MP3, puis des pistes séparées avec les trois départs ; un mix « seulement la boucle ».
-4. **Accorder** : glisse une note en l'écoutant, puis N, O, Lecture et Boucle sans quitter la fenêtre.
-5. **Rien de cassé** : prises, boucle, départ avant la boucle, clic droit dans la zone vide, Cmd+Z, hauteur des pistes au clavier, Alt+S, normaliser, automation, export WAV.
+1. **Alt+I** et le bouton du haut masquent puis remettent l'inspecteur ; enregistre, rouvre : ton choix est gardé.
+2. Clique sur plusieurs pistes et un dossier : l'inspecteur suit.
+3. Renomme (double-clic), change la couleur, puis Cmd+Z.
+4. Couper, solo, armement, écoute, volume, panoramique.
+5. Automation en Écriture : bouge le volume pendant la lecture ; essaie **Lire** et **Courbes**.
+6. Ajoute un effet et ouvre-le depuis l'inspecteur ; charge un **préréglage de piste**.
+7. F3 puis F3 : l'inspecteur revient. Ouvre un ancien projet : rien d'autre n'a changé.
+8. **Rien de cassé** : prises, boucle, menus, formes d'onde, export MP3/WAV, justesse en direct, Cmd+Z, automation.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
