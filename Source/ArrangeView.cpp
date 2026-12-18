@@ -3,6 +3,7 @@
 #include "Mixer.h"
 #include "Markers.h"
 #include "Commands.h"
+#include "Routing.h"
 #include "Tuning.h"
 #include "Align.h"
 #include "Clean.h"
@@ -154,8 +155,12 @@ namespace
                 }));
             }
 
+            for (auto g : Tracks::getGroupTracks (edit))
+                if (g != at && Tracks::wouldLoopOutput (*at, *g))
+                    outputs.addItem (g->getName() + "  (impossible : boucle de son)", false, false, [] {});
+
             if (Tracks::getGroupTracks (edit).isEmpty())
-                outputs.addItem ("(Pas encore de groupe : Ajouter une piste, Groupe)", false, false, [] {});
+                outputs.addItem ("(Pas encore de groupe : clic droit sur des pistes, Créer un groupe)"_fr, false, false, [] {});
 
             m.addSubMenu ("Sortie (vers un groupe)", outputs);
 
@@ -179,7 +184,19 @@ namespace
                                           .setAction ([a, bus, level, name = fx->getName(), viewState]
                         {
                             a->edit.getUndoManager().beginNewTransaction ("Envoi vers un effet");
-                            Tracks::setSendDb (*a, bus, level);
+
+                            // Coupé : éteint, le niveau est gardé pour quand on le rallume
+                            const bool ok = level <= -99.0f ? Tracks::setSendOn (*a, bus, false) : Tracks::setSendDb (*a, bus, level);
+
+                            if (! ok)
+                            {
+                                if (auto fxTrack = Tracks::getFxTracks (a->edit)[0]; fxTrack != nullptr && viewState->showMessage)
+                                    for (auto f : Tracks::getFxTracks (a->edit))
+                                        if (Tracks::getFxBus (*f) == bus)
+                                            viewState->showMessage (Tracks::describeLoop (*a, *f));
+
+                                return;
+                            }
 
                             if (viewState->showMessage)
                                 viewState->showMessage (level <= -99.0f ? "Envoi de « "_fr + a->getName() + " » vers « "_fr + name + " » coupé."_fr
@@ -249,6 +266,9 @@ namespace
             }
         }
 
+        // Groupes, groupes d'effets, pistes inutilisées (pour les pistes sélectionnées)
+        RoutingActions::addMenuItems (m, vs, true);
+
         m.addSeparator();
         m.addItem (isFolder ? "Ajouter une piste dans le dossier..." : "Ajouter une piste...", [] { runCommand (CommandIDs::addTrack); });
         m.addItem (isFolder ? "Supprimer le dossier (et ce qu'il contient)" : "Supprimer la piste", [] { runCommand (CommandIDs::deleteTrack); });
@@ -294,6 +314,9 @@ namespace
 
         m.addSeparator();
         m.addItem ("Ajouter une piste... (nombre, nom, entrée, sortie) ("_fr + cmdKey ("T") + ")", [] { runCommand (CommandIDs::addTrack); });
+
+        // Un groupe vide, un groupe d'effets, les pistes inutilisées
+        RoutingActions::addMenuItems (m, viewState, false);
         return m;
     }
 
@@ -1382,7 +1405,7 @@ void TrackHeader::paint (juce::Graphics& g)
     }
 
     const auto role = VocalSession::getRole (track);
-    const bool selected = viewState.selectedTrackID == track.itemID;
+    const bool selected = viewState.isTrackSelected (track);
     const bool compact = VocalSession::isReturnOrBus (role);
     const bool armed = canRecord() && armButton.getToggleState();
     const auto colour = EditHelpers::getTrackColour (track);
@@ -1923,7 +1946,22 @@ void TrackHeader::mouseMove (const juce::MouseEvent& e)
 
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
 {
-    viewState.setSelectedTrack (&track);
+    // Plusieurs pistes : Cmd+clic ajoute ou retire la piste, Maj+clic sélectionne jusqu'à elle
+    if (! e.mods.isPopupMenu() && (e.mods.isCommandDown() || e.mods.isShiftDown()) && e.y < getMainHeight())
+    {
+        if (e.mods.isCommandDown())
+            viewState.toggleTrackSelection (track);
+        else
+            viewState.selectTrackRange (track);
+
+        return;
+    }
+
+    // Clic droit sur une piste déjà sélectionnée : la sélection reste (pour grouper les pistes sélectionnées)
+    if (! (e.mods.isPopupMenu() && viewState.isTrackSelected (track)))
+        viewState.setSelectedTrack (&track);
+    else if (viewState.selectedTrackID != track.itemID)
+        viewState.makePrimaryInSelection (track);
 
     // Le bord bas de l'en-tête : changer la hauteur de la piste
     if (! e.mods.isPopupMenu() && isOnHeightEdge (e.getPosition()))
@@ -2252,7 +2290,7 @@ void FolderHeader::updateFromModel()
 
     juce::String state;
     state << folder.getName() << "|" << (int) Tracks::isCollapsed (folder) << "|" << folder.getAllSubTracks (true).size()
-          << "|" << Tracks::getColour (folder).toString() << "|" << (int) (viewState.selectedTrackID == folder.itemID);
+          << "|" << Tracks::getColour (folder).toString() << "|" << (int) viewState.isTrackSelected (folder);
 
     if (state != lastState)
     {
@@ -2263,7 +2301,7 @@ void FolderHeader::updateFromModel()
 
 void FolderHeader::paint (juce::Graphics& g)
 {
-    const bool selected = viewState.selectedTrackID == folder.itemID;
+    const bool selected = viewState.isTrackSelected (folder);
     const bool collapsed = Tracks::isCollapsed (folder);
     const auto colour = Tracks::getColour (folder);
 
@@ -2313,7 +2351,20 @@ void FolderHeader::resized()
 
 void FolderHeader::mouseDown (const juce::MouseEvent& e)
 {
-    viewState.setSelectedTrack (&folder);
+    if (! e.mods.isPopupMenu() && (e.mods.isCommandDown() || e.mods.isShiftDown()) && ! getArrowBounds().contains (e.getPosition()))
+    {
+        if (e.mods.isCommandDown())
+            viewState.toggleTrackSelection (folder);
+        else
+            viewState.selectTrackRange (folder);
+
+        return;
+    }
+
+    if (! (e.mods.isPopupMenu() && viewState.isTrackSelected (folder)))
+        viewState.setSelectedTrack (&folder);
+    else if (viewState.selectedTrackID != folder.itemID)
+        viewState.makePrimaryInSelection (folder);
 
     if (! e.mods.isPopupMenu())
         return;
@@ -2672,7 +2723,7 @@ void ArrangeCanvas::paint (juce::Graphics& g)
         if (y > getHeight() || y + row.height < 0)
             continue;
 
-        const bool selected = viewState.selectedTrackID == row.item->itemID;
+        const bool selected = viewState.isTrackSelected (*row.item);
         const bool isDropTarget = dragActive && row.track != nullptr && dropTrack == row.track;
 
         g.setColour (isDropTarget ? Theme::gold.withAlpha (0.10f)

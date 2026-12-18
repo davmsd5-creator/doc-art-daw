@@ -66,7 +66,7 @@ class SendList  : public juce::Component,
                   public juce::SettableTooltipClient
 {
 public:
-    explicit SendList (te::AudioTrack&);
+    explicit SendList (te::AudioTrack&, std::function<void (const juce::String&)> message = {});
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -82,8 +82,10 @@ public:
 
 private:
     void setFromX (int row, int x);
+    void refuseLoop (te::AudioTrack& fx);
 
     te::AudioTrack& track;
+    std::function<void (const juce::String&)> showMessage;
     int draggingRow = -1;
 };
 

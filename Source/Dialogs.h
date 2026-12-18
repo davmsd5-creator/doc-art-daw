@@ -38,6 +38,40 @@ inline void askForText (const juce::String& title, const juce::String& message, 
     }), true);
 }
 
+/** Petite fenêtre qui demande un nom et une couleur (groupes). Couleur transparente = automatique. */
+inline void askForNameAndColour (const juce::String& title, const juce::String& message, const juce::String& initialName,
+                                 const juce::String& okText, std::function<void (juce::String, juce::Colour)> onOk)
+{
+    auto* aw = new juce::AlertWindow (title, message, juce::MessageBoxIconType::NoIcon);
+    aw->addTextEditor ("text", initialName, "Nom :");
+
+    juce::StringArray colours { "Automatique"_fr };
+    colours.addArray (Theme::trackColourNames());
+    aw->addComboBox ("colour", colours, "Couleur :");
+
+    if (auto* box = aw->getComboBoxComponent ("colour"))
+        box->setSelectedItemIndex (0, juce::dontSendNotification);
+
+    aw->addButton (okText, 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Annuler", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    if (auto* ed = aw->getTextEditor ("text"))
+        ed->setSelectAllWhenFocused (true);
+
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([aw, onOk] (int result)
+    {
+        if (result != 1)
+            return;
+
+        juce::Colour c;     // transparente : automatique
+
+        if (auto* box = aw->getComboBoxComponent ("colour"); box != nullptr && box->getSelectedItemIndex() > 0)
+            c = Theme::trackColour (box->getSelectedItemIndex() - 1);
+
+        onOk (aw->getTextEditorContents ("text").trim(), c);
+    }), true);
+}
+
 inline void showInfo (const juce::String& title, const juce::String& message,
                       juce::MessageBoxIconType icon = juce::MessageBoxIconType::InfoIcon)
 {

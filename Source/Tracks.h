@@ -63,10 +63,24 @@ namespace Tracks
     // Sorties : envoyer une piste vers un groupe
     juce::Array<te::AudioTrack*> getGroupTracks (te::Edit&);
 
+    //==============================================================================
+    // Pas de retour de son : aucune boucle possible dans le routage
+    /** Le son de `from` arrive-t-il dans `to` (par sa sortie, ou par un envoi vers une piste d'effet, de proche en proche) ? */
+    bool reaches (te::AudioTrack& from, te::AudioTrack& to);
+
+    /** Brancher la sortie de `track` vers `destination` ferait-il une boucle ? */
+    bool wouldLoopOutput (te::AudioTrack& track, te::AudioTrack& destination);
+
+    /** Un envoi de `track` vers ce bus d'effet ferait-il une boucle ? */
+    bool wouldLoopSend (te::AudioTrack& track, int bus);
+
+    /** Le message en français qui explique pourquoi ce branchement est refusé. */
+    juce::String describeLoop (te::AudioTrack& track, te::AudioTrack& destination);
+
     /** Les groupes vers lesquels la piste peut envoyer son son (sans faire de boucle). */
     juce::Array<te::AudioTrack*> getPossibleOutputs (te::AudioTrack&);
 
-    /** nullptr = Master. Renvoie false si c'est impossible (boucle). */
+    /** nullptr = Master. Renvoie false si c'est impossible (boucle : rien n'est changé). */
     bool setOutput (te::AudioTrack&, te::AudioTrack* destination);
     juce::String getOutputName (te::AudioTrack&);
 
@@ -79,8 +93,41 @@ namespace Tracks
     int getFreeFxBus (te::Edit&);               // -1 s'il n'y a plus de bus libre (32 au total)
     bool canSend (te::AudioTrack&);             // une piste d'effet n'envoie pas vers les effets
     float getSendDb (te::AudioTrack&, int bus); // -100 : coupé (ou pas d'envoi)
-    void setSendDb (te::AudioTrack&, int bus, float db);
+
+    /** Règle le niveau (et rallume l'envoi). Renvoie false si l'envoi ferait une boucle (rien n'est changé). */
+    bool setSendDb (te::AudioTrack&, int bus, float db);
+
+    /** Éteindre / rallumer un envoi en gardant son niveau (rallumé, il revient au niveau d'avant). */
+    bool isSendOn (te::AudioTrack&, int bus);
+    float getSendLevelDb (te::AudioTrack&, int bus);   // le niveau réglé, même éteint (-100 : pas d'envoi)
+    bool setSendOn (te::AudioTrack&, int bus, bool on);
+
+    /** Copie les envois de `from` (niveau, allumé ou non, pré/post-fader) vers `to`. Renvoie le nombre d'envois copiés. */
+    int copySends (te::AudioTrack& from, te::AudioTrack& to);
     juce::Array<te::AudioTrack*> getSendingTracks (te::Edit&, int bus);   // pistes avec un envoi ouvert vers ce bus
+
+    //==============================================================================
+    // Groupes et groupes d'effets créés à partir des pistes sélectionnées
+    struct GroupResult
+    {
+        te::AudioTrack* track = nullptr;    // le groupe (ou groupe d'effets) créé
+        int routed = 0;                     // pistes envoyées dedans (sortie ou envoi)
+        juce::StringArray refused;          // pistes refusées (elles feraient une boucle)
+        juce::String outputName;            // où sort le groupe : « Master » ou un groupe
+    };
+
+    /** Crée un groupe et y envoie la sortie de chaque piste (en une seule action à annuler).
+        Le groupe sort là où sortaient toutes les pistes si c'était le même endroit, sinon vers le Master. */
+    GroupResult createGroup (te::Edit&, const juce::String& name, juce::Colour, const juce::Array<te::AudioTrack*>& sources, te::Track* after);
+
+    /** Crée un groupe d'effets (une piste d'effet, avec son effet) et un envoi depuis chaque piste, à `sendDb`.
+        Son retour va là où sortaient toutes les pistes si c'était le même endroit, sinon vers le Master. */
+    GroupResult createFxGroup (te::Edit&, const juce::String& name, juce::Colour, const juce::String& effectType,
+                               const juce::Array<te::AudioTrack*>& senders, float sendDb, te::Track* after);
+
+    /** Les pistes inutilisées : audio sans aucun clip ni prise (et pas armée), groupe où rien n'arrive,
+        piste d'effet sans aucun envoi, dossier vide. */
+    juce::Array<te::Track*> getUnusedTracks (te::Edit&);
 
     //==============================================================================
     // Modifier

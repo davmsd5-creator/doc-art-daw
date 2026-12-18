@@ -102,6 +102,9 @@ namespace SelfTestKit
     /** Phase console : tranches, clic droit, réglages de la voie (inserts, EQ, envois), Master, projet vide. */
     void addConsoleTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Phase routage : plusieurs pistes sélectionnées, groupes, groupes d'effets, envois, aucune boucle, pistes inutilisées. */
+    void addRoutingTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

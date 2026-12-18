@@ -132,7 +132,7 @@ void ConsoleRack::rebuild()
 
         if (Tracks::canSend (*track))
         {
-            sends = std::make_unique<SendList> (*track);
+            sends = std::make_unique<SendList> (*track, viewState.showMessage);
             addAndMakeVisible (*sends);
         }
     }

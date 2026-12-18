@@ -685,10 +685,16 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
 //==============================================================================
 // Envois
 //==============================================================================
-SendList::SendList (te::AudioTrack& t) : track (t)
+SendList::SendList (te::AudioTrack& t, std::function<void (const juce::String&)> message) : track (t), showMessage (std::move (message))
 {
-    setTooltip ("Envois vers les pistes d'effet : glisse sur la barre pour régler le niveau, clic sur le nom pour couper ou rallumer, "
-                "double-clic : 0 dB, clic droit : pré ou post-fader, valeurs."_fr);
+    setTooltip ("Envois vers les groupes d'effets : glisse sur la barre pour régler le niveau, clic sur le nom pour éteindre ou rallumer "
+                "(le niveau est gardé), double-clic : 0 dB, clic droit : pré ou post-fader, valeurs, copier."_fr);
+}
+
+void SendList::refuseLoop (te::AudioTrack& fx)
+{
+    if (showMessage)
+        showMessage (Tracks::describeLoop (track, fx));
 }
 
 juce::Array<te::AudioTrack*> SendList::getFxTracks() const
@@ -735,12 +741,13 @@ void SendList::paint (juce::Graphics& g)
     {
         auto* fx = fxTracks[row];
         const int bus = Tracks::getFxBus (*fx);
-        const float db = Tracks::getSendDb (track, bus);
-        const bool on = db > -99.0f;
+        const float db = Tracks::getSendLevelDb (track, bus);      // le niveau réglé, même éteint
+        const bool on = Tracks::isSendOn (track, bus);
         auto send = VocalSession::getSend (track, bus);
         const bool pre = send != nullptr && Mixer::isSendPreFader (track, *send);
+        const bool loop = send == nullptr && Tracks::wouldLoopSend (track, bus);
 
-        g.setColour (on ? Theme::text : Theme::textFaint);
+        g.setColour (on ? Theme::text : Theme::textFaint.withAlpha (loop ? 0.45f : 1.0f));
         g.setFont (Theme::font (10.5f, on));
         g.drawText (fx->getName(), juce::Rectangle<int> (0, row * rowHeight, getNameWidth() - 2, rowHeight), juce::Justification::centredLeft, true);
 
@@ -748,15 +755,18 @@ void SendList::paint (juce::Graphics& g)
         g.setColour (Theme::surface2);
         g.fillRoundedRectangle (bar, 2.0f);
 
-        if (on)
+        if (send != nullptr && db > -99.0f)
         {
-            g.setColour (EditHelpers::getTrackColour (*fx).withAlpha (0.85f));
+            // Éteint : la barre reste, en pâle, au niveau qui reviendra
+            g.setColour (EditHelpers::getTrackColour (*fx).withAlpha (on ? 0.85f : 0.25f));
             g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * Mixer::dbToFaderPosition (db)), 2.0f);
         }
 
         g.setColour (Theme::text.withAlpha (on ? 0.95f : 0.5f));
         g.setFont (Theme::font (9.5f, true));
-        g.drawText ((pre ? "pré  "_fr : juce::String()) + (on ? Mixer::formatDb (db) : juce::String ("off")), bar.reduced (3.0f, 0.0f).toNearestInt(),
+        const auto value = loop ? juce::String ("boucle") : on ? Mixer::formatDb (db)
+                                 : send != nullptr && db > -99.0f ? "off " + Mixer::formatDb (db) : juce::String ("off");
+        g.drawText ((pre ? "pré  "_fr : juce::String()) + value, bar.reduced (3.0f, 0.0f).toNearestInt(),
                     juce::Justification::centredRight, false);
     }
 }
@@ -770,7 +780,13 @@ void SendList::setFromX (int row, int x)
 
     auto bar = getBarArea (row);
     const float pos = juce::jlimit (0.0f, 1.0f, (float) (x - bar.getX()) / (float) juce::jmax (1, bar.getWidth()));
-    Tracks::setSendDb (track, Tracks::getFxBus (*fxTracks[row]), Mixer::faderPositionToDb (pos));
+
+    if (! Tracks::setSendDb (track, Tracks::getFxBus (*fxTracks[row]), Mixer::faderPositionToDb (pos)))
+    {
+        draggingRow = -1;
+        refuseLoop (*fxTracks[row]);
+    }
+
     repaint();
 }
 
@@ -795,19 +811,24 @@ void SendList::mouseDown (const juce::MouseEvent& e)
         const bool pre = send != nullptr && Mixer::isSendPreFader (track, *send);
 
         for (float db : { 0.0f, -6.0f, -12.0f, -18.0f, -24.0f })
-            m.addItem (Mixer::formatDb (db) + " dB", [t, bus, db, sp]
+            m.addItem (Mixer::formatDb (db) + " dB", [t, bus, db, sp, fx = juce::ReferenceCountedObjectPtr<te::AudioTrack> (fxTracks[row])]
             {
                 t->edit.getUndoManager().beginNewTransaction ("Envoi");
-                Tracks::setSendDb (*t, bus, db);
+
+                if (! Tracks::setSendDb (*t, bus, db) && sp != nullptr)
+                    sp->refuseLoop (*fx);
+
                 if (sp != nullptr) sp->repaint();
             });
 
-        m.addItem ("Coupé"_fr, [t, bus, sp]
+        const bool on = Tracks::isSendOn (track, bus);
+        m.addItem (juce::PopupMenu::Item (on ? "Éteindre (le niveau est gardé)"_fr : "Rallumer (au niveau d'avant)"_fr)
+                     .setEnabled (send != nullptr).setAction ([t, bus, sp, on]
         {
             t->edit.getUndoManager().beginNewTransaction ("Envoi");
-            Tracks::setSendDb (*t, bus, -100.0f);
+            Tracks::setSendOn (*t, bus, ! on);
             if (sp != nullptr) sp->repaint();
-        });
+        }));
 
         m.addSeparator();
         m.addItem (juce::PopupMenu::Item ("Pré-fader (avant le volume de la piste)"_fr).setTicked (pre).setEnabled (send != nullptr).setAction ([t, bus, sp]
@@ -839,9 +860,10 @@ void SendList::mouseDown (const juce::MouseEvent& e)
 
     if (e.x < getNameWidth())
     {
-        // Clic sur le nom : couper ou rallumer l'envoi
-        const float db = Tracks::getSendDb (track, bus);
-        Tracks::setSendDb (track, bus, db > -99.0f ? -100.0f : -6.0f);
+        // Clic sur le nom : éteindre ou rallumer l'envoi (rallumé, il revient au niveau d'avant)
+        if (! Tracks::setSendOn (track, bus, ! Tracks::isSendOn (track, bus)))
+            refuseLoop (*fxTracks[row]);
+
         repaint();
         return;
     }
@@ -864,7 +886,9 @@ void SendList::mouseDoubleClick (const juce::MouseEvent& e)
     if (e.x >= getNameWidth() && juce::isPositiveAndBelow (row, fxTracks.size()))
     {
         track.edit.getUndoManager().beginNewTransaction ("Envoi");
-        Tracks::setSendDb (track, Tracks::getFxBus (*fxTracks[row]), 0.0f);
+        if (! Tracks::setSendDb (track, Tracks::getFxBus (*fxTracks[row]), 0.0f))
+            refuseLoop (*fxTracks[row]);
+
         repaint();
     }
 }
@@ -1011,7 +1035,7 @@ ChannelStrip::ChannelStrip (EditViewState& vs, te::AudioTrack& t)
 
     if (Tracks::canSend (track))
     {
-        sends = std::make_unique<SendList> (track);
+        sends = std::make_unique<SendList> (track, vs.showMessage);
         addAndMakeVisible (*sends);
     }
 
@@ -1326,8 +1350,18 @@ void ChannelStrip::showOutputMenu()
 
     m.addItem ("Master", true, current == nullptr, [t] { t->edit.getUndoManager().beginNewTransaction ("Sortie"); Tracks::setOutput (*t, nullptr); });
 
-    for (auto g : Tracks::getPossibleOutputs (track))
+    for (auto g : Tracks::getGroupTracks (track.edit))
     {
+        if (g == &track)
+            continue;
+
+        // Un groupe qui ferait revenir le son dans la piste : grisé, avec la raison
+        if (Tracks::wouldLoopOutput (track, *g))
+        {
+            m.addItem (g->getName() + "  (impossible : boucle de son)", false, false, [] {});
+            continue;
+        }
+
         juce::ReferenceCountedObjectPtr<te::AudioTrack> dest (g);
         m.addItem (g->getName(), true, current == g, [t, dest]
         {
@@ -1335,6 +1369,9 @@ void ChannelStrip::showOutputMenu()
             Tracks::setOutput (*t, dest.get());
         });
     }
+
+    if (Tracks::getGroupTracks (track.edit).isEmpty())
+        m.addItem ("(Pas encore de groupe : clic droit sur des pistes, Créer un groupe)"_fr, false, false, [] {});
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&outputButton));
 }

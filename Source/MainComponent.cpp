@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "Routing.h"
 #include "AddTrackDialog.h"
 #include "Markers.h"
 #include "Shortcuts.h"
@@ -2781,7 +2782,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
                                     trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
-                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector, toggleChannelRack,
+                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector, toggleChannelRack, groupSelectedTracks, deleteUnusedTracks,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2895,6 +2896,13 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case toggleInspector:   info.setInfo ("Inspecteur", "Inspecteur de piste à gauche : les réglages de la piste choisie (Alt+I)"_fr, "Fenêtre"_fr, 0);
                                 info.addDefaultKeypress ('i', juce::ModifierKeys::altModifier); info.setActive (working);
                                 info.setTicked (working && inspectorShown && ! mixerShown); break;
+        case groupSelectedTracks: info.setInfo ("Créer un groupe pour les pistes sélectionnées..."_fr,
+                                              "Un groupe nommé par toi : le son des pistes sélectionnées y va tout seul (Cmd+G)"_fr, "Projet", 0);
+                                info.addDefaultKeypress ('g', cmd); info.setActive (working && arrangeView != nullptr
+                                                                                      && ! RoutingActions::getSelectionForRouting (arrangeView->getViewState()).isEmpty()); break;
+        case deleteUnusedTracks: info.setInfo ("Supprimer les pistes inutilisées..."_fr,
+                                               "Pistes sans clip, groupes où rien n'arrive, groupes d'effets sans envoi, dossiers vides"_fr, "Projet", 0);
+                                info.setActive (working); break;
         case toggleChannelRack: info.setInfo ("Réglages de la voie"_fr, "Console : inserts, EQ et envois de la piste choisie, en haut (E)"_fr, "Fenêtre"_fr, 0);
                                 info.addDefaultKeypress ('e', 0); info.setActive (working);
                                 info.setTicked (working && mixerShown && mixerView != nullptr && mixerView->isRackShown()); break;
@@ -3075,6 +3083,14 @@ bool MainComponent::perform (const InvocationInfo& info)
         case proposeMix:        proposeVocalMix(); break;
         case prepareMaster:     showMasterPanel(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
+        case groupSelectedTracks:
+            if (arrangeView != nullptr)
+                RoutingActions::askCreateGroup (arrangeView->getViewState(), true);
+            break;
+        case deleteUnusedTracks:
+            if (arrangeView != nullptr)
+                RoutingActions::askDeleteUnused (arrangeView->getViewState());
+            break;
         case toggleChannelRack:
             if (mixerView != nullptr)
             {
@@ -3272,6 +3288,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, moveTrackUp);
             m.addCommandItem (cm, moveTrackDown);
             m.addCommandItem (cm, deleteTrack);
+            m.addCommandItem (cm, groupSelectedTracks);
+            m.addCommandItem (cm, deleteUnusedTracks);
             m.addSeparator();
             m.addCommandItem (cm, addSection);
             m.addCommandItem (cm, analyseBeat);

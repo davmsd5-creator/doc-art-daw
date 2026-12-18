@@ -378,6 +378,110 @@ public:
     void setSelectedTrack (te::Track* t)
     {
         selectedTrackID = t != nullptr ? t->itemID : te::EditItemID();
+        otherSelectedTracks.clear();
+        notify();
+    }
+
+    //==============================================================================
+    // Plusieurs pistes sélectionnées (Cmd+clic : ajouter ou retirer ; Maj+clic : de la piste choisie jusqu'à celle-ci)
+    bool isTrackSelected (const te::Track& t) const
+    {
+        return t.itemID == selectedTrackID || otherSelectedTracks.count (t.itemID) > 0;
+    }
+
+    /** Les pistes et dossiers sélectionnés, dans l'ordre d'affichage (la piste choisie en dernier comprise). */
+    juce::Array<te::Track*> getSelectedTracks() const
+    {
+        juce::Array<te::Track*> list;
+
+        for (auto& item : Tracks::getTracksInOrder (edit, false))
+            if (isTrackSelected (*item.track))
+                list.add (item.track);
+
+        return list;
+    }
+
+    /** Les pistes audio sélectionnées (pistes, groupes, effets), sans les dossiers. */
+    juce::Array<te::AudioTrack*> getSelectedAudioTracks() const
+    {
+        juce::Array<te::AudioTrack*> list;
+
+        for (auto t : getSelectedTracks())
+            if (auto at = dynamic_cast<te::AudioTrack*> (t))
+                list.add (at);
+
+        return list;
+    }
+
+    void toggleTrackSelection (te::Track& t)
+    {
+        if (isTrackSelected (t))
+        {
+            if (t.itemID == selectedTrackID)
+            {
+                // La piste choisie quitte la sélection : une autre sélectionnée devient la piste choisie
+                selectedTrackID = otherSelectedTracks.empty() ? te::EditItemID() : *otherSelectedTracks.begin();
+                otherSelectedTracks.erase (selectedTrackID);
+            }
+            else
+            {
+                otherSelectedTracks.erase (t.itemID);
+            }
+        }
+        else
+        {
+            if (selectedTrackID.isValid())
+                otherSelectedTracks.insert (selectedTrackID);
+
+            selectedTrackID = t.itemID;     // l'inspecteur suit la dernière piste cliquée
+        }
+
+        notify();
+    }
+
+    /** La piste devient la piste choisie, sans rien retirer de la sélection (clic droit sur une piste sélectionnée). */
+    void makePrimaryInSelection (te::Track& t)
+    {
+        if (t.itemID == selectedTrackID)
+            return;
+
+        if (selectedTrackID.isValid())
+            otherSelectedTracks.insert (selectedTrackID);
+
+        otherSelectedTracks.erase (t.itemID);
+        selectedTrackID = t.itemID;
+        notify();
+    }
+
+    void selectTrackRange (te::Track& t)
+    {
+        auto* anchor = getSelectedItem();
+
+        if (anchor == nullptr)
+        {
+            setSelectedTrack (&t);
+            return;
+        }
+
+        const auto order = Tracks::getTracksInOrder (edit, false);
+        int a = -1, b = -1;
+
+        for (int i = 0; i < (int) order.size(); ++i)
+        {
+            if (order[(size_t) i].track == anchor)  a = i;
+            if (order[(size_t) i].track == &t)      b = i;
+        }
+
+        if (a < 0 || b < 0)
+            return;
+
+        otherSelectedTracks.clear();
+
+        for (int i = juce::jmin (a, b); i <= juce::jmax (a, b); ++i)
+            otherSelectedTracks.insert (order[(size_t) i].track->itemID);
+
+        otherSelectedTracks.erase (t.itemID);
+        selectedTrackID = t.itemID;
         notify();
     }
 
@@ -415,6 +519,7 @@ public:
     int scrollY = 0;                 // défilement vertical en pixels
 
     te::EditItemID selectedTrackID;
+    std::set<te::EditItemID> otherSelectedTracks;     // les autres pistes sélectionnées (Cmd+clic, Maj+clic)
     std::set<te::EditItemID> openLanes;
     std::function<void (const juce::String&)> showMessage;
 

@@ -118,6 +118,10 @@ namespace CommandIDs
         toggleInspector,
 
         // Les réglages de la voie dans la console (E)
-        toggleChannelRack
+        toggleChannelRack,
+
+        // Routage et groupes
+        groupSelectedTracks,
+        deleteUnusedTracks
     };
 }

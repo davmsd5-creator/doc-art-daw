@@ -1,6 +1,8 @@
 #include <set>
 
 #include "Tracks.h"
+#include "Mixer.h"
+#include "Lanes.h"
 
 namespace Tracks
 {
@@ -204,12 +206,79 @@ juce::Array<te::AudioTrack*> getGroupTracks (te::Edit& edit)
     return list;
 }
 
+//==============================================================================
+// Pas de retour de son
+//==============================================================================
+/** Où va le son d'une piste : sa sortie (un groupe) et les pistes d'effet de ses envois.
+    Un envoi éteint compte aussi : rallumé, il ferait la boucle. */
+static juce::Array<te::AudioTrack*> getDownstream (te::AudioTrack& t)
+{
+    juce::Array<te::AudioTrack*> next;
+
+    if (auto dest = t.getOutput().getDestinationTrack())
+        next.add (dest);
+
+    for (auto p : t.pluginList)
+        if (auto send = dynamic_cast<te::AuxSendPlugin*> (p))
+            for (auto fx : getFxTracks (t.edit))
+                if (getFxBus (*fx) == send->getBusNumber())
+                    next.addIfNotAlreadyThere (fx);
+
+    return next;
+}
+
+bool reaches (te::AudioTrack& from, te::AudioTrack& to)
+{
+    juce::Array<te::AudioTrack*> todo { &from }, seen;
+
+    while (! todo.isEmpty())
+    {
+        auto* t = todo.removeAndReturn (todo.size() - 1);
+
+        if (t == &to)
+            return true;
+
+        if (seen.contains (t))
+            continue;
+
+        seen.add (t);
+
+        for (auto n : getDownstream (*t))
+            todo.add (n);
+    }
+
+    return false;
+}
+
+bool wouldLoopOutput (te::AudioTrack& track, te::AudioTrack& destination)
+{
+    return &destination == &track || reaches (destination, track);
+}
+
+bool wouldLoopSend (te::AudioTrack& track, int bus)
+{
+    for (auto fx : getFxTracks (track.edit))
+        if (getFxBus (*fx) == bus && (fx == &track || reaches (*fx, track)))
+            return true;
+
+    return false;
+}
+
+juce::String describeLoop (te::AudioTrack& track, te::AudioTrack& destination)
+{
+    if (&destination == &track)
+        return "Impossible : « "_fr + track.getName() + " » ne peut pas s'envoyer son propre son."_fr;
+
+    return "Impossible : le son de « "_fr + destination.getName() + " » revient déjà dans « "_fr + track.getName()
+             + " ». Ce branchement ferait tourner le son en boucle (larsen) : rien n'a été changé."_fr;
+}
+
 juce::Array<te::AudioTrack*> getPossibleOutputs (te::AudioTrack& track)
 {
     juce::Array<te::AudioTrack*> list;
 
     for (auto g : getGroupTracks (track.edit))
-        if (g != &track && ! g->getOutput().feedsInto (&track))
+        if (! wouldLoopOutput (track, *g))
             list.add (g);
 
     return list;
@@ -225,7 +294,7 @@ bool setOutput (te::AudioTrack& track, te::AudioTrack* destination)
         return true;
     }
 
-    if (destination == &track || destination->getOutput().feedsInto (&track))
+    if (wouldLoopOutput (track, *destination))
         return false;
 
     if (track.getOutput().getDestinationTrack() != destination)
@@ -310,16 +379,20 @@ float getSendDb (te::AudioTrack& t, int bus)
     return -100.0f;
 }
 
-void setSendDb (te::AudioTrack& t, int bus, float db)
+bool setSendDb (te::AudioTrack& t, int bus, float db)
 {
     if (! canSend (t) || bus < 0)
-        return;
+        return false;
 
     if (auto send = VocalSession::getSend (t, bus))
     {
         send->setGainDb (db);
-        return;
+        return true;
     }
+
+    // Un nouvel envoi : seulement s'il ne fait pas revenir le son dans la piste
+    if (wouldLoopSend (t, bus))
+        return false;
 
     auto plugin = t.edit.getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {});
 
@@ -331,7 +404,94 @@ void setSendDb (te::AudioTrack& t, int bus, float db)
         // Après le volume de la piste (envoi post-fader, comme dans Cubase)
         const int volumeIndex = t.pluginList.indexOf (t.getVolumePlugin());
         t.pluginList.insertPlugin (plugin, volumeIndex >= 0 ? volumeIndex + 1 : -1, nullptr);
+        return true;
     }
+
+    return false;
+}
+
+float getSendLevelDb (te::AudioTrack& t, int bus)
+{
+    auto send = VocalSession::getSend (t, bus);
+
+    if (send == nullptr)
+        return -100.0f;
+
+    if (isSendOn (t, bus))
+        return send->getGainDb();
+
+    // Éteint : le niveau gardé par le moteur (absent pour un envoi coupé dans une ancienne version)
+    if (send->state.hasProperty (te::IDs::lastVolumeBeforeMuteDb))
+        return (float) send->state.getProperty (te::IDs::lastVolumeBeforeMuteDb);
+
+    return -6.0f;
+}
+
+bool isSendOn (te::AudioTrack& t, int bus)
+{
+    return getSendDb (t, bus) > -99.0f;
+}
+
+bool setSendOn (te::AudioTrack& t, int bus, bool on)
+{
+    auto send = VocalSession::getSend (t, bus);
+
+    if (send == nullptr)
+        return on ? setSendDb (t, bus, -6.0f) : true;
+
+    if (on == isSendOn (t, bus))
+        return true;
+
+    // Le moteur garde le niveau d'avant (« lastVolumeBeforeMute ») : rallumé, l'envoi revient à ce niveau
+    if (on && ! send->state.hasProperty (te::IDs::lastVolumeBeforeMuteDb))
+        send->setGainDb (-6.0f);    // un envoi coupé dans une ancienne version (sans niveau gardé)
+    else
+        send->setMute (! on);
+
+    if (on && ! isSendOn (t, bus))
+        send->setGainDb (-6.0f);
+
+    return true;
+}
+
+int copySends (te::AudioTrack& from, te::AudioTrack& to)
+{
+    if (&from == &to || ! canSend (to))
+        return 0;
+
+    int copied = 0;
+
+    for (auto fx : getFxTracks (from.edit))
+    {
+        const int bus = getFxBus (*fx);
+        auto src = VocalSession::getSend (from, bus);
+
+        if (src == nullptr || wouldLoopSend (to, bus))
+            continue;
+
+        const bool on = isSendOn (from, bus);
+
+        if (on)
+        {
+            if (! setSendDb (to, bus, src->getGainDb()))
+                continue;
+        }
+        else
+        {
+            // Éteint chez `from` : même niveau gardé, éteint aussi
+            if (! setSendDb (to, bus, getSendLevelDb (from, bus)))
+                continue;
+
+            setSendOn (to, bus, false);
+        }
+
+        if (auto dst = VocalSession::getSend (to, bus))
+            Mixer::setSendPreFader (to, *dst, Mixer::isSendPreFader (from, *src));
+
+        ++copied;
+    }
+
+    return copied;
 }
 
 juce::Array<te::AudioTrack*> getSendingTracks (te::Edit& edit, int bus)
@@ -543,6 +703,176 @@ juce::Array<te::Track*> addTracks (te::Edit& edit, const NewTracks& o, te::Track
         setCollapsed (*place.parent, false);
 
     return created;
+}
+
+//==============================================================================
+// Groupes et groupes d'effets à partir des pistes sélectionnées
+//==============================================================================
+/** Là où sortent toutes ces pistes, si c'est le même groupe pour toutes (sinon nullptr = Master). */
+static te::AudioTrack* getCommonOutput (const juce::Array<te::AudioTrack*>& tracks)
+{
+    te::AudioTrack* common = nullptr;
+
+    for (int i = 0; i < tracks.size(); ++i)
+    {
+        auto dest = tracks[i]->getOutput().getDestinationTrack();
+
+        if (i == 0)
+            common = dest;
+        else if (dest != common)
+            return nullptr;
+    }
+
+    return common;
+}
+
+GroupResult createGroup (te::Edit& edit, const juce::String& name, juce::Colour colour,
+                         const juce::Array<te::AudioTrack*>& sources, te::Track* after)
+{
+    GroupResult result;
+    auto common = getCommonOutput (sources);
+
+    NewTracks o;
+    o.type = NewType::group;
+    o.name = name.trim().isNotEmpty() ? name.trim() : getDefaultName (NewType::group);
+    o.colour = colour;
+    o.outputToMaster = true;
+    auto made = addTracks (edit, o, after);     // commence l'action à annuler
+    result.track = made.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (made.getFirst());
+
+    if (result.track == nullptr)
+        return result;
+
+    // Le groupe sort là où sortaient les pistes (ex. Bus Voix), sinon vers le Master
+    if (common != nullptr && ! wouldLoopOutput (*result.track, *common))
+        setOutput (*result.track, common);
+
+    for (auto t : sources)
+    {
+        if (t == nullptr || t == result.track)
+            continue;
+
+        if (setOutput (*t, result.track))
+            ++result.routed;
+        else
+            result.refused.add (t->getName());
+    }
+
+    result.outputName = getOutputName (*result.track);
+    return result;
+}
+
+GroupResult createFxGroup (te::Edit& edit, const juce::String& name, juce::Colour colour, const juce::String& effectType,
+                           const juce::Array<te::AudioTrack*>& senders, float sendDb, te::Track* after)
+{
+    GroupResult result;
+
+    if (getFreeFxBus (edit) < 0)
+        return result;      // plus de bus d'effet libre (32 au total)
+
+    juce::Array<te::AudioTrack*> canSendList;
+
+    for (auto t : senders)
+        if (t != nullptr && canSend (*t))
+            canSendList.add (t);
+
+    auto common = getCommonOutput (canSendList);
+
+    NewTracks o;
+    o.type = NewType::fx;
+    o.name = name.trim().isNotEmpty() ? name.trim() : getDefaultName (NewType::fx);
+    o.colour = colour;
+    o.effectType = effectType;
+    o.outputToMaster = true;
+    auto made = addTracks (edit, o, after);     // commence l'action à annuler
+    result.track = made.isEmpty() ? nullptr : dynamic_cast<te::AudioTrack*> (made.getFirst());
+
+    if (result.track == nullptr)
+        return result;
+
+    // Le retour va là où sortaient les pistes (ex. Bus Voix), sinon vers le Master
+    if (common != nullptr && ! wouldLoopOutput (*result.track, *common))
+        setOutput (*result.track, common);
+
+    const int bus = getFxBus (*result.track);
+
+    for (auto t : senders)
+    {
+        if (t == nullptr || t == result.track)
+            continue;
+
+        if (canSend (*t) && setSendDb (*t, bus, sendDb))
+            ++result.routed;
+        else
+            result.refused.add (t->getName());
+    }
+
+    result.outputName = getOutputName (*result.track);
+    return result;
+}
+
+juce::Array<te::Track*> getUnusedTracks (te::Edit& edit)
+{
+    juce::Array<te::Track*> unused;
+    bool changed = true;
+
+    // De proche en proche : un groupe dont toutes les pistes partent devient inutilisé lui aussi
+    while (changed)
+    {
+        changed = false;
+
+        for (auto& item : getTracksInOrder (edit, false))
+        {
+            auto* t = item.track;
+
+            if (unused.contains (t))
+                continue;
+
+            bool isUnused = false;
+
+            if (auto folder = dynamic_cast<te::FolderTrack*> (t))
+            {
+                isUnused = true;
+
+                for (auto sub : folder->getAllSubTracks (true))
+                    if (! unused.contains (sub) && ! isFolder (*sub))
+                        isUnused = false;
+            }
+            else if (auto at = dynamic_cast<te::AudioTrack*> (t))
+            {
+                if (getFxBus (*at) >= 0)
+                {
+                    isUnused = true;
+                    const int bus = getFxBus (*at);
+
+                    for (auto other : te::getAudioTracks (edit))
+                        if (! unused.contains (other) && VocalSession::getSend (*other, bus) != nullptr)
+                            isUnused = false;
+                }
+                else if (isGroupTrack (*at))
+                {
+                    isUnused = true;
+
+                    for (auto src : getSources (*at))
+                        if (! unused.contains (src))
+                            isUnused = false;
+                }
+                else
+                {
+                    isUnused = at->getClips().isEmpty() && ! Lanes::hasLanes (*at) && Lanes::getDeletedTakes (*at).isEmpty()
+                                 && ! EditHelpers::isArmed (*at);
+                }
+            }
+
+            if (isUnused)
+            {
+                unused.add (t);
+                changed = true;
+            }
+        }
+    }
+
+    return unused;
 }
 
 //==============================================================================
