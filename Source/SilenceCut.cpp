@@ -258,6 +258,46 @@ Plan Analyser::makePlan (const Settings& s) const
 }
 
 //==============================================================================
+/** Remet tout de suite les clips de la piste dans l'ordre (même règle que le moteur), dans l'action en cours.
+    Sinon le moteur le fait un peu plus tard, et sur un Mac ce rangement peut devenir une étape d'annulation
+    invisible à part : Cmd+Z l'annulait au lieu d'annuler la coupe. */
+static void sortTrackItems (te::Track& t)
+{
+    struct Sorter
+    {
+        static int getPriority (const juce::Identifier& i)
+        {
+            if (i == te::IDs::AUTOMATIONTRACK)  return 0;
+            if (te::Clip::isClipState (i))      return 1;
+            if (i == te::IDs::PLUGIN)           return 2;
+            if (i == te::IDs::OUTPUTDEVICES)    return 3;
+            if (i == te::IDs::LFOS)             return 4;
+
+            return -1;
+        }
+
+        int compareElements (const juce::ValueTree& first, const juce::ValueTree& second) const noexcept
+        {
+            auto priority = getPriority (first.getType()) - getPriority (second.getType());
+
+            if (priority != 0)
+                return priority;
+
+            if (te::Clip::isClipState (first) && te::Clip::isClipState (second))
+            {
+                double t1 = first[te::IDs::start];
+                double t2 = second[te::IDs::start];
+                return t1 < t2 ? -1 : (t2 < t1 ? 1 : 0);
+            }
+
+            return 0;
+        }
+    };
+
+    Sorter sorter;
+    t.state.sort (sorter, &t.edit.getUndoManager(), true);
+}
+
 juce::String apply (te::Edit& edit, const Plan& plan, const Settings& s)
 {
     if (plan.numCuts == 0)
@@ -343,6 +383,11 @@ juce::String apply (te::Edit& edit, const Plan& plan, const Settings& s)
             }
         }
     }
+
+    for (auto& cp : plan.clips)
+        if (! cp.cut.empty())
+            if (auto t = te::findTrackForID (edit, cp.track))
+                sortTrackItems (*t);
 
     juce::String text;
     text << cutsDone << (cutsDone > 1 ? " silences coupés ("_fr : " silence coupé ("_fr) << juce::String (plan.cutSeconds, 1).replaceCharacter ('.', ',')

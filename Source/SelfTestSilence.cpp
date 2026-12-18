@@ -377,6 +377,21 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
             check (sp->getArrangeView()->getViewState().silencePreview.empty(), "Après Appliquer, l'aperçu hachuré disparaît"_fr);
             check (sp->getEdit()->getUndoManager().getUndoDescription() == "Couper les silences", "Une seule action à annuler : « Couper les silences »"_fr);
 
+            // Cmd+Z tout de suite après Appliquer (comme en vrai) : la prise redevient entière, sans fondus
+            sp->getCommandManager().invokeDirectly (CommandIDs::undo, false);
+            auto whole = t->getClips();
+            check (whole.size() == 1 && near (whole[0]->getPosition().getStart().inSeconds(), clipStart, 0.001)
+                     && near (whole[0]->getPosition().getLength().inSeconds(), takeLength, 0.001)
+                     && ClipEdit::getFadeIn (*whole[0]) < 0.0001 && ClipEdit::getFadeOut (*whole[0]) < 0.0001,
+                   "Cmd+Z : la prise redevient entière, sans fondus ("_fr + describeClips (*t) + ")");
+
+            // Cmd+Maj+Z : la coupe revient (pour écouter le rendu)
+            sp->getCommandManager().invokeDirectly (CommandIDs::redo, false);
+            auto again = t->getClips();
+            check (again.size() == 2 && near (again[0]->getPosition().getStart().inSeconds(), clipStart + 0.70)
+                     && near (again[1]->getPosition().getEnd().inSeconds(), clipStart + 4.60),
+                   "Cmd+Maj+Z : la coupe des silences revient ("_fr + describeClips (*t) + ")");
+
             juce::Timer::callAfterDelay (300, [sp, check, next]
             {
                 check (sp->getSilencePanelForTest() == nullptr, "Après Appliquer, la fenêtre se ferme"_fr);
@@ -386,11 +401,16 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
     });
 
     // s5) Le rendu : la voix est intacte, les silences coupés sont muets
-    steps.push_back ([sp, st, check, track, outDir] (std::function<void()> next)
+    steps.push_back ([sp, st, check, info, track, outDir] (std::function<void()> next)
     {
         auto f = outDir.getChildFile ("Silences 2B").getChildFile ("rendu-silences.wav");
-        renderTracks (*sp->getEdit(), { track() }, clipStart + takeLength + 0.5, f, [sp, st, check, next, f] (bool ok)
+        renderTracks (*sp->getEdit(), { track() }, clipStart + takeLength + 0.5, f, [sp, st, check, info, next, f] (bool ok)
         {
+            // Information (pas un test) : la dernière étape d'annulation après le rendu
+            auto& um = sp->getEdit()->getUndoManager();
+            info ("Information : après le rendu, dernière étape d'annulation : « "_fr
+                  + (um.getUndoDescription().isEmpty() ? juce::String ("(sans nom)") : um.getUndoDescription()) + " »"_fr);
+
             auto& e = sp->getEngine();
             const float voiceBefore = peakBetween (e, st->take, 1.45, 1.70), voiceAfter = peakBetween (e, f, clipStart + 1.45, clipStart + 1.70);
             const float voiceB = peakBetween (e, st->take, 3.4, 4.0), voiceBAfter = peakBetween (e, f, clipStart + 3.4, clipStart + 4.0);
@@ -405,23 +425,15 @@ void SelfTestKit::addSilenceTests (MainComponent& mc, std::vector<Step>& steps, 
         });
     });
 
-    // s6) Cmd+Z : la prise redevient entière
-    steps.push_back ([sp, check, track] (std::function<void()> next)
+    // s6) Pour la suite : la prise entière reprend sa place (sans passer par Cmd+Z, déjà vérifié juste après Appliquer)
+    steps.push_back ([sp, st, track] (std::function<void()> next)
     {
-        sp->getCommandManager().invokeDirectly (CommandIDs::undo, false);
-        auto* t = track();
-
-        if (t == nullptr)
+        if (auto* t = track())
         {
-            check (false, "Phase 2B : la piste de test est là"_fr);
-            next();
-            return;
+            Lanes::deleteClips (*sp->getEdit(), t->getClips());
+            EditHelpers::insertAudioFile (*t, st->take, te::TimePosition::fromSeconds (clipStart));
         }
-        auto clips = t->getClips();
-        check (clips.size() == 1 && near (clips[0]->getPosition().getStart().inSeconds(), clipStart, 0.001)
-                 && near (clips[0]->getPosition().getLength().inSeconds(), takeLength, 0.001)
-                 && ClipEdit::getFadeIn (*clips[0]) < 0.0001 && ClipEdit::getFadeOut (*clips[0]) < 0.0001,
-               "Cmd+Z : la prise redevient entière, sans fondus ("_fr + describeClips (*t) + ")");
+
         next();
     });
 
