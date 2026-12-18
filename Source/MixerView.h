@@ -150,6 +150,9 @@ public:
 
     static constexpr int stripWidth = 112;
 
+    /** La hauteur sous laquelle le fader et le vumètre n'ont plus leur place minimum. */
+    int getMinimumHeight() const;
+
     std::function<void()> onScanRequested;
     std::function<void()> onShowRack;       // « Réglages de la voie » (dans la console)
 
@@ -302,7 +305,7 @@ public:
     int getNumChannelStrips() const                     { return strips.size(); }
 
     /** Les réglages de la voie (en haut, touche E) : affichés ou non, gardé dans la session (« docartMixerRack »). */
-    bool isRackShown() const                            { return rack.isVisible(); }
+    bool isRackShown() const                            { return rackWanted; }
     void setRackShown (bool);
     ConsoleRack& getRack()                              { return rack; }
     juce::TextButton& getRackButton()                   { return rackButton; }
@@ -329,5 +332,6 @@ private:
     std::unique_ptr<MasterStrip> master;
     juce::TextButton scanButton, closeButton, rackButton;
     ConsoleRack rack { viewState };
+    bool rackWanted = true;     // le choix (E) ; sur un écran trop petit, la zone se masque seule pour garder les faders
     juce::String lastLayout;
 };

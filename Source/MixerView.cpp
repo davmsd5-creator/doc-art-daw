@@ -1177,6 +1177,17 @@ void ChannelStrip::resized()
     fader.setBounds (f);
 }
 
+int ChannelStrip::getMinimumHeight() const
+{
+    // Les mêmes hauteurs que resized(), plus la hauteur minimum du fader
+    int h = 12 + 3 + (showsName ? 34 : 0) + (holdsClips() ? 20 : 0) + 18 + Mixer::numInsertSlots * slotHeight;
+
+    if (sends != nullptr)
+        h += 18 + juce::jmax (1, sends->getNumRows()) * SendList::rowHeight;
+
+    return h + 4 + 20 + 4 + 22 + 4 + 18 + 2 + 40 + faderMinHeight;
+}
+
 void ChannelStrip::mouseDown (const juce::MouseEvent& e)
 {
     viewState.setSelectedTrack (&track);
@@ -1570,7 +1581,7 @@ MixerView::MixerView (EditViewState& vs) : viewState (vs), edit (vs.edit)
 {
     addAndMakeVisible (viewport);
     viewport.setViewedComponent (&holder, false);
-    viewport.setScrollBarsShown (false, true);
+    viewport.setScrollBarsShown (true, true);     // vertical : seulement si la fenêtre est trop basse
 
     styleSmallButton (scanButton);
     styleSmallButton (closeButton);
@@ -1591,8 +1602,9 @@ MixerView::MixerView (EditViewState& vs) : viewState (vs), edit (vs.edit)
 
     // Ancien projet (sans ce réglage) : les réglages de la voie sont affichés
     addChildComponent (rack);
-    rack.setVisible ((int) edit.state.getProperty ("docartMixerRack", 1) != 0);
-    rackButton.setToggleState (rack.isVisible(), juce::dontSendNotification);
+    rackWanted = (int) edit.state.getProperty ("docartMixerRack", 1) != 0;
+    rack.setVisible (rackWanted);
+    rackButton.setToggleState (rackWanted, juce::dontSendNotification);
 
     edit.state.addListener (this);
     rebuild();
@@ -1671,6 +1683,7 @@ void MixerView::setRackShown (bool shouldShow)
 {
     // Gardé dans la session, sans entrer dans l'historique (ce n'est pas une modification du son)
     edit.state.setProperty ("docartMixerRack", shouldShow ? 1 : 0, nullptr);
+    rackWanted = shouldShow;
     rack.setVisible (shouldShow);
     rackButton.setToggleState (shouldShow, juce::dontSendNotification);
     resized();
@@ -1728,15 +1741,26 @@ void MixerView::resized()
     if (master != nullptr)
         master->setBounds (r.removeFromRight (MasterStrip::stripWidth).withTrimmedRight (6).withTrimmedBottom (12));
 
+    // Les tranches gardent toujours leur hauteur minimum (fader et vumètre visibles) :
+    // sur un petit écran, les réglages de la voie rétrécissent, ou se masquent s'il ne reste plus assez de place
+    int stripNeed = 300;
+
+    for (auto s : strips)
+        stripNeed = juce::jmax (stripNeed, s->getMinimumHeight());
+
+    const int rackSpace = r.getHeight() - 6 - stripNeed - viewport.getScrollBarThickness();
+    const int rackH = juce::jmin ((int) ConsoleRack::rackHeight, rackSpace);
+    rack.setVisible (rackWanted && rackH >= 120);
+
     if (rack.isVisible())
     {
-        rack.setBounds (r.removeFromTop (ConsoleRack::rackHeight).withTrimmedLeft (4).withTrimmedRight (6));
+        rack.setBounds (r.removeFromTop (rackH).withTrimmedLeft (4).withTrimmedRight (6));
         r.removeFromTop (6);
     }
 
     viewport.setBounds (r.withTrimmedLeft (4));
 
-    const int h = juce::jmax (300, viewport.getHeight() - viewport.getScrollBarThickness());
+    const int h = juce::jmax (stripNeed, viewport.getHeight() - viewport.getScrollBarThickness());
     int x = 0;
 
     for (auto s : inputStrips)

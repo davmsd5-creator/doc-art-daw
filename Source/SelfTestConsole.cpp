@@ -85,9 +85,31 @@ void SelfTestKit::addConsoleTests (MainComponent& mc, std::vector<Step>& steps, 
                  && mv->getMasterStrip() != nullptr && mv->getMasterStrip()->isVisible(),
                "Console (F3) : une tranche par piste ("_fr + juce::String (mv != nullptr ? mv->getNumChannelStrips() : 0) + ") et la tranche Master");
 
-        check (rackDefault && mv->isRackShown() && mv->getRack().isVisible() && mv->getRackButton().getToggleState()
-                 && mv->getRack().getBottom() <= mv->findStrip (*lead)->getScreenY() - mv->getScreenY(),
-               "Réglages de la voie affichés en haut de la console, au-dessus des tranches (bouton allumé)"_fr);
+        auto* leadStrip = mv->findStrip (*lead);
+        const bool roomy = mv->getRack().isVisible();
+        check (rackDefault && mv->isRackShown() && mv->getRackButton().getToggleState()
+                 && (! roomy || mv->getRack().getBottom() <= leadStrip->getScreenY() - mv->getScreenY()),
+               roomy ? "Réglages de la voie affichés en haut de la console, au-dessus des tranches (bouton allumé)"_fr
+                     : "Réglages de la voie demandés (bouton allumé), masqués seuls : l'écran est trop petit"_fr);
+
+        // Petit écran : les réglages de la voie rétrécissent ou se masquent, le fader et le vumètre gardent leur place
+        const auto bounds = mv->getBounds();
+        bool faderKept = true;
+
+        for (int height : { 900, 760, 640, 560 })
+        {
+            mv->setSize (bounds.getWidth(), height);
+            faderKept = faderKept && leadStrip->getMeter().getHeight() >= StripBase::faderMinHeight - 20
+                          && leadStrip->getHeight() >= leadStrip->getMinimumHeight()
+                          && (! mv->getRack().isVisible() || mv->getRack().getBottom() < mv->getHeight() - leadStrip->getMinimumHeight())
+                          && mv->isRackShown();
+        }
+
+        mv->setSize (bounds.getWidth(), 560);
+        const bool hiddenWhenSmall = ! mv->getRack().isVisible();
+        mv->setBounds (bounds);
+        check (faderKept && hiddenWhenSmall && mv->isRackShown() == mv->getRackButton().getToggleState(),
+               "Petit écran (900 à 560 px) : la zone du haut rétrécit puis se masque seule, fader et vumètre toujours visibles"_fr);
         next();
     });
 
@@ -166,6 +188,10 @@ void SelfTestKit::addConsoleTests (MainComponent& mc, std::vector<Step>& steps, 
         auto t = find();
         auto& rack = sp->getMixerView()->getRack();
         auto& um = t->edit.getUndoManager();
+
+        if (! rack.isVisible())     // écran de test trop petit : on agrandit la console le temps du test
+            sp->getMixerView()->setSize (sp->getMixerView()->getWidth(), 1100);
+
         juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
 
         // Repartir d'une piste sans effet (on enlève ses inserts, Cmd+Z les remettra)
@@ -333,6 +359,7 @@ void SelfTestKit::addConsoleTests (MainComponent& mc, std::vector<Step>& steps, 
         auto& cm = sp->getCommandManager();
         auto* mv = sp->getMixerView();
         auto& edit = *sp->getEdit();
+        sp->resized();     // la vraie taille de la fenêtre
         sp->getArrangeView()->getViewState().setSelectedTrack (find());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
         saveSnapshot (*sp, outDir.getChildFile ("console.png"));
@@ -344,7 +371,7 @@ void SelfTestKit::addConsoleTests (MainComponent& mc, std::vector<Step>& steps, 
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         const int heightWithout = strip() != nullptr ? strip()->getHeight() : 0;
         const bool hidden = ! mv->isRackShown() && (int) edit.state.getProperty ("docartMixerRack", 1) == 0 && ! mv->getRackButton().getToggleState()
-                              && heightWithout > heightWith;
+                              && heightWithout >= heightWith;
 
         press (mv->getRackButton());
         const bool back = mv->isRackShown() && (int) edit.state.getProperty ("docartMixerRack", 0) == 1;
