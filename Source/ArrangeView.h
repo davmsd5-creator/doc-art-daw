@@ -106,6 +106,15 @@ private:
     int getMainHeight() const;
     void mouseUp (const juce::MouseEvent&) override;
 
+    // Hauteur de la piste (cahier des charges §7.6) : glisser le bord bas de l'en-tête, ou menu Petite / Moyenne / Grande
+    bool isOnHeightEdge (juce::Point<int>) const;
+    void addHeightMenu (juce::PopupMenu&);
+    int getRow1Y() const;               // la ligne du nom et des boutons (centrée quand la piste est basse)
+    bool showsSecondRow() const;        // rôle, sortie, bouton des prises
+    bool showsInputRow() const;         // entrée de la carte son et vumètre
+    struct HeightDrag { bool active = false; int startHeight = 0; };
+    HeightDrag heightDrag;
+
     // Couloirs de prises : une ligne par couloir affiché, avec « S » (écouter seule) et l'œil (masquer)
     int getLaneRowAt (int y) const;
     juce::Rectangle<int> getLaneRowBounds (int row) const;

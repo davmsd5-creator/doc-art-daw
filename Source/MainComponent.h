@@ -58,6 +58,21 @@ public:
     te::Engine& getEngine()                                     { return engine; }
     juce::File getSessionFile() const                           { return projectFile; }
     bool reopenSessionForTest()                                 { return openProjectFile (projectFile); }
+
+    // Pour le test automatique de la phase 2A (projet vide, hauteur des pistes, prises en boucle)
+    bool createSessionForTest (const VocalSession::Settings& s, juce::File parent) { return createSession (s, parent); }
+    bool openSessionForTest (const juce::File& f)               { return openProjectFile (f); }
+    juce::File getProjectFileForTest() const                    { return projectFile; }
+    StartScreen& getStartScreenForTest()                        { return startScreen; }
+
+    /** Comme un vrai enregistrement : l'état d'avant est noté, `record` pose la prise, puis l'arrêt est traité
+        exactement comme après la touche Stop (rangement dans les couloirs 0,7 s plus tard, sauvegarde). */
+    void simulateRecordingForTest (std::function<void()> record)
+    {
+        snapshotBeforeRecording = Lanes::takeSnapshot (*edit);
+        record();
+        onRecordingStopped();
+    }
     NoteEditor* getNoteEditor() const                           { return noteEditor.getComponent(); }
     const BeatAnalysis::Result& getLastBeatAnalysis() const     { return lastBeatAnalysis; }
     const AutoMix::Plan& getLastMixPlan() const                 { return lastMixPlan; }

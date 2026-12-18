@@ -119,7 +119,8 @@ set(DOCART_SOURCES
     Source/SelfTestProject.cpp
     Source/SelfTestExportPro.cpp
     Source/SelfTestEngine.cpp
-    Source/SelfTestLibrary.cpp)
+    Source/SelfTestLibrary.cpp
+    Source/SelfTestFoundations.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

@@ -484,6 +484,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
     settings.bpm = 98.0;
     settings.keyRoot = 9;
     settings.minor = true;
+    settings.vocalTemplate = true;      // le modèle « Production vocale », demandé (un projet neuf est vide par défaut)
 
     report->check (createSession (settings, outDir), "Création d'une session voix"_fr);
     auto file = outDir.getChildFile ("Session test").getChildFile ("Session test.docart");
@@ -2224,6 +2225,12 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                       [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // Phase 2A : projet neuf vide, hauteur des pistes, prises en boucle
+    if (wantGroup ("Fondations"))
+        SelfTestKit::addFoundationTests (*this, steps->list,
+                                         [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                         [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {
@@ -2283,6 +2290,7 @@ void MainComponent::runDeviceTest (const juce::File& outDir, std::function<void 
     VocalSession::Settings settings;
     settings.name = "Session carte son";
     settings.bpm = 120.0;
+    settings.vocalTemplate = true;
     report->check (createSession (settings, outDir), "Nouvelle session"_fr);
 
     if (edit == nullptr)
@@ -2563,6 +2571,7 @@ void MainComponent::runDiagnosticTest (const juce::File& outDir, std::function<v
     outDir.deleteRecursively();
     VocalSession::Settings settings;
     settings.name = "Ma session";
+    settings.vocalTemplate = true;
 
     if (! createSession (settings, outDir))
     {

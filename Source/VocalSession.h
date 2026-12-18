@@ -51,9 +51,14 @@ namespace VocalSession
         double bpm = 98.0;
         int keyRoot = 9;        // 0 = Do, 1 = Do#... 9 = La
         bool minor = true;
+
+        /** Faux (par défaut) : le projet est créé totalement vide, sans aucune piste, groupe, retour d'effet ni envoi.
+            Vrai : seulement si on le demande, le modèle « Production vocale » (Beat, Lead, Double, Backs, Chœurs,
+            Ad-libs, Reverb, Delay, Bus Voix, déjà branchés). */
+        bool vocalTemplate = false;
     };
 
-    /** Remplace les pistes du projet par la session voix complète. */
+    /** Remplace les pistes du projet par la session voix complète (modèle « Production vocale », sur demande). */
     void createTemplate (te::Edit&, const Settings&);
 
     /** Toutes les pistes du projet, dans l'ordre. */

@@ -82,10 +82,71 @@ public:
         int numAutoLanes = 0;   // couloirs d'automation affichés dessous (volume, panoramique, effets...)
     };
 
-    /** Les retours d'effets et le Bus Voix n'ont pas de clips : ils prennent moins de place. */
-    int getMainHeightFor (te::AudioTrack& t) const
+    //==============================================================================
+    // Hauteur de chaque piste (cahier des charges §7.6)
+    /** Les tailles toutes prêtes du menu « Hauteur de la piste ». */
+    enum class HeightPreset { small, medium, large };
+
+    static constexpr int minTrackHeight = 28, maxTrackHeight = 320;
+
+    /** La hauteur choisie pour la piste, gardée dans la session (propriété `docartHeight` de la piste) ; 0 = taille par défaut. */
+    static int getStoredHeight (const te::Track& t)
+    {
+        return (int) t.state.getProperty (heightID, 0);
+    }
+
+    /** Les retours d'effets et le Bus Voix n'ont pas de clips : par défaut, ils prennent moins de place. */
+    int getDefaultHeightFor (te::AudioTrack& t) const
     {
         return VocalSession::isReturnOrBus (VocalSession::getRole (t)) ? compactHeight : trackHeight;
+    }
+
+    int getMainHeightFor (te::AudioTrack& t) const
+    {
+        const int stored = getStoredHeight (t);
+        return stored > 0 ? juce::jlimit (minTrackHeight, maxTrackHeight, stored) : getDefaultHeightFor (t);
+    }
+
+    /** La hauteur d'une taille toute prête : petite, moyenne (la taille par défaut), grande. */
+    int getPresetHeight (te::AudioTrack& t, HeightPreset preset) const
+    {
+        const bool compactTrack = VocalSession::isReturnOrBus (VocalSession::getRole (t));
+
+        switch (preset)
+        {
+            case HeightPreset::small:   return compactTrack ? 28 : 44;
+            case HeightPreset::large:   return compactTrack ? 64 : 140;
+            case HeightPreset::medium:
+            default:                    return getDefaultHeightFor (t);
+        }
+    }
+
+    /** Change la hauteur de la piste (glisser le bord bas de l'en-tête, ou menu). Gardée dans la session,
+        sans passer par l'historique d'annulation (comme dans Cubase, la hauteur n'est pas une modification du morceau). */
+    void setTrackHeight (te::AudioTrack& t, int height)
+    {
+        height = juce::jlimit (minTrackHeight, maxTrackHeight, height);
+
+        if (getStoredHeight (t) == height)
+            return;
+
+        t.state.setProperty (heightID, height, nullptr);
+        t.edit.markAsChanged();     // la session est à enregistrer (sauvegarde automatique comprise)
+        notify();
+    }
+
+    void setTrackHeight (te::AudioTrack& t, HeightPreset preset)     { setTrackHeight (t, getPresetHeight (t, preset)); }
+
+    /** La taille toute prête qui correspond à la hauteur actuelle de la piste (pour cocher le menu), s'il y en a une. */
+    std::optional<HeightPreset> getCurrentPreset (te::AudioTrack& t) const
+    {
+        const int h = getMainHeightFor (t);
+
+        for (auto p : { HeightPreset::small, HeightPreset::medium, HeightPreset::large })
+            if (getPresetHeight (t, p) == h)
+                return p;
+
+        return {};
     }
 
     /** Nombre de couloirs de prises affichés sous la piste (les couloirs masqués ne sont pas comptés). */
@@ -144,7 +205,7 @@ public:
                 r.autoTop = getAutoTopFor (*t);
                 r.numAutoLanes = getNumAutoLanesShown (*t);
                 r.height = r.autoTop + r.numAutoLanes * autoLaneHeight;
-                r.compact = r.mainHeight == compactHeight;
+                r.compact = VocalSession::isReturnOrBus (VocalSession::getRole (*t));   // pas de clips (quelle que soit sa hauteur)
             }
             else
             {
@@ -308,5 +369,6 @@ public:
     static constexpr int headerWidth = 276;
 
 private:
+    static inline const juce::Identifier heightID { "docartHeight" };
     juce::ListenerList<Listener> listeners;
 };

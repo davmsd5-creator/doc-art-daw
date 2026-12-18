@@ -1045,6 +1045,53 @@ int TrackHeader::getMainHeight() const
     return viewState.getMainHeightFor (track);
 }
 
+int TrackHeader::getRow1Y() const
+{
+    return juce::jlimit (3, 7, (getMainHeight() - 22) / 2);
+}
+
+bool TrackHeader::showsSecondRow() const     { return getMainHeight() >= 56; }
+bool TrackHeader::showsInputRow() const      { return getMainHeight() >= 74; }
+
+bool TrackHeader::isOnHeightEdge (juce::Point<int> p) const
+{
+    const int mainH = getMainHeight();
+    return p.y >= mainH - 5 && p.y < mainH + 1 && p.y < getHeight();
+}
+
+void TrackHeader::addHeightMenu (juce::PopupMenu& m)
+{
+    using Preset = EditViewState::HeightPreset;
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> t (&track);
+    auto* vs = &viewState;
+    auto sp = juce::Component::SafePointer<TrackHeader> (this);
+    const auto current = viewState.getCurrentPreset (track);
+    const std::pair<Preset, juce::String> presets[] = { { Preset::small, "Petite" }, { Preset::medium, "Moyenne" }, { Preset::large, "Grande" } };
+
+    juce::PopupMenu heights;
+
+    for (auto& p : presets)
+        heights.addItem (p.second, true, current == p.first, [sp, t, vs, preset = p.first]
+        {
+            if (sp != nullptr)
+                vs->setTrackHeight (*t, preset);
+        });
+
+    heights.addSeparator();
+
+    for (auto& p : presets)
+        heights.addItem ("Toutes les pistes : "_fr + p.second.toLowerCase(), [sp, vs, preset = p.first]
+        {
+            if (sp == nullptr)
+                return;
+
+            for (auto at : te::getAudioTracks (vs->edit))
+                vs->setTrackHeight (*at, preset);
+        });
+
+    m.addSubMenu ("Hauteur de la piste (ou glisser son bord bas)", heights);
+}
+
 void TrackHeader::paint (juce::Graphics& g)
 {
     paintAutomationLanes (g);
@@ -1164,21 +1211,26 @@ void TrackHeader::paint (juce::Graphics& g)
     }
 
     const int buttonsWidth = canRecord() ? 132 : 80;
-    auto row1 = juce::Rectangle<int> (14, 7, getWidth() - 14 - buttonsWidth - 14, 22);
+    auto row1 = juce::Rectangle<int> (14, getRow1Y(), getWidth() - 14 - buttonsWidth - 14, 22);
     g.setColour (Theme::text);
     g.setFont (Theme::font (15.0f, true));
     g.drawText (track.getName(), row1, juce::Justification::centredLeft, true);
 
     auto row2 = juce::Rectangle<int> (14, 33, getWidth() - 28, 18);
-    row2.removeFromLeft (drawBadge (row2) + 8);
 
-    // Où part le son, et piste mono ou stéréo
+    // Piste basse : seulement le nom et les boutons
+    if (showsSecondRow())
     {
-        g.setColour (Theme::textFaint);
-        g.setFont (Theme::font (11.5f));
-        const auto config = canRecord() ? (EditHelpers::isStereoTrack (track) ? "stéréo  "_fr : juce::String ("mono  "))
-                                        : juce::String();
-        g.drawText (config + juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, row2, juce::Justification::centredLeft, true);
+        row2.removeFromLeft (drawBadge (row2) + 8);
+
+        // Où part le son, et piste mono ou stéréo
+        {
+            g.setColour (Theme::textFaint);
+            g.setFont (Theme::font (11.5f));
+            const auto config = canRecord() ? (EditHelpers::isStereoTrack (track) ? "stéréo  "_fr : juce::String ("mono  "))
+                                            : juce::String();
+            g.drawText (config + juce::String::fromUTF8 ("\xe2\x86\x92 ") + lastOutput, row2, juce::Justification::centredLeft, true);
+        }
     }
 
     // Vumètre d'entrée (actif quand la piste est armée ou en écoute)
@@ -1228,7 +1280,7 @@ void TrackHeader::resized()
         return;
     }
 
-    auto r = juce::Rectangle<int> (0, 7, getWidth() - 12, 22);
+    auto r = juce::Rectangle<int> (0, getRow1Y(), getWidth() - 12, 22);
     soloButton.setBounds (r.removeFromRight (22));
     r.removeFromRight (4);
     muteButton.setBounds (r.removeFromRight (22));
@@ -1242,11 +1294,21 @@ void TrackHeader::resized()
         r.removeFromRight (4);
         autoButton.setBounds (r.removeFromRight (22));
 
-        auto row3 = juce::Rectangle<int> (14, getMainHeight() - 22, getWidth() - 26, 16);
-        inputButton.setBounds (row3.removeFromLeft (112));
-        row3.removeFromLeft (8);
-        meterArea = row3.withSizeKeepingCentre (row3.getWidth(), 6);
-        lanesButton.setBounds (getWidth() - 12 - 100, 33, 100, 18);
+        // Piste basse : l'entrée et le vumètre (puis le bouton des prises) se cachent, ils reviennent en l'agrandissant
+        if (showsInputRow())
+        {
+            auto row3 = juce::Rectangle<int> (14, getMainHeight() - 22, getWidth() - 26, 16);
+            inputButton.setBounds (row3.removeFromLeft (112));
+            row3.removeFromLeft (8);
+            meterArea = row3.withSizeKeepingCentre (row3.getWidth(), 6);
+        }
+        else
+        {
+            inputButton.setBounds ({});
+            meterArea = {};
+        }
+
+        lanesButton.setBounds (showsSecondRow() ? juce::Rectangle<int> (getWidth() - 12 - 100, 33, 100, 18) : juce::Rectangle<int>());
     }
     else
     {
@@ -1592,8 +1654,15 @@ void TrackHeader::mouseMove (const juce::MouseEvent& e)
 {
     // L'aide qui s'affiche dépend de l'endroit survolé
     juce::String tip = VocalSession::getRoleHint (VocalSession::getRole (track));
+    const bool onEdge = isOnHeightEdge (e.getPosition());
+    setMouseCursor (onEdge ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
 
-    if (const int k = getAutoLaneAt (e.y); k >= 0)
+    if (onEdge)
+    {
+        tip = "Glisser vers le haut ou le bas : hauteur de la piste (gardée dans la session). "
+              "Clic droit sur la piste : Petite, Moyenne, Grande."_fr;
+    }
+    else if (const int k = getAutoLaneAt (e.y); k >= 0)
     {
         if (getAutoCloseBounds (k).expanded (3).contains (e.getPosition()))
             tip = "Masquer ce couloir (la courbe reste jouée ; le A de la piste réaffiche les couloirs)."_fr;
@@ -1622,6 +1691,14 @@ void TrackHeader::mouseMove (const juce::MouseEvent& e)
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
 {
     viewState.setSelectedTrack (&track);
+
+    // Le bord bas de l'en-tête : changer la hauteur de la piste
+    if (! e.mods.isPopupMenu() && isOnHeightEdge (e.getPosition()))
+    {
+        heightDrag.active = true;
+        heightDrag.startHeight = getMainHeight();
+        return;
+    }
 
     // Couloirs d'automation : le paramètre, le mode, + et ×
     if (const int k = getAutoLaneAt (e.y); k >= 0)
@@ -1703,6 +1780,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         });
     }
 
+    addHeightMenu (m);
     addTrackMenuItems (m, viewState, track);
 
     // Les prises de la piste
@@ -1821,12 +1899,28 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
 
 void TrackHeader::mouseDrag (const juce::MouseEvent& e)
 {
+    if (heightDrag.active)
+    {
+        viewState.setTrackHeight (track, heightDrag.startHeight + e.getDistanceFromDragStartY());
+        return;
+    }
+
     if (e.mouseDownPosition.y < getMainHeight() && ! e.mods.isPopupMenu())
         dragHeader (e);
 }
 
 void TrackHeader::mouseUp (const juce::MouseEvent& e)
 {
+    if (heightDrag.active)
+    {
+        heightDrag.active = false;
+
+        if (viewState.showMessage && e.getDistanceFromDragStartY() != 0)
+            viewState.showMessage ("Hauteur de « "_fr + track.getName() + " » : " + juce::String (getMainHeight())
+                                     + " pixels (gardée dans la session). Clic droit sur la piste : Petite, Moyenne, Grande."_fr);
+        return;
+    }
+
     if (finishDrag (e))
         return;
 

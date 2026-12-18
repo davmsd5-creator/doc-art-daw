@@ -676,12 +676,27 @@ bool MainComponent::createSession (const VocalSession::Settings& settings, juce:
         return false;
     }
 
-    VocalSession::createTemplate (*newEdit, settings);
+    // Un projet neuf est totalement vide (cahier des charges §2.5) : le modèle voix seulement si on le demande
+    if (settings.vocalTemplate)
+    {
+        VocalSession::createTemplate (*newEdit, settings);
+    }
+    else
+    {
+        for (auto t : VocalSession::getAllTracks (*newEdit))
+            newEdit->deleteTrack (t);
+
+        EditHelpers::setBpm (*newEdit, settings.bpm);
+        VocalSession::setKey (*newEdit, settings.keyRoot, settings.minor);
+    }
+
     newEdit->getUndoManager().clearUndoHistory();
     setEdit (std::move (newEdit), file);
 
     te::EditFileOperations (*edit).save (false, true, false);
-    showMessage ("Session « "_fr + getProjectName() + " » créée : glisse ton beat sur la piste Beat."_fr);
+    showMessage (settings.vocalTemplate
+                   ? "Session « "_fr + getProjectName() + " » créée avec le modèle Production vocale : glisse ton beat sur la piste Beat."_fr
+                   : "Session « "_fr + getProjectName() + " » créée, vide : ajoute tes pistes (Projet > Ajouter une piste) ou glisse un fichier audio."_fr);
     return true;
 }
 
@@ -2502,25 +2517,25 @@ void MainComponent::startRecordingNow()
 
 void MainComponent::onRecordingStopped()
 {
-    juce::Timer::callAfterDelay (700, [sp = juce::Component::SafePointer<MainComponent> (this)]
+    // L'état d'avant l'enregistrement est gardé avec cette prise : si une autre prise démarre tout de suite,
+    // chacune est rangée avec le sien (cahier des charges §9.2 : prises répétées en boucle)
+    auto snapshot = snapshotBeforeRecording;
+    snapshotBeforeRecording = {};
+
+    juce::Timer::callAfterDelay (700, [sp = juce::Component::SafePointer<MainComponent> (this), snapshot]
     {
         if (sp == nullptr || sp->edit == nullptr)
             return;
 
-        // Chaque nouvelle prise (et chaque passage d'une boucle) va dans son propre couloir ; la plus récente est jouée
-        const int withLanes = Lanes::adoptRecording (*sp->edit, sp->snapshotBeforeRecording);
-        sp->snapshotBeforeRecording = {};
-
-        // Les couloirs de prises s'ouvrent tout seuls sur les pistes qui en ont
-        if (withLanes > 0 && sp->arrangeView != nullptr)
-            for (auto t : EditHelpers::getTracks (*sp->edit))
-                if (Lanes::hasLanes (*t) && EditHelpers::isArmed (*t))
-                    sp->arrangeView->getViewState().setLanesOpen (*t, true);
+        // Chaque nouvelle prise (et chaque passage d'une boucle) va dans son propre couloir de la piste : aucune piste n'est créée.
+        // Les couloirs ne s'ouvrent pas tout seuls (ils ressemblaient à de nouvelles pistes) : bouton « couloirs » de la piste.
+        const int withLanes = Lanes::adoptRecording (*sp->edit, snapshot);
 
         // La prise est gardée tout de suite : on sauvegarde la session
         te::EditFileOperations (*sp->edit).save (false, true, false);
-        sp->showMessage (withLanes > 0 ? "Nouvelle prise dans son couloir, session sauvegardée. Dans les couloirs : clique sur un morceau "
-                                         "pour le garder, glisse pour garder un passage, S pour écouter une prise seule."_fr
+        sp->showMessage (withLanes > 0 ? "Nouvelle prise rangée dans les couloirs de prises de la piste (aucune piste créée), session sauvegardée. "
+                                         "Bouton « couloirs » de la piste pour les voir : clic sur un morceau pour le garder, "
+                                         "glisser pour garder un passage, S pour écouter une prise seule."_fr
                                        : "Prise enregistrée, session sauvegardée. Pas contente ? Cmd+Z l'efface."_fr);
         sp->updateTitle();
     });

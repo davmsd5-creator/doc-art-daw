@@ -3,7 +3,8 @@
 #include "Dialogs.h"
 
 //==============================================================================
-/** L'écran d'accueil : créer une session voix (nom, tempo, tonalité) ou rouvrir une session récente. */
+/** L'écran d'accueil : créer une session (nom, tempo, tonalité) ou rouvrir une session récente.
+    Une nouvelle session est totalement vide ; le modèle « Production vocale » seulement si on le choisit. */
 class StartScreen  : public juce::Component
 {
 public:
@@ -20,6 +21,7 @@ public:
         setupLabel (nameLabel, "NOM DE LA SESSION");
         setupLabel (tempoLabel, "TEMPO DU BEAT (BPM)");
         setupLabel (keyLabel, "TONALITÉ"_fr);
+        setupLabel (templateLabel, "MODÈLE"_fr);
 
         auto setupEditor = [this] (juce::TextEditor& e)
         {
@@ -50,6 +52,15 @@ public:
         modeBox.setSelectedId (1, juce::dontSendNotification);
         addAndMakeVisible (noteBox);
         addAndMakeVisible (modeBox);
+
+        // Projet vide par défaut : aucune piste créée. Le modèle voix seulement si on le choisit.
+        templateBox.addItem ("Projet vide (aucune piste)", emptyTemplateId);
+        templateBox.addItem ("Production vocale (9 pistes déjà branchées)"_fr, vocalTemplateId);
+        templateBox.setSelectedId (emptyTemplateId, juce::dontSendNotification);
+        templateBox.onChange = [this] { repaint(); };
+        templateBox.setTooltip ("Projet vide : tu crées toi-même tes pistes. Production vocale : Beat, Lead, Double, Backs, "
+                                "Chœurs, Ad-libs, Reverb, Delay et Bus Voix déjà branchés (tout reste modifiable)."_fr);
+        addAndMakeVisible (templateBox);
 
         createButton.setColour (juce::TextButton::buttonColourId, Theme::gold);
         createButton.setColour (juce::TextButton::textColourOffId, juce::Colours::black);
@@ -115,6 +126,10 @@ public:
         repaint();
     }
 
+    /** Le modèle choisi (pour le test automatique) : vrai = Production vocale. */
+    bool isVocalTemplateChosen() const      { return templateBox.getSelectedId() == vocalTemplateId; }
+    void setVocalTemplateChosen (bool b)    { templateBox.setSelectedId (b ? vocalTemplateId : emptyTemplateId, juce::sendNotificationSync); }
+
     void grabNameFocus()
     {
         nameEditor.grabKeyboardFocus();
@@ -164,41 +179,54 @@ public:
             g.drawText (heading, r.reduced (24, 0).withTop (r.getY() + 18).withHeight (28), juce::Justification::centredLeft, false);
         };
 
-        drawCard (newCard, "Nouvelle session voix");
+        drawCard (newCard, "Nouvelle session");
         drawCard (recentCard, "Sessions récentes"_fr);
 
-        // Les pistes qui seront créées
+        // Les pistes qui seront créées : aucune pour un projet vide
         g.setColour (Theme::textDim);
         g.setFont (Theme::captionFont());
-        g.drawText ("PISTES CRÉÉES ET DÉJÀ BRANCHÉES"_fr, chipsTitle, juce::Justification::centredLeft, false);
 
-        using R = VocalSession::Role;
-        const std::pair<juce::String, R> chips[] = { { "Beat", R::beat }, { "Lead", R::lead }, { "Double", R::doubleVoice },
-                                                     { "Backs", R::backs }, { "Chœurs"_fr, R::choirs }, { "Ad-libs", R::adlibs },
-                                                     { "Reverb", R::reverb }, { "Delay", R::delay }, { "Bus Voix", R::bus } };
-        auto area = chipsArea;
-        int x = area.getX(), y = area.getY();
-        g.setFont (Theme::font (13.0f, true));
-
-        for (auto& c : chips)
+        if (! isVocalTemplateChosen())
         {
-            const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), c.first) + 26;
+            g.drawText ("AUCUNE PISTE CRÉÉE"_fr, chipsTitle, juce::Justification::centredLeft, false);
+            g.setColour (Theme::textFaint);
+            g.setFont (Theme::font (12.5f));
+            g.drawFittedText ("Le projet s'ouvre vide : tu ajoutes, nommes et ranges toi-même tes pistes "
+                              "(Projet > Ajouter une piste), ou tu glisses un fichier audio."_fr,
+                              chipsArea, juce::Justification::topLeft, 3);
+        }
+        else
+        {
+            g.drawText ("PISTES CRÉÉES ET DÉJÀ BRANCHÉES"_fr, chipsTitle, juce::Justification::centredLeft, false);
 
-            if (x + w > area.getRight())
+            using R = VocalSession::Role;
+            const std::pair<juce::String, R> chips[] = { { "Beat", R::beat }, { "Lead", R::lead }, { "Double", R::doubleVoice },
+                                                         { "Backs", R::backs }, { "Chœurs"_fr, R::choirs }, { "Ad-libs", R::adlibs },
+                                                         { "Reverb", R::reverb }, { "Delay", R::delay }, { "Bus Voix", R::bus } };
+            auto area = chipsArea;
+            int x = area.getX(), y = area.getY();
+            g.setFont (Theme::font (13.0f, true));
+
+            for (auto& c : chips)
             {
-                x = area.getX();
-                y += 30;
-            }
+                const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), c.first) + 26;
 
-            juce::Rectangle<float> chip ((float) x, (float) y, (float) w, 24.0f);
-            auto colour = VocalSession::getRoleColour (c.second);
-            g.setColour (colour.withAlpha (0.16f));
-            g.fillRoundedRectangle (chip, 12.0f);
-            g.setColour (colour);
-            g.fillEllipse (chip.getX() + 9.0f, chip.getCentreY() - 3.5f, 7.0f, 7.0f);
-            g.setColour (Theme::text);
-            g.drawText (c.first, chip.withTrimmedLeft (20.0f).toNearestInt(), juce::Justification::centredLeft, false);
-            x += w + 8;
+                if (x + w > area.getRight())
+                {
+                    x = area.getX();
+                    y += 30;
+                }
+
+                juce::Rectangle<float> chip ((float) x, (float) y, (float) w, 24.0f);
+                auto colour = VocalSession::getRoleColour (c.second);
+                g.setColour (colour.withAlpha (0.16f));
+                g.fillRoundedRectangle (chip, 12.0f);
+                g.setColour (colour);
+                g.fillEllipse (chip.getX() + 9.0f, chip.getCentreY() - 3.5f, 7.0f, 7.0f);
+                g.setColour (Theme::text);
+                g.drawText (c.first, chip.withTrimmedLeft (20.0f).toNearestInt(), juce::Justification::centredLeft, false);
+                x += w + 8;
+            }
         }
 
         if (recents.isEmpty())
@@ -241,6 +269,9 @@ public:
         row.removeFromLeft (8);
         modeBox.setBounds (row);
 
+        c.removeFromTop (12);
+        templateLabel.setBounds (c.removeFromTop (20));
+        templateBox.setBounds (c.removeFromTop (34));
         c.removeFromTop (8);
         hint.setBounds (c.removeFromTop (36));
         c.removeFromTop (8);
@@ -317,6 +348,7 @@ private:
 
         s.keyRoot = juce::jmax (0, noteBox.getSelectedId() - 1);
         s.minor = modeBox.getSelectedId() != 2;
+        s.vocalTemplate = isVocalTemplateChosen();
 
         if (s.name.isEmpty())
             s.name = "Session";
@@ -325,9 +357,11 @@ private:
             onCreate (s);
     }
 
-    juce::Label nameLabel, tempoLabel, keyLabel, hint;
+    static constexpr int emptyTemplateId = 1, vocalTemplateId = 2;
+
+    juce::Label nameLabel, tempoLabel, keyLabel, templateLabel, hint;
     juce::TextEditor nameEditor, tempoEditor;
-    juce::ComboBox noteBox, modeBox;
+    juce::ComboBox noteBox, modeBox, templateBox;
     juce::TextButton createButton { "Créer la session"_fr }, browseButton { "Ouvrir une autre session..." },
                      backButton { "Retour à la session"_fr };
     juce::OwnedArray<RecentButton> recents;
