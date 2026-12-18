@@ -197,6 +197,17 @@ namespace Icons
         return out;
     }
 
+    /** L'inspecteur : un panneau avec sa colonne à gauche. */
+    inline juce::Path inspector()
+    {
+        juce::Path p;
+        p.addRoundedRectangle (3.5f, 4.5f, 17.0f, 15.0f, 2.0f);
+        p.startNewSubPath (9.5f, 4.5f);  p.lineTo (9.5f, 19.5f);
+        p.startNewSubPath (5.5f, 8.5f);  p.lineTo (7.5f, 8.5f);
+        p.startNewSubPath (5.5f, 11.5f); p.lineTo (7.5f, 11.5f);
+        return stroked (p, 1.6f);
+    }
+
     inline juce::Path plug()
     {
         juce::Path p;

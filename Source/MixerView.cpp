@@ -1032,13 +1032,16 @@ void ChannelStrip::paint (juce::Graphics& g)
     const bool selected = viewState.selectedTrackID == track.itemID;
     paintBackground (g, EditHelpers::getTrackColour (track), selected);
 
-    auto r = nameArea;
-    g.setColour (Theme::text);
-    g.setFont (Theme::font (12.5f, true));
-    g.drawText (track.getName(), r.removeFromTop (18), juce::Justification::centredLeft, true);
-    g.setColour (EditHelpers::getTrackColour (track));
-    g.setFont (Theme::captionFont());
-    g.drawText (VocalSession::getRoleLabel (VocalSession::getRole (track)), r, juce::Justification::centredLeft, true);
+    if (showsName)
+    {
+        auto r = nameArea;
+        g.setColour (Theme::text);
+        g.setFont (Theme::font (12.5f, true));
+        g.drawText (track.getName(), r.removeFromTop (18), juce::Justification::centredLeft, true);
+        g.setColour (EditHelpers::getTrackColour (track));
+        g.setFont (Theme::captionFont());
+        g.drawText (VocalSession::getRoleLabel (VocalSession::getRole (track)), r, juce::Justification::centredLeft, true);
+    }
 
     g.setColour (Theme::textFaint);
     g.setFont (Theme::captionFont());
@@ -1064,7 +1067,7 @@ void ChannelStrip::resized()
 {
     auto r = getLocalBounds().reduced (7, 6);
     r.removeFromTop (3);
-    nameArea = r.removeFromTop (34);
+    nameArea = r.removeFromTop (showsName ? 34 : 0);
 
     if (holdsClips())
         inputButton.setBounds (r.removeFromTop (20));

@@ -101,20 +101,48 @@ void MainComponent::resized()
 
         if (mixerView != nullptr)
             mixerView->setVisible (false);
+
+        if (inspector != nullptr)
+            inspector->setVisible (false);
     }
     else
     {
-        arrangeView->setVisible (! mixerShown);
-        arrangeView->setBounds (r);
-
         if (mixerView != nullptr)
         {
             mixerView->setVisible (mixerShown);
             mixerView->setBounds (r);
         }
+
+        // L'inspecteur, à gauche des pistes (la console a déjà toutes les tranches)
+        if (inspector != nullptr)
+        {
+            inspector->setVisible (inspectorShown && ! mixerShown);
+
+            if (inspector->isVisible())
+                inspector->setBounds (r.removeFromLeft (TrackInspector::inspectorWidth));
+        }
+
+        arrangeView->setVisible (! mixerShown);
+        arrangeView->setBounds (r);
     }
 
     transportBar.setMixerShown (mixerShown && ! startScreen.isVisible());
+    transportBar.setInspectorShown (inspector != nullptr && inspector->isVisible());
+}
+
+void MainComponent::setInspectorShown (bool shouldShow)
+{
+    inspectorShown = shouldShow;
+
+    // Gardé dans la session (sans passer par Cmd+Z) : un ancien projet sans ce réglage l'affiche
+    if (edit != nullptr)
+        edit->state.setProperty ("docartInspector", shouldShow ? 1 : 0, nullptr);
+
+    if (shouldShow && mixerShown)
+        mixerShown = false;
+
+    resized();
+    commandManager.commandStatusChanged();
 }
 
 void MainComponent::showExportDialog()
@@ -324,6 +352,7 @@ void MainComponent::closeEdit()
     selectionManager.deselectAll();
     transportBar.setEdit (nullptr);
     mixerView.reset();
+    inspector.reset();
     arrangeView.reset();
 
     uiBehaviour.currentEdit = nullptr;
@@ -380,6 +409,9 @@ void MainComponent::setEdit (std::unique_ptr<te::Edit> newEdit, const juce::File
     addAndMakeVisible (*arrangeView);
     mixerView = std::make_unique<MixerView> (arrangeView->getViewState());
     addChildComponent (*mixerView);
+    inspector = std::make_unique<TrackInspector> (arrangeView->getViewState());
+    addChildComponent (*inspector);
+    inspectorShown = (int) edit->state.getProperty ("docartInspector", 1) != 0;
     startScreen.setVisible (false);
 
     edit->getTransport().addChangeListener (this);
@@ -2749,7 +2781,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
                                     trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
-                                    waveZoomIn, waveZoomOut, waveZoomReset,
+                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2860,6 +2892,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case prepareMaster:     info.setInfo ("Préparer le master pour le streaming..."_fr, "Le morceau à -14 LUFS, crête réelle sous -1 dBTP, expliqué, puis exporté"_fr, "Projet", 0);
                                 info.setActive (working); break;
 
+        case toggleInspector:   info.setInfo ("Inspecteur", "Inspecteur de piste à gauche : les réglages de la piste choisie (Alt+I)"_fr, "Fenêtre"_fr, 0);
+                                info.addDefaultKeypress ('i', juce::ModifierKeys::altModifier); info.setActive (working);
+                                info.setTicked (working && inspectorShown && ! mixerShown); break;
         case toggleMixer:       info.setInfo ("Console", "Console : volumes, effets VST3 / AU, envois, sorties (F3)", "Fenêtre"_fr, 0);
                                 info.addDefaultKeypress (juce::KeyPress::F3Key, 0); info.setActive (working);
                                 info.setTicked (working && mixerShown); break;
@@ -3037,6 +3072,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case proposeMix:        proposeVocalMix(); break;
         case prepareMaster:     showMasterPanel(); break;
         case toggleMixer:       setMixerShown (! mixerShown); break;
+        case toggleInspector:   setInspectorShown (! (inspectorShown && ! mixerShown)); break;
 
         case playStop:
             if (transport.isPlaying())
@@ -3357,6 +3393,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 8:
         {
             auto sp = juce::Component::SafePointer<MainComponent> (this);
+            m.addCommandItem (cm, toggleInspector);
             m.addCommandItem (cm, toggleMixer);
             m.addCommandItem (cm, showHistory);
             m.addCommandItem (cm, showPresetLibrary);

@@ -126,6 +126,14 @@ public:
     juce::Button& getMuteButton()   { return muteButton; }
     juce::Button& getSoloButton()   { return soloButton; }
     juce::String getOutputText()    { return outputButton.getButtonText(); }
+    juce::Button& getArmButton()    { return armButton; }
+    juce::Button& getMonitorButton() { return monitorButton; }
+    juce::Button& getInputButton()  { return inputButton; }
+    juce::Button& getOutputButton() { return outputButton; }
+    juce::String getInputText()     { return inputButton.getButtonText(); }
+
+    /** Sans le nom en haut (dans l'inspecteur, qui l'affiche déjà). */
+    void setShowsName (bool shouldShow)     { showsName = shouldShow; resized(); repaint(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -154,6 +162,7 @@ private:
     LetterButton muteButton { "M", Theme::mute }, soloButton { "S", Theme::solo }, armButton { "R", Theme::record, juce::Colours::white };
     IconButton monitorButton { "ecoute", Icons::headphones(), Theme::monitor };
     int tick = 0;
+    bool showsName = true;
     juce::Rectangle<int> nameArea;
 };
 

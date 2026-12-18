@@ -2,6 +2,7 @@
 
 #include "ArrangeView.h"
 #include "MixerView.h"
+#include "TrackInspector.h"
 #include "Export.h"
 #include "TransportBar.h"
 #include "StartScreen.h"
@@ -54,6 +55,10 @@ public:
     MixerView* getMixerView() const                             { return mixerView.get(); }
     ExportPanel* getExportPanel() const                         { return exportPanel.getComponent(); }
     bool isMixerShown() const                                   { return mixerShown; }
+    TransportBar& getTransportBar()                             { return transportBar; }
+    bool isInspectorShown() const                               { return inspectorShown; }
+    TrackInspector* getInspector() const                        { return inspector.get(); }
+    void setInspectorShown (bool);
     te::SelectionManager& getSelectionManager()                 { return selectionManager; }
     juce::ApplicationCommandManager& getCommandManager()        { return commandManager; }
     te::Engine& getEngine()                                     { return engine; }
@@ -250,6 +255,8 @@ private:
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };   // sauvegarde automatique (V6, étape 7)
     juce::File projectFile;
     std::unique_ptr<ArrangeView> arrangeView;
+    std::unique_ptr<TrackInspector> inspector;  // l'inspecteur de piste, à gauche (Alt+I)
+    bool inspectorShown = true;
     std::unique_ptr<MixerView> mixerView;      // la console (F3)
     bool mixerShown = false;
     void setMixerShown (bool);

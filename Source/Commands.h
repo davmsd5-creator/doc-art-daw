@@ -112,6 +112,9 @@ namespace CommandIDs
         // Correction B : le zoom vertical des formes d'onde
         waveZoomIn,
         waveZoomOut,
-        waveZoomReset
+        waveZoomReset,
+
+        // L'inspecteur de piste (Alt+I)
+        toggleInspector
     };
 }

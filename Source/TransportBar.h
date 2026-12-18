@@ -82,6 +82,7 @@ public:
         setup (keyBox, CommandIDs::setKey, "Changer la tonalité du morceau"_fr);
         setup (importButton, CommandIDs::importBeat, "Importer le beat (Cmd+I)");
         setup (setupButton, CommandIDs::studioSetup, "Carte son et entrées"_fr);
+        setup (inspectorButton, CommandIDs::toggleInspector, "Inspecteur de piste (Alt+I) : les réglages de la piste choisie, à gauche"_fr);
         setup (mixerButton, CommandIDs::toggleMixer, "Console (F3) : volumes, effets VST3 / AU, envois, sorties"_fr);
         setup (exportButton, CommandIDs::exportAudio, "Exporter le mix et les pistes en WAV (Cmd+E)");
         setup (saveButton, CommandIDs::saveSession, "Enregistrer la session (Cmd+S)");
@@ -104,6 +105,10 @@ public:
 
     /** Le bouton de la console est allumé quand la console est affichée. */
     void setMixerShown (bool shown)     { mixerButton.setToggleState (shown, juce::dontSendNotification); }
+
+    /** Le bouton de l'inspecteur est allumé quand l'inspecteur est affiché. */
+    void setInspectorShown (bool shown) { inspectorButton.setToggleState (shown, juce::dontSendNotification); }
+    juce::Button& getInspectorButton()  { return inspectorButton; }
 
     /** Le moteur, pour l'indicateur de charge et de décrochages (étape 9). */
     void setEngine (te::Engine* e)      { engine = e; updateCpu (true); }
@@ -182,6 +187,8 @@ public:
         setupButton.setBounds (r.removeFromRight (44));
         r.removeFromRight (6);
         mixerButton.setBounds (r.removeFromRight (44));
+        r.removeFromRight (6);
+        inspectorButton.setBounds (r.removeFromRight (44));
         r.removeFromRight (6);
         exportButton.setBounds (r.removeFromRight (44));
         r.removeFromRight (10);
@@ -331,7 +338,7 @@ private:
                metronomeButton { "metronome", Icons::metronome() }, loopButton { "boucle", Icons::loop() },
                importButton { "importer", Icons::importAudio() }, setupButton { "carteSon", Icons::gear() },
                saveButton { "sauver", Icons::save() }, homeButton { "accueil", Icons::folder() },
-               mixerButton { "console", Icons::mixer() }, exportButton { "exporter", Icons::exportAudio() };
+               mixerButton { "console", Icons::mixer() }, inspectorButton { "inspecteur", Icons::inspector() }, exportButton { "exporter", Icons::exportAudio() };
     ValueBox tempoBox { "TEMPO" }, signatureBox { "MESURE" }, keyBox { "TONALITÉ"_fr }, countInBox { "DÉCOMPTE"_fr },
              cpuBox { "PROCESSEUR" };
 

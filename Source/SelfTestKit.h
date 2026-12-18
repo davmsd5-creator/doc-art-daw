@@ -96,6 +96,9 @@ namespace SelfTestKit
     /** Correction B : menus, formes d'onde, export MP3 et départs des pistes, écoute en direct dans « Accorder ». */
     void addCorrectionBTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Phase inspecteur : l'inspecteur de piste à gauche (suit la piste choisie, réglages réels, afficher / masquer). */
+    void addInspectorTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {
