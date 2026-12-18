@@ -451,6 +451,16 @@ private:
         int point = -1;
         bool active = false, moved = false, created = false;
         double minTime = 0.0, maxTime = 1.0e9;
+
+        // Alt+glisser : dessin à main levée (comme le crayon de Logic)
+        bool draw = false;
+        double lastDrawTime = 0.0;
+        float lastDrawX = 0.0f;
+        int drawnPoints = 0;
+
+        // Maj+glisser : réglage fin de la valeur (dix fois plus précis, le temps ne bouge pas, comme Cubase)
+        double startTime = 0.0;
+        float startNorm = 0.0f, startY = 0.0f;
         std::unique_ptr<te::Edit::UndoTransactionInhibitor> inhibitor;
     };
 

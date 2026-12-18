@@ -69,6 +69,47 @@ namespace Automation
     void prepareEdit (te::Edit&);
 
     //==============================================================================
+    // Automation complète : envois, coupure par courbe / par piste, effacer, copier, dessiner
+
+    /** Le niveau d'un envoi (vers une piste d'effet). */
+    bool isSendLevel (te::AutomatableParameter&);
+
+    /** Volume ou envoi : la valeur est une position de fader, montrée en dB. */
+    bool isFaderLevel (te::AutomatableParameter&);
+
+    /** Une courbe coupée ne pilote plus son réglage, mais ses points restent (une action à annuler). */
+    bool isCurveOn (te::AutomatableParameter&);
+    void setCurveOn (te::AutomatableParameter&, bool);
+
+    /** L'automation de toute la piste allumée ou coupée, sans perdre les courbes ni le choix fait pour chacune.
+        Une action à annuler (le choix est gardé dans la session). */
+    bool isTrackOn (te::AudioTrack&);
+    void setTrackOn (te::AudioTrack&, bool);
+
+    /** Les réglages de la piste qui ont une courbe (avec des points). */
+    juce::Array<te::AutomatableParameter*> getAutomated (te::AudioTrack&);
+    int countPoints (te::AudioTrack&);
+
+    /** Efface toutes les courbes de la piste ; renvoie le nombre de points effacés (dans la transaction en cours). */
+    int clearTrack (te::AudioTrack&);
+
+    /** Le même réglage sur une autre piste : volume, panoramique, envoi vers le même bus,
+        réglage du même effet (même type, dans le même ordre). nullptr s'il n'existe pas. */
+    te::AutomatableParameter* findMatching (te::AudioTrack& destination, te::AutomatableParameter&);
+
+    struct CopyResult
+    {
+        int curves = 0, points = 0;
+        juce::StringArray missing;      // réglages qui n'existent pas sur la piste d'arrivée
+    };
+
+    /** Copie les courbes de `from` vers `to` (elles remplacent celles de `to` pour ces réglages). */
+    CopyResult copyTrack (te::AudioTrack& from, te::AudioTrack& to);
+
+    /** Dessin à main levée : les points entre `fromSeconds` et `toSeconds` sont remplacés par un point au bout. */
+    int drawTo (te::AutomatableParameter&, double fromSeconds, double toSeconds, float value);
+
+    //==============================================================================
     /** Le retour à la courbe d'avant, comme dans les studios pro.
         Le moteur écrit l'automation (Touch, Latch, Écriture) mais, quand on lâche le réglage (ou à l'arrêt en Latch),
         il garde la dernière valeur jusqu'au point suivant. Ici, on remet la courbe telle qu'elle était juste après

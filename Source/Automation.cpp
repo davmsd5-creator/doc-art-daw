@@ -1,6 +1,8 @@
 #include "Automation.h"
 #include "EditHelpers.h"
 #include "Mixer.h"
+#include "Tracks.h"
+#include "VocalSession.h"
 
 namespace Automation
 {
@@ -9,6 +11,8 @@ namespace
 {
     const juce::Identifier lanesProperty ("docartAutomationLanes");
     const juce::Identifier shownProperty ("docartAutomationShown");
+    const juce::Identifier trackOffProperty ("docartAutomationOff");          // l'automation de la piste est coupée
+    const juce::Identifier offBeforeProperty ("docartAutomationOffBefore");   // les courbes déjà coupées avant
 
     juce::StringArray getKeys (te::AudioTrack& t)
     {
@@ -48,21 +52,18 @@ bool hasAnyAutomation (te::AudioTrack& t)
 
 juce::String formatValue (te::AutomatableParameter& p, float value)
 {
-    if (dynamic_cast<te::VolumeAndPanPlugin*> (p.getPlugin()) != nullptr)
+    if (isFaderLevel (p))
     {
-        if (p.paramID == "volume")
-        {
-            const float db = Mixer::faderPositionToDb (value);
+        const float db = Mixer::faderPositionToDb (value);
 
-            if (db <= -99.0f)
-                return "-inf dB";
+        if (db <= -99.0f)
+            return "-inf dB";
 
-            return (db > 0.05f ? "+" : "") + juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1).replaceCharacter ('.', ',') + " dB";
-        }
-
-        if (p.paramID == "pan")
-            return Mixer::formatPan (value);
+        return (db > 0.05f ? "+" : "") + juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1).replaceCharacter ('.', ',') + " dB";
     }
+
+    if (p.paramID == "pan" && dynamic_cast<te::VolumeAndPanPlugin*> (p.getPlugin()) != nullptr)
+        return Mixer::formatPan (value);
 
     auto text = p.valueToString (value).trim();
     const auto label = p.getLabel().trim();
@@ -70,7 +71,17 @@ juce::String formatValue (te::AutomatableParameter& p, float value)
     if (label.isNotEmpty() && ! text.endsWithIgnoreCase (label))
         text << " " << label;
 
-    return text;
+    // Les nombres à la française : virgule décimale (« 1,25 kHz »)
+    juce::String french;
+
+    for (int i = 0; i < text.length(); ++i)
+    {
+        const bool decimalPoint = text[i] == '.' && i > 0 && i + 1 < text.length()
+                                    && juce::CharacterFunctions::isDigit (text[i - 1]) && juce::CharacterFunctions::isDigit (text[i + 1]);
+        french << (decimalPoint ? juce::juce_wchar (',') : text[i]);
+    }
+
+    return french;
 }
 
 juce::String keyFor (te::AutomatableParameter& p)
@@ -160,6 +171,18 @@ juce::String getDisplayName (te::AutomatableParameter& p)
             if (p.paramID == "pan")     return "Panoramique";
         }
 
+        if (auto send = dynamic_cast<te::AuxSendPlugin*> (plugin))
+        {
+            const int bus = send->getBusNumber();
+            juce::String name = send->edit.getAuxBusName (bus);
+
+            for (auto fx : Tracks::getFxTracks (send->edit))
+                if (Tracks::getFxBus (*fx) == bus)
+                    name = fx->getName();
+
+            return "Envoi vers « "_fr + (name.isNotEmpty() ? name : juce::String (bus + 1)) + " »"_fr;
+        }
+
         return EditHelpers::getPluginDisplayName (*plugin).upToFirstOccurrenceOf (" (", false, false) + " : " + p.getParameterName();
     }
 
@@ -175,6 +198,11 @@ std::vector<std::pair<juce::String, te::AutomatableParameter*>> getCandidates (t
 
     if (auto* p = getPan (t))
         list.push_back ({ "Piste", p });
+
+    // Le niveau des envois vers les pistes d'effet
+    for (auto* plugin : t.pluginList)
+        if (auto send = dynamic_cast<te::AuxSendPlugin*> (plugin))
+            list.push_back ({ "Envois", send->gain.get() });
 
     for (auto* plugin : t.pluginList)
     {
@@ -194,8 +222,14 @@ std::vector<std::pair<juce::String, te::AutomatableParameter*>> getCandidates (t
 int addPoint (te::AutomatableParameter& p, double seconds, float value)
 {
     const auto range = p.getValueRange();
-    return p.getCurve().addPoint (te::TimePosition::fromSeconds (juce::jmax (0.0, seconds)),
-                                  juce::jlimit (range.getStart(), range.getEnd(), value), 0.0f, um (p));
+    const int index = p.getCurve().addPoint (te::TimePosition::fromSeconds (juce::jmax (0.0, seconds)),
+                                             juce::jlimit (range.getStart(), range.getEnd(), value), 0.0f, um (p));
+
+    // Une nouvelle courbe sur une piste dont l'automation est coupée : coupée elle aussi
+    if (auto* t = dynamic_cast<te::AudioTrack*> (p.getTrack()); t != nullptr && ! isTrackOn (*t) && isCurveOn (p))
+        setCurveOn (p, false);
+
+    return index;
 }
 
 int movePoint (te::AutomatableParameter& p, int index, double seconds, float value)
@@ -248,6 +282,220 @@ int findPoint (te::AutomatableParameter& p, double seconds, float normalised, do
 }
 
 //==============================================================================
+//==============================================================================
+// Automation complète
+//==============================================================================
+bool isSendLevel (te::AutomatableParameter& p)
+{
+    if (auto send = dynamic_cast<te::AuxSendPlugin*> (p.getPlugin()))
+        return &p == send->gain.get();
+
+    return false;
+}
+
+bool isFaderLevel (te::AutomatableParameter& p)
+{
+    return (p.paramID == "volume" && dynamic_cast<te::VolumeAndPanPlugin*> (p.getPlugin()) != nullptr) || isSendLevel (p);
+}
+
+bool isCurveOn (te::AutomatableParameter& p)
+{
+    return ! p.getCurve().bypass.get();
+}
+
+void setCurveOn (te::AutomatableParameter& p, bool on)
+{
+    auto& curve = p.getCurve();
+
+    // Par l'état de la courbe, pour que Cmd+Z remette le choix d'avant
+    if (curve.state.isValid())
+        curve.state.setProperty (te::IDs::bypass, ! on, um (p));
+    else
+        curve.bypass = ! on;
+}
+
+juce::Array<te::AutomatableParameter*> getAutomated (te::AudioTrack& t)
+{
+    juce::Array<te::AutomatableParameter*> list;
+
+    for (auto* p : t.getAllAutomatableParams())
+        if (p->hasAutomationPoints())
+            list.add (p);
+
+    return list;
+}
+
+int countPoints (te::AudioTrack& t)
+{
+    int n = 0;
+
+    for (auto* p : getAutomated (t))
+        n += p->getCurve().getNumPoints();
+
+    return n;
+}
+
+bool isTrackOn (te::AudioTrack& t)
+{
+    return ! (bool) t.state.getProperty (trackOffProperty, false);
+}
+
+void setTrackOn (te::AudioTrack& t, bool on)
+{
+    if (isTrackOn (t) == on)
+        return;
+
+    auto* undo = &t.edit.getUndoManager();
+    const auto automated = getAutomated (t);
+
+    if (! on)
+    {
+        // On retient les courbes déjà coupées une à une : elles le resteront quand on rallumera la piste
+        juce::StringArray offBefore;
+
+        for (auto* p : automated)
+            if (! isCurveOn (*p))
+                offBefore.add (keyFor (*p));
+
+        t.state.setProperty (offBeforeProperty, offBefore.joinIntoString ("|"), undo);
+        t.state.setProperty (trackOffProperty, true, undo);
+
+        for (auto* p : automated)
+            setCurveOn (*p, false);
+    }
+    else
+    {
+        const auto offBefore = juce::StringArray::fromTokens (t.state.getProperty (offBeforeProperty).toString(), "|", {});
+
+        for (auto* p : automated)
+            setCurveOn (*p, ! offBefore.contains (keyFor (*p)));
+
+        t.state.removeProperty (trackOffProperty, undo);
+        t.state.removeProperty (offBeforeProperty, undo);
+    }
+}
+
+int clearTrack (te::AudioTrack& t)
+{
+    int n = 0;
+
+    for (auto* p : getAutomated (t))
+    {
+        n += p->getCurve().getNumPoints();
+        clear (*p);
+    }
+
+    return n;
+}
+
+te::AutomatableParameter* findMatching (te::AudioTrack& destination, te::AutomatableParameter& p)
+{
+    auto* plugin = p.getPlugin();
+
+    if (plugin == nullptr)
+        return nullptr;
+
+    // Volume et panoramique de la piste
+    if (auto source = p.getTrack(); source != nullptr && dynamic_cast<te::VolumeAndPanPlugin*> (plugin) != nullptr)
+        if (auto* at = dynamic_cast<te::AudioTrack*> (source); at != nullptr && plugin == at->getVolumePlugin())
+            return p.paramID == "volume" ? getVolume (destination) : p.paramID == "pan" ? getPan (destination) : nullptr;
+
+    // Envoi : seulement si la piste d'arrivée envoie déjà vers le même bus
+    if (auto send = dynamic_cast<te::AuxSendPlugin*> (plugin))
+    {
+        auto other = VocalSession::getSend (destination, send->getBusNumber());
+        return other != nullptr ? other->gain.get() : nullptr;
+    }
+
+    // Le même effet : même type, dans le même ordre parmi les effets de ce type
+    auto* source = dynamic_cast<te::AudioTrack*> (p.getTrack());
+
+    if (source == nullptr)
+        return nullptr;
+
+    int nth = 0;
+
+    for (auto* q : source->pluginList)
+    {
+        if (q == plugin)
+            break;
+
+        if (q->getPluginType() == plugin->getPluginType() && q->getName() == plugin->getName())
+            ++nth;
+    }
+
+    for (auto* q : destination.pluginList)
+    {
+        if (q->getPluginType() != plugin->getPluginType() || q->getName() != plugin->getName())
+            continue;
+
+        if (nth-- > 0)
+            continue;
+
+        for (auto* candidate : q->getAutomatableParameters())
+            if (candidate->paramID == p.paramID)
+                return candidate;
+
+        return nullptr;
+    }
+
+    return nullptr;
+}
+
+CopyResult copyTrack (te::AudioTrack& from, te::AudioTrack& to)
+{
+    CopyResult r;
+
+    if (&from == &to)
+        return r;
+
+    for (auto* p : getAutomated (from))
+    {
+        auto* target = findMatching (to, *p);
+
+        if (target == nullptr)
+        {
+            r.missing.add (getDisplayName (*p));
+            continue;
+        }
+
+        auto& curve = p->getCurve();
+        clear (*target);
+
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+            target->getCurve().addPoint (curve.getPointTime (i), curve.getPointValue (i), curve.getPointCurve (i), um (*target));
+
+        setCurveOn (*target, isCurveOn (*p) && isTrackOn (to));
+        addLane (to, *target);
+        ++r.curves;
+        r.points += curve.getNumPoints();
+    }
+
+    if (r.curves > 0)
+        setShown (to, true);
+
+    return r;
+}
+
+int drawTo (te::AutomatableParameter& p, double fromSeconds, double toSeconds, float value)
+{
+    auto& curve = p.getCurve();
+    const double a = juce::jmin (fromSeconds, toSeconds), b = juce::jmax (fromSeconds, toSeconds);
+    const bool forward = toSeconds >= fromSeconds;
+
+    // Le trait passe par-dessus : les anciens points sous le trait s'en vont (le point d'où l'on vient reste)
+    for (int i = curve.getNumPoints(); --i >= 0;)
+    {
+        const double t = curve.getPointTime (i).inSeconds();
+        const bool inside = forward ? (t > a + 1.0e-6 && t <= b + 1.0e-6) : (t >= a - 1.0e-6 && t < b - 1.0e-6);
+
+        if (inside)
+            curve.removePoint (i, um (p));
+    }
+
+    return addPoint (p, toSeconds, value);
+}
+
 te::AutomationMode getMode (te::Track& t)
 {
     return t.automationMode.get();

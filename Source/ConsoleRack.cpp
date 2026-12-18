@@ -143,6 +143,10 @@ void ConsoleRack::rebuild()
 
 void ConsoleRack::refresh()
 {
+    // Pendant la lecture, une courbe d'envoi bouge la barre toute seule
+    if (sends != nullptr && viewState.edit.getTransport().isPlaying())
+        sends->repaint();
+
     auto* eq = findEq();
     eqPower.setVisible (eq != nullptr);
     eqOpen.setVisible (eq != nullptr);

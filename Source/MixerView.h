@@ -67,11 +67,13 @@ class SendList  : public juce::Component,
 {
 public:
     explicit SendList (te::AudioTrack&, std::function<void (const juce::String&)> message = {});
+    ~SendList() override    { endGesture(); }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
     int getNumRows() const;
     static constexpr int rowHeight = 18;
@@ -87,6 +89,9 @@ private:
     te::AudioTrack& track;
     std::function<void (const juce::String&)> showMessage;
     int draggingRow = -1;
+    te::AutomatableParameter::Ptr gestureParam;    // le niveau tenu (le geste écrit l'automation en Touch, Latch, Écriture)
+
+    void endGesture();
 };
 
 //==============================================================================

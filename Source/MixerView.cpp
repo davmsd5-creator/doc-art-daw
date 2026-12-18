@@ -870,12 +870,36 @@ void SendList::mouseDown (const juce::MouseEvent& e)
 
     draggingRow = row;
     setFromX (row, e.x);
+
+    // Prendre le niveau : comme le fader, ce geste écrit l'automation de l'envoi pendant la lecture (Touch, Latch, Écriture)
+    endGesture();
+
+    if (auto send = VocalSession::getSend (track, bus); send != nullptr && draggingRow >= 0)
+    {
+        gestureParam = send->gain;
+        gestureParam->parameterChangeGestureBegin();
+        setFromX (row, e.x);
+    }
 }
 
 void SendList::mouseDrag (const juce::MouseEvent& e)
 {
     if (draggingRow >= 0)
         setFromX (draggingRow, e.x);
+}
+
+void SendList::mouseUp (const juce::MouseEvent&)
+{
+    endGesture();
+    draggingRow = -1;
+}
+
+void SendList::endGesture()
+{
+    if (gestureParam != nullptr)
+        gestureParam->parameterChangeGestureEnd();
+
+    gestureParam = nullptr;
 }
 
 void SendList::mouseDoubleClick (const juce::MouseEvent& e)
@@ -1101,6 +1125,10 @@ void ChannelStrip::timerCallback()
         return;
 
     refreshState();
+
+    // Pendant la lecture, une courbe d'envoi bouge la barre toute seule
+    if (sends != nullptr && edit.getTransport().isPlaying())
+        sends->repaint();
 }
 
 void ChannelStrip::refreshState()

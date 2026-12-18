@@ -122,6 +122,7 @@ namespace CommandIDs
 
         // Routage et groupes
         groupSelectedTracks,
-        deleteUnusedTracks
+        deleteUnusedTracks,
+        toggleTrackAutomation
     };
 }

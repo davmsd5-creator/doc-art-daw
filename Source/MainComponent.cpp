@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "Routing.h"
+#include "AutomationActions.h"
 #include "AddTrackDialog.h"
 #include "Markers.h"
 #include "Shortcuts.h"
@@ -2782,7 +2783,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
                                     trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
-                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector, toggleChannelRack, groupSelectedTracks, deleteUnusedTracks,
+                                    waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector, toggleChannelRack, groupSelectedTracks, deleteUnusedTracks, toggleTrackAutomation,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2855,7 +2856,17 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                                 info.setTicked (working && (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr) != nullptr && arrangeView != nullptr
                                                   && arrangeView->getViewState().isAutomationOpen (*(arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr))); break;
         case toggleAutomationRead: info.setInfo ("Lire l'automation", "Joue les courbes d'automation de tout le projet (décoché : les réglages restent fixes)"_fr, "Projet", 0);
+                                info.addDefaultKeypress ('a', cmd | juce::ModifierKeys::shiftModifier);
                                 info.setActive (working); info.setTicked (working && Automation::isReading (*edit)); break;
+        case toggleTrackAutomation:
+        {
+            auto* t = arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr;
+            info.setInfo ("Automation de la piste allumée"_fr, "Coupe ou rallume toutes les courbes de la piste choisie, sans les effacer (Maj+A)"_fr, "Projet", 0);
+            info.addDefaultKeypress ('a', juce::ModifierKeys::shiftModifier);
+            info.setActive (working && t != nullptr);
+            info.setTicked (working && t != nullptr && Automation::isTrackOn (*t));
+            break;
+        }
         case addMarker:         info.setInfo ("Poser un repère", "Pose un repère à la tête de lecture (on le renomme d'un double-clic dans la règle)"_fr, "Transport", 0);
                                 info.addDefaultKeypress ('m', 0); info.addDefaultKeypress (juce::KeyPress::insertKey, 0); info.setActive (working); break;
         case nextMarker:        info.setInfo ("Repère suivant", "Va au repère suivant"_fr, "Transport", 0);
@@ -3064,6 +3075,10 @@ bool MainComponent::perform (const InvocationInfo& info)
                 auto& vs = arrangeView->getViewState();
                 vs.setAutomationOpen (*t, ! vs.isAutomationOpen (*t));
             }
+            break;
+        case toggleTrackAutomation:
+            if (auto* t = (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr); t != nullptr)
+                AutomationActions::toggleTrack (arrangeView->getViewState(), *t);
             break;
         case toggleAutomationRead:
             if (edit != nullptr)
@@ -3300,6 +3315,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, setKey);
             m.addSeparator();
             m.addCommandItem (cm, showAutomation);
+            m.addCommandItem (cm, toggleTrackAutomation);
             m.addCommandItem (cm, toggleAutomationRead);
 
             if (auto* t = (arrangeView != nullptr ? arrangeView->getViewState().getSelectedTrack() : nullptr))

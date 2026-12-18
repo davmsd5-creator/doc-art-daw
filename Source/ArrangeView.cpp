@@ -4,6 +4,7 @@
 #include "Markers.h"
 #include "Commands.h"
 #include "Routing.h"
+#include "AutomationActions.h"
 #include "Tuning.h"
 #include "Align.h"
 #include "Clean.h"
@@ -1763,7 +1764,7 @@ void TrackHeader::paintAutomationLanes (juce::Graphics& g)
         if (k == 0)
         {
             auto m = getAutoModeBounds (0).toFloat();
-            const auto c = reading ? getModeColour (mode) : Theme::textFaint;
+            const auto c = reading && Automation::isTrackOn (track) ? getModeColour (mode) : Theme::textFaint;
             g.setColour (c.withAlpha (0.16f));
             g.fillRoundedRectangle (m, 4.0f);
             g.setColour (c.withAlpha (0.8f));
@@ -1771,7 +1772,8 @@ void TrackHeader::paintAutomationLanes (juce::Graphics& g)
             g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ m.getX() + 10.0f, m.getCentreY() }));
             g.setColour (Theme::text.withAlpha (0.9f));
             g.setFont (Theme::font (11.5f, true));
-            g.drawText (reading ? Automation::getModeName (mode) : juce::String ("Coupée"), m.toNearestInt().withTrimmedLeft (18).withTrimmedRight (4),
+            g.drawText (! reading ? juce::String ("Coupée"_fr) : ! Automation::isTrackOn (track) ? "Piste coupée"_fr : Automation::getModeName (mode),
+                        m.toNearestInt().withTrimmedLeft (18).withTrimmedRight (4),
                         juce::Justification::centredLeft, true);
             valueArea.setLeft (getAutoModeBounds (0).getRight() + 6);
         }
@@ -1850,22 +1852,13 @@ void TrackHeader::showAutomationParamMenu (int lane, bool addNew)
         const bool bypassed = current->getCurve().bypass.get();
 
         m.addSeparator();
-        m.addItem (bypassed ? "Rejouer cette courbe" : "Couper cette courbe (sans l'effacer)", hasPoints, false, [t, key]
+        m.addItem (bypassed ? "Rallumer cette courbe (Alt+clic sur le nom)" : "Couper cette courbe, sans l'effacer (Alt+clic sur le nom)",
+                   hasPoints, false, [t, key, vs] { AutomationActions::toggleCurve (*vs, *t, key); });
+        m.addItem ("Effacer la courbe ("_fr + juce::String (current->getCurve().getNumPoints()) + " points)...", hasPoints, false, [t, key, vs]
         {
-            if (auto* param = Automation::findByKey (*t, key))
-            {
-                t->edit.getUndoManager().beginNewTransaction ("Automation");
-                param->getCurve().bypass = ! param->getCurve().bypass.get();
-            }
+            AutomationActions::askClearCurve (*vs, *t, key);
         });
-        m.addItem ("Effacer la courbe", hasPoints, false, [t, key]
-        {
-            if (auto* param = Automation::findByKey (*t, key))
-            {
-                t->edit.getUndoManager().beginNewTransaction ("Effacer la courbe : "_fr + Automation::getDisplayName (*param));
-                Automation::clear (*param);
-            }
-        });
+        m.addSubMenu ("Automation de la piste", AutomationActions::createTrackMenu (viewState, track));
         m.addItem ("Masquer ce couloir (la courbe reste jouée)"_fr, [t, vs, lane]
         {
             Automation::removeLane (*t, lane);
@@ -1898,6 +1891,8 @@ void TrackHeader::showAutomationModeMenu()
     }
 
     m.addSeparator();
+    auto* vs = &viewState;
+    m.addItem ("Automation de cette piste allumée"_fr, true, Automation::isTrackOn (track), [t, vs] { AutomationActions::toggleTrack (*vs, *t); });
     m.addItem ("Lire l'automation (tout le projet)", true, Automation::isReading (track.edit), [t]
     {
         Automation::setReading (t->edit, ! Automation::isReading (t->edit));
@@ -1991,6 +1986,16 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         else if (getAutoAddBounds (k).expanded (3).contains (e.getPosition()))
         {
             showAutomationParamMenu (k, true);
+        }
+        else if (e.mods.isAltDown() && ! e.mods.isPopupMenu())
+        {
+            // Alt+clic sur le nom : couper / rallumer cette courbe (les points restent)
+            const auto lanes = Automation::getLanes (track);
+
+            if (juce::isPositiveAndBelow (k, lanes.size()) && lanes[k]->hasAutomationPoints())
+                AutomationActions::toggleCurve (viewState, track, Automation::keyFor (*lanes[k]));
+
+            repaint();
         }
         else
         {
@@ -2163,6 +2168,8 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             modes.addItem (Automation::getModeName (mode), true, mode == current, [t, mode] { Automation::setMode (*t, mode); });
 
         m.addSubMenu ("Mode d'automation : "_fr + Automation::getModeName (current), modes);
+        m.addSubMenu (Automation::isTrackOn (track) ? "Automation de la piste" : "Automation de la piste (coupée)"_fr,
+                      AutomationActions::createTrackMenu (viewState, track));
     }
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
@@ -3202,7 +3209,7 @@ void ArrangeCanvas::paintAutomation (juce::Graphics& g, const EditViewState::Row
             {
                 g.setColour (Theme::textFaint);
                 g.setFont (Theme::font (11.5f));
-                g.drawText ("Clique sur la ligne pour poser un point d'automation : "_fr + Automation::getDisplayName (*p),
+                g.drawText ("Clique pour poser un point, Alt+glisser pour dessiner : "_fr + Automation::getDisplayName (*p),
                             area.toNearestInt().withTrimmedLeft (10), juce::Justification::centredLeft, true);
             }
 
@@ -3301,6 +3308,25 @@ bool ArrangeCanvas::automationMouseDown (const juce::MouseEvent& e)
     edit.getUndoManager().beginNewTransaction ("Automation : "_fr + Automation::getDisplayName (p));
     autoDrag.inhibitor = std::make_unique<te::Edit::UndoTransactionInhibitor> (edit);
     autoDrag.created = false;
+    autoDrag.draw = false;
+
+    // Alt+glisser : dessiner la courbe à main levée (une seule action à annuler)
+    if (e.mods.isAltDown())
+    {
+        const double time = juce::jmax (0.0, viewState.xToTime (e.position.x));
+        Automation::drawTo (p, time, time, autoYToValue (p, e.position.y, hit.area));
+        autoDrag.trackID = hit.track->itemID;
+        autoDrag.key = Automation::keyFor (p);
+        autoDrag.draw = true;
+        autoDrag.active = true;
+        autoDrag.moved = false;
+        autoDrag.point = -1;
+        autoDrag.lastDrawTime = time;
+        autoDrag.lastDrawX = e.position.x;
+        autoDrag.drawnPoints = 1;
+        repaint();
+        return true;
+    }
 
     if (index < 0)
     {
@@ -3321,6 +3347,14 @@ bool ArrangeCanvas::automationMouseDown (const juce::MouseEvent& e)
     autoDrag.moved = false;
     autoDrag.minTime = index > 0 ? curve.getPointTime (index - 1).inSeconds() : 0.0;
     autoDrag.maxTime = index < curve.getNumPoints() - 1 ? curve.getPointTime (index + 1).inSeconds() : 1.0e9;
+
+    if (index >= 0)
+    {
+        autoDrag.startTime = curve.getPointTime (index).inSeconds();
+        autoDrag.startNorm = p.valueRange.convertTo0to1 (curve.getPointValue (index));
+        autoDrag.startY = e.position.y;
+    }
+
     repaint();
     return true;
 }
@@ -3393,14 +3427,13 @@ void ArrangeCanvas::showAutomationMenu (const AutoHit& hit, int point, juce::Poi
         });
     }
 
-    m.addItem ("Effacer toute la courbe", curve.getNumPoints() > 0, false, [t, key]
+    auto* vs = &viewState;
+    m.addItem ("Effacer toute la courbe ("_fr + juce::String (curve.getNumPoints()) + " points)...", curve.getNumPoints() > 0, false, [t, key, vs]
     {
-        if (auto* param = Automation::findByKey (*t, key))
-        {
-            t->edit.getUndoManager().beginNewTransaction ("Effacer la courbe : "_fr + Automation::getDisplayName (*param));
-            Automation::clear (*param);
-        }
+        AutomationActions::askClearCurve (*vs, *t, key);
     });
+    m.addItem (Automation::isCurveOn (*hit.param) ? "Couper cette courbe, sans l'effacer" : "Rallumer cette courbe",
+               curve.getNumPoints() > 0, false, [t, key, vs] { AutomationActions::toggleCurve (*vs, *t, key); });
 
     m.addSeparator();
     juce::PopupMenu modes;
@@ -3410,6 +3443,7 @@ void ArrangeCanvas::showAutomationMenu (const AutoHit& hit, int point, juce::Poi
         modes.addItem (Automation::getModeName (mode), true, mode == current, [t, mode] { Automation::setMode (*t, mode); });
 
     m.addSubMenu ("Mode d'automation de la piste : "_fr + Automation::getModeName (current), modes);
+    m.addSubMenu ("Automation de la piste", AutomationActions::createTrackMenu (viewState, *hit.track));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
@@ -3438,6 +3472,36 @@ bool ArrangeCanvas::laneHitTest (const std::vector<EditViewState::Row>& rows, ju
 
 void ArrangeCanvas::mouseDrag (const juce::MouseEvent& e)
 {
+    if (autoDrag.active && autoDrag.draw)
+    {
+        auto* track = te::findAudioTrackForID (edit, autoDrag.trackID);
+        auto* param = track != nullptr ? Automation::findByKey (*track, autoDrag.key) : nullptr;
+        AutoHit hit;
+
+        if (param != nullptr)
+            for (auto& row : viewState.getRows())
+                if (row.track == track)
+                {
+                    const int k = Automation::getLanes (*track).indexOf (param);
+                    const float top = (float) (row.y - viewState.scrollY + row.autoTop + k * viewState.autoLaneHeight);
+                    hit = { track, param, k, { 0.0f, top, (float) getWidth(), (float) viewState.autoLaneHeight } };
+                }
+
+        // Un point tous les 6 pixels : assez pour suivre la main, pas trop pour garder la courbe légère
+        if (hit.param != nullptr && hit.lane >= 0 && std::abs (e.position.x - autoDrag.lastDrawX) >= 6.0f)
+        {
+            const double time = juce::jmax (0.0, viewState.xToTime (e.position.x));
+            Automation::drawTo (*param, autoDrag.lastDrawTime, time, autoYToValue (*param, e.position.y, hit.area));
+            autoDrag.lastDrawTime = time;
+            autoDrag.lastDrawX = e.position.x;
+            autoDrag.moved = true;
+            ++autoDrag.drawnPoints;
+            repaint();
+        }
+
+        return;
+    }
+
     if (autoDrag.active)
     {
         auto* track = te::findAudioTrackForID (edit, autoDrag.trackID);
@@ -3479,7 +3543,19 @@ void ArrangeCanvas::mouseDrag (const juce::MouseEvent& e)
             time = viewState.snap (time);
 
         const double t = juce::jlimit (autoDrag.minTime, juce::jmax (autoDrag.minTime, autoDrag.maxTime), time.inSeconds());
-        autoDrag.point = Automation::movePoint (*param, autoDrag.point, t, autoYToValue (*param, e.position.y, hit.area));
+
+        if (e.mods.isShiftDown())
+        {
+            // Réglage fin : le point garde sa place, la valeur bouge dix fois moins vite que la souris
+            const auto curveArea = getAutoCurveArea (hit.area);
+            const float norm = juce::jlimit (0.0f, 1.0f, autoDrag.startNorm - (e.position.y - autoDrag.startY) / juce::jmax (1.0f, curveArea.getHeight()) * 0.1f);
+            autoDrag.point = Automation::movePoint (*param, autoDrag.point, autoDrag.startTime, param->valueRange.convertFrom0to1 (norm));
+        }
+        else
+        {
+            autoDrag.point = Automation::movePoint (*param, autoDrag.point, t, autoYToValue (*param, e.position.y, hit.area));
+        }
+
         repaint();
         return;
     }
@@ -4333,7 +4409,12 @@ void ArrangeCanvas::mouseUp (const juce::MouseEvent& e)
 {
     if (autoDrag.active)
     {
+        if (autoDrag.draw && autoDrag.moved && viewState.showMessage)
+            viewState.showMessage ("Courbe dessinée : "_fr + juce::String (autoDrag.drawnPoints) + " points (Alt+glisser dans le couloir). "
+                                     "Cmd+Z pour annuler."_fr);
+
         autoDrag.active = false;
+        autoDrag.draw = false;
         autoDrag.inhibitor.reset();
         repaint();
         return;
