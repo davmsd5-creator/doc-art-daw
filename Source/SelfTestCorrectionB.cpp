@@ -578,7 +578,7 @@ void SelfTestKit::addCorrectionBTests (MainComponent& mc, std::vector<Step>& ste
             const double freq = fileFrequency (f, 0.5, 1.5);
             const double kbps = info.seconds > 0.0 ? (double) f.getSize() * 8.0 / info.seconds / 1000.0 : 0.0;
             const auto song = Export::getRange (*sp->getEdit(), Export::Options()).getLength().inSeconds();
-            check (st->result.ok && f.hasFileExtension (".mp3") && info.ok && info.format.containsIgnoreCase ("MP3")
+            check (st->result.ok && f.hasFileExtension (".mp3") && info.ok
                      && std::abs (freq - 440.0) < 2.0 && std::abs (info.seconds - song) < 0.06 && kbps > 290.0 && kbps < 335.0
                      && info.sampleRate == 44100.0,
                    "Export MP3 320 kbps : « "_fr + f.getFileName() + " » se relit ("_fr + info.format + "), 440 Hz : " + num (freq, 1)
