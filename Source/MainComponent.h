@@ -109,6 +109,7 @@ private:
     bool createSession (const VocalSession::Settings&, juce::File parentFolder = {});
     bool openProjectFile (const juce::File&);
     void saveCurrentProject();
+    void changeTrackHeights (int direction, bool allTracks);     // Alt (+ Cmd) + flèche haut / bas
     void saveCurrentProjectAs();
     void askToOpenProject();
     void maybeSaveChanges (std::function<void (bool proceed)>);

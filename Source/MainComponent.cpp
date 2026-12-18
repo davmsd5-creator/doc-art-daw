@@ -1758,6 +1758,41 @@ te::Track* MainComponent::getSelectedTrackItem() const
     return arrangeView != nullptr ? arrangeView->getViewState().getSelectedItem() : nullptr;
 }
 
+void MainComponent::changeTrackHeights (int direction, bool allTracks)
+{
+    if (edit == nullptr || arrangeView == nullptr)
+        return;
+
+    auto& vs = arrangeView->getViewState();
+   #if JUCE_MAC
+    const juce::String cmdName ("Cmd");
+   #else
+    const juce::String cmdName ("Ctrl");
+   #endif
+    const auto keys = (allTracks ? cmdName + "+Alt" : juce::String ("Alt")) + (direction > 0 ? "+flèche bas pour réduire"_fr : "+flèche haut pour agrandir"_fr);
+
+    if (allTracks)
+    {
+        for (auto t : te::getAudioTracks (*edit))
+            vs.stepTrackHeight (*t, direction);
+
+        showMessage ((direction > 0 ? "Toutes les pistes agrandies d'un cran"_fr : "Toutes les pistes réduites d'un cran"_fr)
+                       + " (gardé dans la session). "_fr + keys + ".");
+        return;
+    }
+
+    auto* t = vs.getSelectedTrack();
+
+    if (t == nullptr)
+    {
+        showMessage ("Choisis d'abord une piste (clic sur son nom), puis Alt + flèche haut ou bas pour sa hauteur."_fr);
+        return;
+    }
+
+    vs.stepTrackHeight (*t, direction);
+    showMessage ("Hauteur de « "_fr + t->getName() + " » : "_fr + juce::String (vs.getMainHeightFor (*t)) + " pixels (gardée dans la session). "_fr + keys + ".");
+}
+
 void MainComponent::showAddTrackDialog()
 {
     if (edit == nullptr || arrangeView == nullptr)
@@ -2639,6 +2674,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     addMarker, nextMarker, previousMarker, nudgeLeft, nudgeRight, nudgeLeftGrid, nudgeRightGrid, editShortcuts,
                                     saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
                                     zoomIn, zoomOut, zoomToFit,
+                                    trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown,
                                     studioSetup, restartAudio, deviceTest, about };
     c.addArray (ids, juce::numElementsInArray (ids));
 }
@@ -2797,11 +2833,23 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case renameTrack:       info.setInfo ("Renommer la piste...", "Renommer la piste sélectionnée"_fr, "Projet", 0);
                                 info.setActive (working && getSelectedTrackItem() != nullptr); break;
         case moveTrackUp:       info.setInfo ("Monter la piste", "Monter la piste sélectionnée d'un cran"_fr, "Projet", 0);
-                                info.addDefaultKeypress (juce::KeyPress::upKey, cmd | juce::ModifierKeys::altModifier);
+                                info.addDefaultKeypress (juce::KeyPress::upKey, cmd | shift);
                                 info.setActive (working && getSelectedTrackItem() != nullptr && Tracks::canMoveUp (*getSelectedTrackItem())); break;
         case moveTrackDown:     info.setInfo ("Descendre la piste", "Descendre la piste sélectionnée d'un cran"_fr, "Projet", 0);
-                                info.addDefaultKeypress (juce::KeyPress::downKey, cmd | juce::ModifierKeys::altModifier);
+                                info.addDefaultKeypress (juce::KeyPress::downKey, cmd | shift);
                                 info.setActive (working && getSelectedTrackItem() != nullptr && Tracks::canMoveDown (*getSelectedTrackItem())); break;
+        case trackHeightUp:     info.setInfo ("Agrandir la piste"_fr, "Hauteur de la piste sélectionnée : un cran plus haute"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::upKey, juce::ModifierKeys::altModifier);
+                                info.setActive (hasEdit && arrangeView != nullptr); break;
+        case trackHeightDown:   info.setInfo ("Réduire la piste"_fr, "Hauteur de la piste sélectionnée : un cran plus basse"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::downKey, juce::ModifierKeys::altModifier);
+                                info.setActive (hasEdit && arrangeView != nullptr); break;
+        case allTracksHeightUp: info.setInfo ("Agrandir toutes les pistes", "Hauteur de toutes les pistes : un cran plus haute"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::upKey, cmd | juce::ModifierKeys::altModifier);
+                                info.setActive (hasEdit && arrangeView != nullptr); break;
+        case allTracksHeightDown: info.setInfo ("Réduire toutes les pistes"_fr, "Hauteur de toutes les pistes : un cran plus basse"_fr, "Projet", 0);
+                                info.addDefaultKeypress (juce::KeyPress::downKey, cmd | juce::ModifierKeys::altModifier);
+                                info.setActive (hasEdit && arrangeView != nullptr); break;
 
         case zoomIn:            info.setInfo ("Zoom avant", "Zoom avant", "Affichage", 0);
                                 info.addDefaultKeypress ('h', 0); info.setActive (working); break;
@@ -2953,6 +3001,10 @@ bool MainComponent::perform (const InvocationInfo& info)
         case renameTrack:       renameSelectedTrack(); break;
         case moveTrackUp:       moveSelectedTrack (true); break;
         case moveTrackDown:     moveSelectedTrack (false); break;
+        case trackHeightUp:     changeTrackHeights (1, false); break;
+        case trackHeightDown:   changeTrackHeights (-1, false); break;
+        case allTracksHeightUp: changeTrackHeights (1, true); break;
+        case allTracksHeightDown: changeTrackHeights (-1, true); break;
 
         case zoomIn:            vs.zoom (1.5, vs.timeToX (transport.getPosition())); break;
         case zoomOut:           vs.zoom (1.0 / 1.5, vs.timeToX (transport.getPosition())); break;

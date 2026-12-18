@@ -137,6 +137,30 @@ public:
 
     void setTrackHeight (te::AudioTrack& t, HeightPreset preset)     { setTrackHeight (t, getPresetHeight (t, preset)); }
 
+    /** Les crans du clavier (Alt + flèche haut / bas) : ils passent par les tailles toutes prêtes. */
+    static int nextHeightStep (int current, int direction)
+    {
+        static constexpr int steps[] = { 28, 34, 44, 64, 76, 110, 140, 200, 260, 320 };
+
+        if (direction > 0)
+        {
+            for (int h : steps)
+                if (h > current)
+                    return h;
+
+            return maxTrackHeight;
+        }
+
+        for (int i = (int) std::size (steps); --i >= 0;)
+            if (steps[i] < current)
+                return steps[i];
+
+        return minTrackHeight;
+    }
+
+    /** Agrandir (+1) ou réduire (-1) la piste d'un cran. */
+    void stepTrackHeight (te::AudioTrack& t, int direction)     { setTrackHeight (t, nextHeightStep (getMainHeightFor (t), direction)); }
+
     /** La taille toute prête qui correspond à la hauteur actuelle de la piste (pour cocher le menu), s'il y en a une. */
     std::optional<HeightPreset> getCurrentPreset (te::AudioTrack& t) const
     {

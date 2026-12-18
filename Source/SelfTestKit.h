@@ -86,6 +86,10 @@ namespace SelfTestKit
     /** Phase 2A : projet neuf vide, hauteur des pistes, prises en boucle sans pistes automatiques. */
     void addFoundationTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Corrections après le test Mac de la phase 2A (appelé par addFoundationTests) : boucle sur la règle,
+        prises sur la piste, clic droit dans la zone vide, hauteur des pistes au clavier. */
+    void addFoundationFixTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

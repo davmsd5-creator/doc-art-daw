@@ -29,6 +29,10 @@ public:
     /** Le menu d'un repère (ou de la règle si `marker` est nullptr). */
     void showMarkerMenu (te::MarkerClip* marker, te::TimePosition at);
 
+    /** Ce qu'on attrape sur la zone de boucle de la règle : son bord gauche, son bord droit ou toute la zone (le centre). */
+    enum class LoopGrab { none, start, end, whole };
+    LoopGrab loopGrabAt (juce::Point<float>) const;
+
 private:
     void timerCallback() override;
     void viewStateChanged() override     { repaint(); }
@@ -39,6 +43,9 @@ private:
     EditViewState& viewState;
     float lastPlayheadX = -100.0f;
     bool draggingLoop = false;
+    LoopGrab loopGrab = LoopGrab::none;     // déplacer ou redimensionner la boucle existante
+    bool loopMoved = false;
+    te::TimeRange loopAtGrab;               // la boucle quand on l'a prise
     te::TimeRange lastLoopRange;
     bool lastLooping = false;
 
@@ -203,6 +210,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseDown (const juce::MouseEvent&) override;     // clic droit sous les en-têtes : créer des pistes
 
     /** Glisser-déposer d'un en-tête (position dans cette colonne). */
     void headerDragged (te::Track&, juce::Point<int>);
@@ -263,8 +271,34 @@ public:
     te::Clip* clipAt (juce::Point<float>, juce::Rectangle<float>* bounds = nullptr) const;
     ClipZone getClipZone (te::Clip&, juce::Rectangle<float> bounds, juce::Point<float>) const;
 
-    /** Le menu d'un clip (clic droit) : aussi utilisé par le test automatique. */
-    void showClipMenu (te::Clip&, double timeAtMouse);
+    /** Le menu d'un clip (clic droit) : aussi utilisé par le test automatique (`show` faux : le menu est seulement préparé). */
+    juce::PopupMenu showClipMenu (te::Clip&, double timeAtMouse, bool show = true);
+
+    //==============================================================================
+    // Les prises, directement sur la piste (sans ouvrir les couloirs)
+    struct TakeAt
+    {
+        int lane = -1, take = 0;
+        te::Clip* clip = nullptr;
+    };
+
+    /** Les prises qui passent sous ce clip joué (une par prise, dans l'ordre des couloirs). */
+    static juce::Array<TakeAt> getTakesUnder (te::AudioTrack&, te::Clip&);
+
+    /** La petite étiquette « ▾ 3 prises » d'un clip joué, quand il y a plusieurs prises à cet endroit (vide sinon). */
+    juce::Rectangle<float> getTakeBadgeBounds (te::Clip&, juce::Rectangle<float> clipBounds) const;
+
+    /** Le menu de l'étiquette des prises : choisir la prise jouée à cet endroit, ou envoyer une prise vers une nouvelle piste. */
+    void showTakeMenu (te::Clip&);
+    juce::PopupMenu getTakeMenu (te::Clip&);
+
+    /** Copie la prise de ce clip sur une nouvelle piste indépendante, juste sous la sienne (décalée de `delta` secondes).
+        La prise d'origine reste sur la piste. Une seule étape d'annulation. Renvoie la nouvelle piste. */
+    te::AudioTrack* sendTakeToNewTrack (te::Clip&, double delta = 0.0);
+
+    /** Le menu du clic droit dans la zone vide des pistes (sous la dernière piste) : créer des pistes. */
+    void showEmptyAreaMenu();
+    juce::PopupMenu getEmptyAreaMenu();
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int x, int y) override;
@@ -359,6 +393,7 @@ private:
         double delta = 0.0;         // aperçu du déplacement (secondes)
         int trackDelta = 0;         // aperçu du déplacement (pistes)
         double trimTime = 0.0;      // aperçu du nouveau bord
+        bool toNewTrack = false;    // lâché dans la zone vide sous les pistes : la prise part sur une nouvelle piste
     };
 
     ClipDrag clipDrag;

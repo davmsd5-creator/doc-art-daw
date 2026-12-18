@@ -231,6 +231,54 @@ namespace
         m.addItem (isFolder ? "Supprimer le dossier (et ce qu'il contient)" : "Supprimer la piste", [] { runCommand (CommandIDs::deleteTrack); });
     }
 
+    /** Le menu de création de pistes (clic droit dans la zone vide des pistes, sous la dernière piste ou sous les en-têtes) :
+        une piste de chaque type d'un seul clic, ou la fenêtre « Ajouter une piste » pour tout régler. */
+    juce::PopupMenu getCreateTracksMenu (EditViewState& viewState, juce::Component& target)
+    {
+        auto* vs = &viewState;
+        juce::Component::SafePointer<juce::Component> alive (&target);
+        juce::PopupMenu m;
+        m.addSectionHeader ("Créer des pistes"_fr);
+
+        for (auto type : { Tracks::NewType::audioMono, Tracks::NewType::audioStereo, Tracks::NewType::group,
+                           Tracks::NewType::fx, Tracks::NewType::folder })
+        {
+            m.addItem ("Ajouter : " + Tracks::getTypeName (type), [alive, vs, type]
+            {
+                if (alive == nullptr)
+                    return;
+
+                Tracks::NewTracks o;
+                o.type = type;
+                // À la fin de la liste : c'est là qu'on a cliqué
+                auto created = Tracks::addTracks (vs->edit, o, nullptr);
+
+                if (created.isEmpty())
+                {
+                    if (vs->showMessage)
+                        vs->showMessage ("Aucune piste ajoutée (32 pistes d'effet au plus : il n'y a plus de bus d'effet libre)."_fr);
+
+                    return;
+                }
+
+                vs->setSelectedTrack (created.getFirst());
+
+                if (vs->showMessage)
+                    vs->showMessage ("Piste « "_fr + created.getFirst()->getName() + " » ajoutée ("_fr + Tracks::getTypeName (type)
+                                       + "). " + undoKeys() + " pour annuler.");
+            });
+        }
+
+        m.addSeparator();
+        m.addItem ("Ajouter une piste... (nombre, nom, entrée, sortie) ("_fr + cmdKey ("T") + ")", [] { runCommand (CommandIDs::addTrack); });
+        return m;
+    }
+
+    void showCreateTracksMenu (EditViewState& viewState, juce::Component& target)
+    {
+        getCreateTracksMenu (viewState, target).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target).withMousePosition());
+    }
+
     /** Un petit œil (bouton « masquer le couloir »). */
     void drawEye (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour colour)
     {
@@ -345,6 +393,22 @@ namespace
         };
 
         const auto whole = take >= 0 ? "toute la "_fr + takeName : "tout le couloir"_fr;
+
+        // Comme glisser la prise sous les pistes : une nouvelle piste indépendante, la prise d'origine reste ici
+        if (take >= 0)
+            if (auto* canvas = dynamic_cast<ArrangeCanvas*> (&target))
+                if (auto* clipOfTake = [&] { for (auto c : Lanes::getClipsOnLane (track, lane))
+                                                 if (Lanes::getTakeNumber (*c) == take && ! Lanes::isCrossfadeClip (*c)) return c;
+                                             return (te::Clip*) nullptr; }())
+                {
+                    te::Clip::Ptr keep (clipOfTake);
+                    juce::Component::SafePointer<ArrangeCanvas> sc (canvas);
+                    m.addItem ("Envoyer la "_fr + takeName + " vers une nouvelle piste (ou la glisser sous les pistes)", [sc, keep]
+                    {
+                        if (sc != nullptr && keep->getParent() != nullptr)
+                            sc->sendTakeToNewTrack (*keep);
+                    });
+                }
 
         if (passage)
         {
@@ -501,14 +565,44 @@ void TimeRuler::showMarkerMenu (te::MarkerClip* marker, te::TimePosition at)
 
 void TimeRuler::mouseMove (const juce::MouseEvent& e)
 {
-    const auto tip = markerAt (e.position) != nullptr
-                       ? juce::String ("Clic : aller au repère. Glisser : le déplacer. Double-clic : le renommer. Clic droit : menu."_fr)
-                       : juce::String ("Clic : placer la tête de lecture. Glisser : dessiner une boucle. Clic droit : poser un repère (ou touche M)."_fr);
+    const bool onMarker = markerAt (e.position) != nullptr;
+    const auto grab = onMarker ? LoopGrab::none : loopGrabAt (e.position);
+    juce::String tip;
+
+    if (onMarker)
+        tip = "Clic : aller au repère. Glisser : le déplacer. Double-clic : le renommer. Clic droit : menu."_fr;
+    else if (grab == LoopGrab::whole)
+        tip = "Glisser : déplacer toute la boucle (calée sur les mesures ; Cmd : sur la grille). Clic : placer la tête de lecture."_fr;
+    else if (grab != LoopGrab::none)
+        tip = "Glisser : allonger ou raccourcir la boucle (calée sur les mesures ; Cmd : sur la grille)."_fr;
+    else
+        tip = "Clic : placer la tête de lecture. Glisser : dessiner une boucle (elle s'allume toute seule). Clic droit : poser un repère (ou touche M)."_fr;
 
     if (tip != getTooltip())
         setTooltip (tip);
 
-    setMouseCursor (markerAt (e.position) != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (onMarker ? juce::MouseCursor::DraggingHandCursor
+                  : grab == LoopGrab::whole ? juce::MouseCursor::DraggingHandCursor
+                  : grab != LoopGrab::none ? juce::MouseCursor::LeftRightResizeCursor
+                  : juce::MouseCursor::NormalCursor);
+}
+
+TimeRuler::LoopGrab TimeRuler::loopGrabAt (juce::Point<float> p) const
+{
+    auto loop = viewState.edit.getTransport().getLoopRange();
+
+    if (loop.getLength() < te::TimeDuration::fromSeconds (0.01))
+        return LoopGrab::none;
+
+    const float x1 = viewState.timeToX (loop.getStart());
+    const float x2 = viewState.timeToX (loop.getEnd());
+    const float edge = juce::jmin (6.0f, (x2 - x1) / 4.0f);
+
+    if (std::abs (p.x - x1) <= edge)  return LoopGrab::start;
+    if (std::abs (p.x - x2) <= edge)  return LoopGrab::end;
+    if (p.x > x1 && p.x < x2)         return LoopGrab::whole;
+
+    return LoopGrab::none;
 }
 
 void TimeRuler::mouseDoubleClick (const juce::MouseEvent& e)
@@ -638,6 +732,8 @@ void TimeRuler::mouseDown (const juce::MouseEvent& e)
     draggingLoop = false;
     draggedMarker = {};
     markerMoved = false;
+    loopGrab = LoopGrab::none;
+    loopMoved = false;
     auto* marker = markerAt (e.position);
 
     if (e.mods.isPopupMenu())
@@ -651,6 +747,16 @@ void TimeRuler::mouseDown (const juce::MouseEvent& e)
     {
         draggedMarker = marker->itemID;
         markerGrabOffset = e.position.x - viewState.timeToX (Markers::getTime (*marker));
+        return;
+    }
+
+    // Sur la zone de boucle : on la déplace (par son centre) ou on tire un de ses bords.
+    // Un simple clic au centre place quand même la tête de lecture (au lâcher).
+    loopGrab = loopGrabAt (e.position);
+
+    if (loopGrab != LoopGrab::none)
+    {
+        loopAtGrab = viewState.edit.getTransport().getLoopRange();
         return;
     }
 
@@ -681,6 +787,50 @@ void TimeRuler::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    // Déplacer ou redimensionner la boucle existante : calée sur les mesures (Cmd : sur la grille, plus fin)
+    if (loopGrab != LoopGrab::none)
+    {
+        if (! loopMoved && std::abs (e.getDistanceFromDragStartX()) < 4)
+            return;
+
+        loopMoved = true;
+        auto snapLoop = [this, fine = e.mods.isCommandDown()] (te::TimePosition t)
+        {
+            return fine || ! viewState.snapEnabled ? viewState.snapToGrid (t) : viewState.snapToBar (t);
+        };
+
+        const auto delta = te::TimeDuration::fromSeconds (viewState.xToTime ((float) e.x) - viewState.xToTime ((float) e.getMouseDownX()));
+        auto start = loopAtGrab.getStart(), end = loopAtGrab.getEnd();
+        const auto minLength = te::TimeDuration::fromSeconds (0.05);
+
+        if (loopGrab == LoopGrab::whole)
+        {
+            const auto length = loopAtGrab.getLength();
+            start = snapLoop (te::TimePosition::fromSeconds (juce::jmax (0.0, (loopAtGrab.getStart() + delta).inSeconds())));
+            end = start + length;
+        }
+        else if (loopGrab == LoopGrab::start)
+        {
+            start = snapLoop (te::TimePosition::fromSeconds (juce::jmax (0.0, (loopAtGrab.getStart() + delta).inSeconds())));
+
+            if (end - start < minLength)
+                start = loopAtGrab.getStart() < end - minLength ? loopAtGrab.getStart() : end - minLength;
+        }
+        else
+        {
+            end = snapLoop (loopAtGrab.getEnd() + delta);
+
+            if (end - start < minLength)
+                end = loopAtGrab.getEnd() > start + minLength ? loopAtGrab.getEnd() : start + minLength;
+        }
+
+        auto& transport = viewState.edit.getTransport();
+        transport.setLoopRange ({ start, end });
+        transport.looping = true;       // une boucle qu'on déplace est une boucle qu'on veut entendre
+        repaint();
+        return;
+    }
+
     // Glisser sur la règle : on dessine la zone de boucle (calée sur la grille)
     if (! draggingLoop && std::abs (e.getDistanceFromDragStartX()) < 6)
         return;
@@ -700,11 +850,40 @@ void TimeRuler::mouseDrag (const juce::MouseEvent& e)
     }
 
     viewState.edit.getTransport().setLoopRange ({ t1, t2 });
+    viewState.edit.getTransport().looping = true;       // la boucle dessinée s'allume tout de suite
     repaint();
 }
 
-void TimeRuler::mouseUp (const juce::MouseEvent&)
+void TimeRuler::mouseUp (const juce::MouseEvent& e)
 {
+    if (loopGrab != LoopGrab::none)
+    {
+        const auto grab = loopGrab;
+        loopGrab = LoopGrab::none;
+
+        // Un simple clic au centre de la boucle : la tête de lecture y va
+        if (! loopMoved)
+        {
+            movePlayhead ((float) e.x);
+            return;
+        }
+
+        loopMoved = false;
+        auto& transport = viewState.edit.getTransport();
+        transport.looping = true;
+
+        if (viewState.showMessage)
+        {
+            auto r = transport.getLoopRange();
+            viewState.showMessage ((grab == LoopGrab::whole ? "Boucle déplacée : "_fr : "Boucle redimensionnée : "_fr)
+                                     + EditHelpers::formatBarsBeats (viewState.edit, r.getStart()) + " à "_fr
+                                     + EditHelpers::formatBarsBeats (viewState.edit, r.getEnd())
+                                     + ", allumée. Touche L ou bouton Boucle pour l'éteindre."_fr);
+        }
+
+        return;
+    }
+
     if (draggedMarker.isValid())
     {
         // Un simple clic sur un repère : la tête de lecture y va
@@ -732,7 +911,7 @@ void TimeRuler::mouseUp (const juce::MouseEvent&)
     if (viewState.showMessage)
     {
         auto r = transport.getLoopRange();
-        viewState.showMessage ("Boucle de "_fr + EditHelpers::formatBarsBeats (viewState.edit, r.getStart()) + " à "_fr
+        viewState.showMessage ("Boucle allumée, de "_fr + EditHelpers::formatBarsBeats (viewState.edit, r.getStart()) + " à "_fr
                                  + EditHelpers::formatBarsBeats (viewState.edit, r.getEnd())
                                  + " : chaque passage enregistré donne une prise. Touche L pour allumer / éteindre la boucle."_fr);
     }
@@ -1078,6 +1257,13 @@ void TrackHeader::addHeightMenu (juce::PopupMenu& m)
         });
 
     heights.addSeparator();
+    heights.addItem ("Agrandir d'un cran (Alt + flèche haut)"_fr, [sp, t, vs] { if (sp != nullptr) vs->stepTrackHeight (*t, 1); });
+    heights.addItem ("Réduire d'un cran (Alt + flèche bas)"_fr, [sp, t, vs] { if (sp != nullptr) vs->stepTrackHeight (*t, -1); });
+    heights.addSeparator();
+    heights.addItem ("Toutes les pistes : agrandir d'un cran (" + cmdKey ("Alt + flèche haut"_fr) + ")",
+                     [sp, vs] { if (sp != nullptr) for (auto at : te::getAudioTracks (vs->edit)) vs->stepTrackHeight (*at, 1); });
+    heights.addItem ("Toutes les pistes : réduire d'un cran ("_fr + cmdKey ("Alt + flèche bas"_fr) + ")",
+                     [sp, vs] { if (sp != nullptr) for (auto at : te::getAudioTracks (vs->edit)) vs->stepTrackHeight (*at, -1); });
 
     for (auto& p : presets)
         heights.addItem ("Toutes les pistes : "_fr + p.second.toLowerCase(), [sp, vs, preset = p.first]
@@ -1089,7 +1275,7 @@ void TrackHeader::addHeightMenu (juce::PopupMenu& m)
                 vs->setTrackHeight (*at, preset);
         });
 
-    m.addSubMenu ("Hauteur de la piste (ou glisser son bord bas)", heights);
+    m.addSubMenu ("Hauteur de la piste (glisser son bord bas, ou Alt + flèches)"_fr, heights);
 }
 
 void TrackHeader::paint (juce::Graphics& g)
@@ -3230,10 +3416,20 @@ void ArrangeCanvas::mouseDrag (const juce::MouseEvent& e)
             clipDrag.delta = snapped (clipDrag.origStart + (t - clipDrag.clickTime)) - clipDrag.origStart;
             clipDrag.copy = e.mods.isAltDown();
             auto rows = viewState.getRows();
+            clipDrag.toNewTrack = false;
 
             if (auto row = rowAt (rows, e.position.y))
+            {
                 if (row->track != nullptr && Tracks::canHoldClips (*row->track))
                     clipDrag.trackDelta = ClipEdit::trackDeltaBetween (edit, ClipEdit::getTrack (c), row->track);
+            }
+            else if (! rows.empty() && e.position.y >= (float) (rows.back().y + rows.back().height - viewState.scrollY)
+                      && ClipEdit::getTrack (c) != nullptr)
+            {
+                // Sous la dernière piste : la prise partira sur une nouvelle piste à elle
+                clipDrag.toNewTrack = true;
+                clipDrag.trackDelta = 0;
+            }
 
             break;
         }
@@ -3339,6 +3535,13 @@ void ArrangeCanvas::finishClipDrag (const juce::MouseEvent&)
     {
         case ClipZone::body:
         {
+            // Lâchée dans la zone vide sous les pistes : une nouvelle piste indépendante avec cette prise
+            if (d.toNewTrack)
+            {
+                sendTakeToNewTrack (c, d.delta);
+                break;
+            }
+
             if (std::abs (d.delta) < 1.0e-6 && d.trackDelta == 0)
                 break;
 
@@ -3584,6 +3787,34 @@ void ArrangeCanvas::paintEditPreview (juce::Graphics& g, const std::vector<EditV
 
     auto& c = *clipDrag.clip;
 
+    if (clipDrag.zone == ClipZone::body && clipDrag.toNewTrack && ! rows.empty())
+    {
+        const auto pos = c.getPosition();
+        const float x1 = viewState.timeToX (pos.getStart().inSeconds() + clipDrag.delta);
+        const float x2 = viewState.timeToX (pos.getEnd().inSeconds() + clipDrag.delta);
+        const float top = (float) (rows.back().y + rows.back().height - viewState.scrollY);
+        auto lane = juce::Rectangle<float> (0.0f, top, (float) getWidth(), (float) viewState.trackHeight);
+        g.setColour (Theme::gold.withAlpha (0.06f));
+        g.fillRect (lane);
+        g.setColour (Theme::gold.withAlpha (0.5f));
+        g.drawHorizontalLine ((int) top, 0.0f, (float) getWidth());
+
+        auto r = juce::Rectangle<float> (x1, top + 4.0f, juce::jmax (2.0f, x2 - x1), (float) viewState.trackHeight - 8.0f);
+        g.setColour (Theme::gold.withAlpha (0.22f));
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.drawRoundedRectangle (r, 4.0f, 1.4f);
+
+        const int take = Lanes::getTakeNumber (c);
+        g.setColour (Theme::text);
+        g.setFont (Theme::font (11.0f, true));
+        g.drawText ("Nouvelle piste : "_fr + (take > 0 ? "Prise " + juce::String (take) : c.getName())
+                      + " (l'originale reste sur sa piste)",
+                    juce::Rectangle<float> (r.getX() + 6.0f, r.getY() + 4.0f, juce::jmax (260.0f, r.getWidth()), 14.0f).toNearestInt(),
+                    juce::Justification::centredLeft, false);
+        return;
+    }
+
     if (clipDrag.zone == ClipZone::body)
     {
         auto order = ClipEdit::getClipTracksInOrder (edit);
@@ -3643,7 +3874,7 @@ void ArrangeCanvas::paintEditPreview (juce::Graphics& g, const std::vector<EditV
     }
 }
 
-void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
+juce::PopupMenu ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse, bool show)
 {
     te::Clip::Ptr clip (&clicked);
     juce::ReferenceCountedObjectPtr<te::AudioTrack> t (ClipEdit::getTrack (clicked));
@@ -3667,6 +3898,25 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
 
     juce::PopupMenu m;
     m.addSectionHeader (take > 0 ? "Prise " + juce::String (take) : clicked.getName());
+
+    // Envoyer cette prise sur une nouvelle piste (comme la glisser sous les pistes) ; choisir une autre prise ici
+    if (t != nullptr && ! Lanes::isCrossfadeClip (clicked))
+    {
+        m.addItem ("Envoyer vers une nouvelle piste (ou glisser la prise sous les pistes)", [sp, clip]
+        {
+            if (sp != nullptr && clip->getParent() != nullptr)
+                sp->sendTakeToNewTrack (*clip);
+        });
+
+        if (getTakesUnder (*t, clicked).size() > 1)
+            m.addItem ("Choisir la prise jouée ici (étiquette « prises » du clip)..."_fr, [sp, clip]
+            {
+                if (sp != nullptr && clip->getParent() != nullptr)
+                    sp->showTakeMenu (*clip);
+            });
+
+        m.addSeparator();
+    }
 
     if (t != nullptr && Lanes::hasLanes (*t))
     {
@@ -3940,7 +4190,10 @@ void ArrangeCanvas::showClipMenu (te::Clip& clicked, double timeAtMouse)
         Lanes::deleteClips (e, list);
     });
 
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    if (show)
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+
+    return m;
 }
 
 void ArrangeCanvas::mouseUp (const juce::MouseEvent& e)
@@ -4115,6 +4368,24 @@ void ArrangeCanvas::paintClip (juce::Graphics& g, te::Clip& c, juce::Rectangle<f
     // Volume du clip (s'il n'est pas à 0 dB), à droite de l'en-tête
     const float gainDb = ClipEdit::getGainDb (c);
     auto labelArea = header.reduced (6.0f, 0.0f);
+
+    // Plusieurs prises à cet endroit : l'étiquette « ▾ 3 prises » (clic : choisir la prise, l'envoyer vers une nouvelle piste)
+    if (auto badge = getTakeBadgeBounds (c, r.withTop (header.getY())); ! badge.isEmpty())
+    {
+        int count = 0;
+
+        if (auto t = dynamic_cast<te::AudioTrack*> (ClipEdit::getTrack (c)))
+            count = getTakesUnder (*t, c).size();
+
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (badge, 3.0f);
+        g.setColour (Theme::text);
+        g.setFont (Theme::font (10.5f, true));
+        g.drawText (juce::String::fromUTF8 ("\xe2\x96\xbe ") + juce::String (count) + " prises", badge.toNearestInt(), juce::Justification::centred, false);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setFont (Theme::font (11.0f, true));
+        labelArea.setRight (juce::jmin (labelArea.getRight(), badge.getX() - 4.0f));
+    }
 
     if (std::abs (gainDb) >= 0.05f && labelArea.getWidth() > 90.0f)
     {
@@ -4379,6 +4650,11 @@ void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
     if (row == nullptr)
     {
         viewState.selectionManager.deselectAll();
+
+        // Clic droit dans la zone vide sous les pistes : créer des pistes
+        if (e.mods.isPopupMenu())
+            showEmptyAreaMenu();
+
         return;
     }
 
@@ -4398,6 +4674,15 @@ void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
                     sm.selectOnly (c);
 
                 showClipMenu (*c, viewState.xToTime (e.position.x));
+                repaint();
+                return;
+            }
+
+            // L'étiquette « ▾ 3 prises » : choisir la prise jouée ici, sans ouvrir les couloirs
+            if (getTakeBadgeBounds (*c, bounds).contains (e.position))
+            {
+                sm.selectOnly (c);
+                showTakeMenu (*c);
                 repaint();
                 return;
             }
@@ -4429,8 +4714,10 @@ void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
             clipDrag.altClick = e.mods.isAltDown();
             clipDrag.trimTime = clipDrag.zone == ClipZone::trimStart ? clipDrag.origStart : clipDrag.origEnd;
 
+            // Seuls les clips qu'on voit bougent : une prise qui ne joue pas (cachée dans son couloir) ne suit jamais
             for (auto s : ClipEdit::getSelected (sm))
-                clipDrag.clips.add (s);
+                if (s == c || (! s->isMuted() && ! Lanes::isCrossfadeClip (*s)))
+                    clipDrag.clips.add (s);
 
             if (clipDrag.zone == ClipZone::fadeIn || clipDrag.zone == ClipZone::fadeOut)
                 edit.getUndoManager().beginNewTransaction ("Fondu");
@@ -4483,6 +4770,194 @@ void ArrangeCanvas::mouseDown (const juce::MouseEvent& e)
     clipDrag.lasso = ! e.mods.isPopupMenu();
     clipDrag.start = clipDrag.current = e.position;
     repaint();
+}
+
+//==============================================================================
+// Les prises, directement sur la piste
+//==============================================================================
+juce::Array<ArrangeCanvas::TakeAt> ArrangeCanvas::getTakesUnder (te::AudioTrack& t, te::Clip& c)
+{
+    juce::Array<TakeAt> takes;
+    const auto range = c.getEditTimeRange();
+
+    for (auto x : t.getClips())
+    {
+        if (Lanes::isCrossfadeClip (*x))
+            continue;
+
+        const auto overlap = x->getEditTimeRange().getIntersectionWith (range);
+
+        if (overlap.getLength() < te::TimeDuration::fromSeconds (0.001))
+            continue;
+
+        const int lane = Lanes::getLane (*x), take = Lanes::getTakeNumber (*x);
+        bool known = false;
+
+        for (auto& k : takes)
+            if (k.lane == lane && k.take == take)
+                known = true;
+
+        if (! known)
+            takes.add ({ lane, take, x });
+    }
+
+    std::sort (takes.begin(), takes.end(), [] (const TakeAt& a, const TakeAt& b) { return a.lane < b.lane; });
+    return takes;
+}
+
+juce::Rectangle<float> ArrangeCanvas::getTakeBadgeBounds (te::Clip& c, juce::Rectangle<float> r) const
+{
+    auto t = ClipEdit::getTrack (c);
+
+    if (t == nullptr || c.isMuted() || Lanes::isCrossfadeClip (c) || ! Lanes::hasLanes (*t))
+        return {};
+
+    constexpr float width = 72.0f;
+
+    if (r.getWidth() < width + 30.0f || getTakesUnder (*t, c).size() < 2)
+        return {};
+
+    const float header = juce::jmin (16.0f, r.getHeight() * 0.3f);
+    const float h = juce::jmax (12.0f, header - 2.0f);
+    return { r.getRight() - width - 3.0f, r.getY() + 1.0f, width, h };
+}
+
+void ArrangeCanvas::showTakeMenu (te::Clip& clicked)
+{
+    getTakeMenu (clicked).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
+juce::PopupMenu ArrangeCanvas::getTakeMenu (te::Clip& clicked)
+{
+    auto t = ClipEdit::getTrack (clicked);
+
+    if (t == nullptr)
+        return {};
+
+    juce::ReferenceCountedObjectPtr<te::AudioTrack> track (t);
+    juce::Component::SafePointer<ArrangeCanvas> sp (this);
+    const auto range = clicked.getEditTimeRange();
+    const int currentLane = Lanes::getLane (clicked);
+    const auto takes = getTakesUnder (*t, clicked);
+    auto nameOf = [t] (const TakeAt& k) { return k.take > 0 ? "Prise " + juce::String (k.take) : Lanes::getLaneName (*t, k.lane); };
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Prises ici ("_fr + EditHelpers::formatBarsBeats (edit, range.getStart()) + " à "_fr
+                          + EditHelpers::formatBarsBeats (edit, range.getEnd()) + ")");
+
+    juce::PopupMenu send;
+
+    for (auto& k : takes)
+    {
+        const auto name = nameOf (k);
+        const int lane = k.lane;
+
+        m.addItem (juce::PopupMenu::Item ("Jouer la "_fr + name + " ici").setTicked (lane == currentLane).setAction ([sp, track, lane, range, name]
+        {
+            if (sp == nullptr || te::findAudioTrackForID (track->edit, track->itemID) == nullptr)
+                return;
+
+            track->edit.getUndoManager().beginNewTransaction ("Choisir une prise");
+            const bool ok = Lanes::activateRange (*track, lane, range);
+            sp->viewState.selectionManager.deselectAll();
+
+            // Le clip qu'on entend maintenant à cet endroit est sélectionné : on peut le glisser tout de suite
+            for (auto c : track->getClips())
+                if (! c->isMuted() && ! Lanes::isCrossfadeClip (*c) && Lanes::getLane (*c) == lane
+                     && c->getEditTimeRange().overlaps (range))
+                    sp->viewState.selectionManager.addToSelection (c);
+
+            if (sp->viewState.showMessage)
+                sp->viewState.showMessage (ok ? "On entend la "_fr + name + " ici. Glisse-la sous les pistes pour l'avoir sur une piste à elle. "_fr
+                                                  + undoKeys() + " pour revenir."
+                                              : "La "_fr + name + " n'a pas de son à cet endroit."_fr);
+
+            sp->viewState.notify();
+        }));
+
+        te::Clip::Ptr keep (k.clip);
+        send.addItem (name, [sp, keep]
+        {
+            if (sp != nullptr && keep->getParent() != nullptr)
+                sp->sendTakeToNewTrack (*keep);
+        });
+    }
+
+    m.addSeparator();
+    m.addSubMenu ("Envoyer vers une nouvelle piste", send);
+    m.addItem (viewState.isLanesOpen (*t) ? "Cacher les couloirs de prises" : "Afficher les couloirs de prises (facultatif)",
+               [sp, track] { if (sp != nullptr) sp->viewState.setLanesOpen (*track, ! sp->viewState.isLanesOpen (*track)); });
+    return m;
+}
+
+te::AudioTrack* ArrangeCanvas::sendTakeToNewTrack (te::Clip& c, double delta)
+{
+    auto t = ClipEdit::getTrack (c);
+
+    if (t == nullptr || Lanes::isCrossfadeClip (c))
+        return nullptr;
+
+    const int lane = Lanes::getLane (c), take = Lanes::getTakeNumber (c);
+    const auto takeName = take > 0 ? "Prise " + juce::String (take) : c.getName();
+
+    // Une prise enregistrée part en entier ; un son importé (pas une prise) part seulement ce morceau-là
+    std::optional<te::TimeRange> passage;
+
+    if (take <= 0)
+        passage = c.getEditTimeRange();
+
+    edit.getUndoManager().beginNewTransaction ("Envoyer vers une nouvelle piste");
+    auto* nt = Lanes::sendToNewTrack (*t, lane, passage, false, take > 0 ? take : -1);
+
+    if (nt == nullptr)
+    {
+        if (viewState.showMessage)
+            viewState.showMessage ("Rien à envoyer à cet endroit."_fr);
+
+        return nullptr;
+    }
+
+    juce::Array<te::Clip*> sent;
+
+    for (auto x : nt->getClips())
+        if (! Lanes::isCrossfadeClip (*x))
+            sent.add (x);
+
+    if (std::abs (delta) > 1.0e-6 && ! sent.isEmpty())
+        sent = ClipEdit::move (edit, sent, te::TimeDuration::fromSeconds (delta), 0, false);
+
+    viewState.selectionManager.deselectAll();
+
+    for (auto x : sent)
+        viewState.selectionManager.addToSelection (x);
+
+    viewState.setSelectedTrack (nt);
+
+    if (viewState.showMessage)
+        viewState.showMessage ("« "_fr + takeName + " » est sur une nouvelle piste, « "_fr + nt->getName() + " », juste sous « "_fr + t->getName()
+                                 + " » : elle bouge maintenant seule. La prise d'origine reste sur « "_fr + t->getName() + " ». "_fr
+                                 + undoKeys() + " pour annuler.");
+
+    viewState.notify();
+    repaint();
+    return nt;
+}
+
+void ArrangeCanvas::showEmptyAreaMenu()
+{
+    showCreateTracksMenu (viewState, *this);
+}
+
+juce::PopupMenu ArrangeCanvas::getEmptyAreaMenu()
+{
+    return getCreateTracksMenu (viewState, *this);
+}
+
+void TrackHeadersPanel::mouseDown (const juce::MouseEvent& e)
+{
+    // Clic droit dans la colonne des en-têtes, sous la dernière piste : créer des pistes
+    if (e.mods.isPopupMenu())
+        showCreateTracksMenu (viewState, *this);
 }
 
 void ArrangeCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)

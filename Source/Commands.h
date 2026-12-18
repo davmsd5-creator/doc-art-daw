@@ -98,6 +98,12 @@ namespace CommandIDs
         saveNewVersion,
         showHistory,
         findMissingFiles,
-        gatherAudioFiles
+        gatherAudioFiles,
+
+        // Hauteur des pistes au clavier (correction après le test Mac de la phase 2A) : toujours à la fin, les numéros des autres ne bougent pas
+        trackHeightUp,
+        trackHeightDown,
+        allTracksHeightUp,
+        allTracksHeightDown
     };
 }
