@@ -10,13 +10,30 @@ const char* FxReverbPlugin::xmlTypeName = "docartReverb";
 const char* FxDelayPlugin::xmlTypeName = "docartDelay";
 const char* FxSaturationPlugin::xmlTypeName = "docartSaturation";
 const char* FxImagerPlugin::xmlTypeName = "docartImager";
+const char* FxBusCompPlugin::xmlTypeName = "docartBusComp";
+const char* FxFetPlugin::xmlTypeName = "docartFet";
+const char* FxOptoPlugin::xmlTypeName = "docartOpto";
+const char* FxLa2aPlugin::xmlTypeName = "docartLa2a";
+const char* FxAsa6aPlugin::xmlTypeName = "docartAsa6a";
+const char* FxVariMuPlugin::xmlTypeName = "docartVariMu";
+const char* FxDCompPlugin::xmlTypeName = "docartDComp";
+const char* FxSoothePlugin::xmlTypeName = "docartSoothe";
+const char* FxLProPlugin::xmlTypeName = "docartLPro";
+const char* FxLimit2Plugin::xmlTypeName = "docartLimit2";
+const char* FxMaximPlugin::xmlTypeName = "docartMaxim";
+const char* FxSoftLimitPlugin::xmlTypeName = "docartSoftLimit";
+const char* FxMv2Plugin::xmlTypeName = "docartMv2";
+const char* FxParallelPlugin::xmlTypeName = "docartParallel";
+const char* FxDevilDocPlugin::xmlTypeName = "docartDevilDoc";
 
 namespace Fx
 {
     std::vector<const Descriptor*> getAllDescriptors()
     {
-        return { &eqDescriptor(), &compDescriptor(), &gateDescriptor(), &deEsserDescriptor(), &transientDescriptor(),
-                 &limiterDescriptor(), &reverbDescriptor(), &delayDescriptor(), &saturationDescriptor(), &imagerDescriptor() };
+        // Comp Pro, puis la famille Dynamique dans l'ordre du cahier, puis les autres
+        return { &eqDescriptor(), &compDescriptor(),
+                 &busCompDescriptor(), &fetDescriptor(), &optoDescriptor(), &la2aDescriptor(), &asaDescriptor(), &variMuDescriptor(), &dCompDescriptor(), &gateDescriptor(), &deEsserDescriptor(), &sootheDescriptor(), &lproDescriptor(), &limit2Descriptor(), &maximDescriptor(), &limiterDescriptor(), &softLimitDescriptor(), &mv2Descriptor(), &parallelDescriptor(), &devilDocDescriptor(),
+                 &transientDescriptor(), &reverbDescriptor(), &delayDescriptor(), &saturationDescriptor(), &imagerDescriptor() };
     }
 
     void registerNativePlugins (te::Engine& engine)
@@ -32,5 +49,20 @@ namespace Fx
         pm.createBuiltInType<FxDelayPlugin>();
         pm.createBuiltInType<FxSaturationPlugin>();
         pm.createBuiltInType<FxImagerPlugin>();
+        pm.createBuiltInType<FxBusCompPlugin>();
+        pm.createBuiltInType<FxFetPlugin>();
+        pm.createBuiltInType<FxOptoPlugin>();
+        pm.createBuiltInType<FxLa2aPlugin>();
+        pm.createBuiltInType<FxAsa6aPlugin>();
+        pm.createBuiltInType<FxVariMuPlugin>();
+        pm.createBuiltInType<FxDCompPlugin>();
+        pm.createBuiltInType<FxSoothePlugin>();
+        pm.createBuiltInType<FxLProPlugin>();
+        pm.createBuiltInType<FxLimit2Plugin>();
+        pm.createBuiltInType<FxMaximPlugin>();
+        pm.createBuiltInType<FxSoftLimitPlugin>();
+        pm.createBuiltInType<FxMv2Plugin>();
+        pm.createBuiltInType<FxParallelPlugin>();
+        pm.createBuiltInType<FxDevilDocPlugin>();
     }
 }

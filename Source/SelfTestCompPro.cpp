@@ -934,6 +934,19 @@ void SelfTestKit::addCompProTests (MainComponent& mc, std::vector<Step>& steps, 
                     auto* w2 = findWindow();
                     const auto again = w2 != nullptr && w2->getContentComponent() != nullptr ? w2->getContentComponent()->getLocalBounds()
                                                                                              : juce::Rectangle<int>();
+
+                    // Petit écran (ex. Mac de test) : la fenêtre est réduite pour tenir dans l'écran, c'est voulu
+                    juce::Rectangle<int> screen;
+
+                    if (w2 != nullptr)
+                        if (auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (w2->getScreenBounds()))
+                            screen = display->userArea;
+
+                    const int frameW = w2 != nullptr ? w2->getWidth() - again.getWidth() + 16 : 0;
+                    const int frameH = w2 != nullptr ? w2->getHeight() - again.getHeight() + 40 : 0;
+                    const bool fits = screen.isEmpty() || (1150 + frameW <= screen.getWidth() && 760 + frameH <= screen.getHeight());
+                    const bool kept = fits ? (again.getWidth() == 1150 && again.getHeight() == 760)
+                                           : (again.getWidth() >= 900 && again.getHeight() >= 600 && again.getWidth() <= 1150 && again.getHeight() <= 760);
                     comp->windowState->closeWindowExplicitly();
 
                     check (first.getWidth() >= 900 && first.getHeight() >= 600 && resizable && onTop && snap,
@@ -942,8 +955,9 @@ void SelfTestKit::addCompProTests (MainComponent& mc, std::vector<Step>& steps, 
                     check (tooSmall.getWidth() >= 900 && tooSmall.getHeight() >= 600 && bigger.getWidth() == 1150 && bigger.getHeight() == 760 && saved,
                            "Redimensionner : 300 x 200 refusé (reste "_fr + juce::String (tooSmall.getWidth()) + " x " + juce::String (tooSmall.getHeight())
                              + "), 1150 x 760 accepté ("_fr + juce::String (bigger.getWidth()) + " x " + juce::String (bigger.getHeight()) + ") et gardé dans le projet"_fr);
-                    check (again.getWidth() == 1150 && again.getHeight() == 760,
-                           "Rouverte : Comp Pro garde sa taille ("_fr + juce::String (again.getWidth()) + " x " + juce::String (again.getHeight()) + ")");
+                    check (kept, "Rouverte : Comp Pro garde sa taille ("_fr + juce::String (again.getWidth()) + " x " + juce::String (again.getHeight())
+                                   + (fits ? juce::String (")") : ", réduite pour tenir dans l'écran "_fr + juce::String (screen.getWidth()) + " x "
+                                                                    + juce::String (screen.getHeight()) + ")"));
                     check (! bypassBounds.isEmpty() && bypassBounds.getWidth() <= 120 && bypassBounds.getHeight() <= 30,
                            "Contourner est un petit interrupteur ("_fr + juce::String (bypassBounds.getWidth()) + " x " + juce::String (bypassBounds.getHeight()) + ")");
                     next();

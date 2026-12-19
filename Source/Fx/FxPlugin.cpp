@@ -51,6 +51,7 @@ namespace
     {
         juce::Component* content = nullptr;
         int minW = 1, minH = 1, maxW = 4000, maxH = 4000;
+        double aspect = 0.0;            // > 0 : proportions fixes (fenêtre à l'échelle)
 
         void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& previous, const juce::Rectangle<int>& limits,
                           bool top, bool left, bool bottom, bool right) override
@@ -73,6 +74,28 @@ namespace
 
             setSizeLimits (minW + dw, minH + dh, maxW + dw, maxH + dh);
             juce::ComponentBoundsConstrainer::checkBounds (bounds, previous, limits, top, left, bottom, right);
+
+            if (aspect > 0.0)
+            {
+                // Proportions gardées : la hauteur suit la largeur (ou l'inverse si on ne tire que le haut / le bas)
+                const bool byHeight = (top || bottom) && ! (left || right);
+                int w = bounds.getWidth() - dw, h = bounds.getHeight() - dh;
+
+                if (byHeight)
+                    w = juce::jlimit (minW, maxW, juce::roundToInt (h * aspect));
+                else
+                    w = juce::jlimit (minW, maxW, w);
+
+                h = juce::roundToInt (w / aspect);
+                const auto oldBottom = bounds.getBottom(), oldRight = bounds.getRight();
+                bounds.setSize (w + dw, h + dh);
+
+                if (top)
+                    bounds.setY (oldBottom - bounds.getHeight());
+
+                if (left)
+                    bounds.setX (oldRight - bounds.getWidth());
+            }
         }
     };
 
@@ -106,16 +129,52 @@ namespace
                 h = juce::jlimit (minH, minH * 3, h);
             }
 
+            if (d.scalable)
+            {
+                // Même dessin à toutes les tailles : l'effet est dessiné à sa taille de base, puis agrandi
+                baseW = juce::jmax (1, editor->getWidth());
+                baseH = juce::jmax (1, editor->getHeight());
+                const double saved = (double) p.getWindowProperty ("scale");
+                const double scale = saved > 0.0 ? juce::jlimit (0.5, 2.0, saved) : 1.0;
+                constrainer.content = this;
+                constrainer.minW = juce::roundToInt (baseW * 0.5);
+                constrainer.minH = juce::roundToInt (baseH * 0.5);
+                constrainer.maxW = baseW * 2;
+                constrainer.maxH = baseH * 2;
+                constrainer.aspect = (double) baseW / (double) baseH;
+                w = juce::roundToInt (baseW * scale);
+                h = juce::roundToInt (baseH * scale);
+            }
+
             setSize (w, h);
             ready = true;
         }
 
         void resized() override
         {
+            const auto& d = plugin.getDescriptor();
+
+            if (d.scalable)
+            {
+                const double scale = baseW > 0 ? juce::jlimit (0.25, 4.0, (double) getWidth() / (double) baseW) : 1.0;
+                editor->setBounds (0, 0, baseW, baseH);
+                editor->setTransform (juce::AffineTransform::scale ((float) scale));
+
+                if (ready)
+                {
+                    const double saved = (double) plugin.getWindowProperty ("scale");
+
+                    // Seulement quand l'utilisateur change la taille : ouvrir la fenêtre ne modifie pas le projet
+                    if (std::abs (scale - (saved > 0.0 ? saved : 1.0)) > 0.004)
+                        plugin.setWindowProperty ("scale", scale);
+                }
+
+                return;
+            }
+
             editor->setBounds (getLocalBounds());
 
             // Les effets à taille fixe ne lisent ni n'écrivent aucun réglage de taille
-            const auto& d = plugin.getDescriptor();
 
             if (! ready || ! d.resizable)
                 return;
@@ -132,12 +191,13 @@ namespace
             }
         }
 
-        bool allowWindowResizing() override                                 { return plugin.getDescriptor().resizable; }
-        juce::ComponentBoundsConstrainer* getBoundsConstrainer() override  { return plugin.getDescriptor().resizable ? &constrainer : nullptr; }
+        bool allowWindowResizing() override                                 { return plugin.getDescriptor().resizable || plugin.getDescriptor().scalable; }
+        juce::ComponentBoundsConstrainer* getBoundsConstrainer() override  { return allowWindowResizing() ? &constrainer : nullptr; }
 
         NativePlugin& plugin;
         std::unique_ptr<juce::Component> editor;
         ContentConstrainer constrainer;
+        int baseW = 0, baseH = 0;
         bool ready = false;
     };
 

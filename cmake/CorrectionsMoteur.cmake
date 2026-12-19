@@ -48,6 +48,12 @@
 #       commence au début de la boucle (le moteur sautait directement dedans).
 #     - la prise commence bien au début de la boucle (pas au curseur), pour que
 #       chaque passage soit découpé au bon endroit.
+#
+#  8) Une entrée audio qui change pendant la lecture ne fait plus planter :
+#     - sur une machine sans entrée (ou quand la carte son change d'entrées), le
+#       moteur pouvait copier le son vers une voie qui n'existait plus
+#       (Windows : arrêt brutal, code -1073741819). Une voie absente est
+#       maintenant laissée muette.
 # =============================================================================
 
 # docart_corriger(<fichier> <marqueur> <correction> [<correction> ...])
@@ -607,3 +613,39 @@ set(EU_ELAN_APRES [==[
 docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/model/edit/tracktion_EditUtilities.cpp"
                 "DOCART-ENREG-AVANCE-BOUCLE"
                 EU_ELAN)
+
+# -----------------------------------------------------------------------------
+#  8) Entrée audio absente ou changée pendant la lecture (WaveInputDevice)
+# -----------------------------------------------------------------------------
+set(WI_ENTREE_AVANT [==[
+        for (const auto& ci : wi.getChannels())
+        {
+            if (juce::isPositiveAndBelow (ci.indexInDevice, numChannels))
+            {
+                auto inputIndex = channelSet.getChannelIndexForType (ci.channel);
+                juce::FloatVectorOperations::copy (inputBuffer.getWritePointer (inputIndex),
+                                                   allChannels[ci.indexInDevice], numSamples);
+            }
+]==])
+
+set(WI_ENTREE_APRES [==[
+        // DOCART-ENTREE-ABSENTE: a channel that is not (or no longer) in the buffer, or a missing
+        // device channel, is left silent instead of being written out of bounds
+        inputBuffer.clear();
+
+        for (const auto& ci : wi.getChannels())
+        {
+            if (juce::isPositiveAndBelow (ci.indexInDevice, numChannels))
+            {
+                auto inputIndex = channelSet.getChannelIndexForType (ci.channel);
+
+                if (juce::isPositiveAndBelow (inputIndex, inputBuffer.getNumChannels())
+                     && allChannels != nullptr && allChannels[ci.indexInDevice] != nullptr)
+                    juce::FloatVectorOperations::copy (inputBuffer.getWritePointer (inputIndex),
+                                                       allChannels[ci.indexInDevice], numSamples);
+            }
+]==])
+
+docart_corriger("${TRACKTION_DIR}/modules/tracktion_engine/playback/devices/tracktion_WaveInputDevice.cpp"
+                "DOCART-ENTREE-ABSENTE"
+                WI_ENTREE)

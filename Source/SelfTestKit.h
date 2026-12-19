@@ -112,6 +112,9 @@ namespace SelfTestKit
     /** Phase 6 : Comp Pro (son mesuré, moteur réel, anciens projets, menus, réglages d'usine, fenêtre). */
     void addCompProTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Phase 6, suite : la famille Dynamique (18 effets, leur son mesuré, leurs réglages, leur fenêtre). */
+    void addDynamicsTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

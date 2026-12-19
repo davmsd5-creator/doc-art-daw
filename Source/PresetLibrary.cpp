@@ -749,8 +749,12 @@ namespace
             { "docartVoix", "Voix" }, { "docartJustesse", "Justesse" },
             { "docartMaster", "Master" }, { "docartEq", "EQ" }, { "docartComp", "Comp Pro" },
             { "docartGate", "Gate" }, { "docartDeEsser", "De-Esser" }, { "docartTransient", "Transient" },
-            { "docartLimiter", "Limiteur" }, { "docartReverb", "Reverb" }, { "docartDelay", "Delay" },
-            { "docartSaturation", "Saturation" }, { "docartImager", "Stéréo"_fr }
+            { "docartLimiter", "Limiter" }, { "docartReverb", "Reverb" }, { "docartDelay", "Delay" },
+            { "docartSaturation", "Saturation" }, { "docartImager", "Stéréo"_fr },
+            { "docartBusComp", "SSL Bus" }, { "docartFet", "1176" }, { "docartOpto", "Opto" }, { "docartLa2a", "LA-2A" },
+            { "docartAsa6a", "ASA-6A" }, { "docartVariMu", "Vari-Mu" }, { "docartDComp", "D-Comp" }, { "docartSoothe", "Soothe1" },
+            { "docartLPro", "L-Pro" }, { "docartLimit2", "Limit 2" }, { "docartMaxim", "Maxim" }, { "docartSoftLimit", "SoftLimit" },
+            { "docartMv2", "MV2" }, { "docartParallel", "Parallèle Comp"_fr }, { "docartDevilDoc", "Devil Doc" }
         };
         auto it = names.find (key);
         return it != names.end() ? it->second : key;

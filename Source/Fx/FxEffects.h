@@ -19,6 +19,23 @@ namespace Fx
     const Descriptor& saturationDescriptor();
     const Descriptor& imagerDescriptor();
 
+    // La famille Dynamique (phase 6, suite)
+    const Descriptor& busCompDescriptor();
+    const Descriptor& fetDescriptor();
+    const Descriptor& optoDescriptor();
+    const Descriptor& la2aDescriptor();
+    const Descriptor& asaDescriptor();
+    const Descriptor& variMuDescriptor();
+    const Descriptor& dCompDescriptor();
+    const Descriptor& sootheDescriptor();
+    const Descriptor& lproDescriptor();
+    const Descriptor& limit2Descriptor();
+    const Descriptor& maximDescriptor();
+    const Descriptor& softLimitDescriptor();
+    const Descriptor& mv2Descriptor();
+    const Descriptor& parallelDescriptor();
+    const Descriptor& devilDocDescriptor();
+
     std::vector<const Descriptor*> getAllDescriptors();
 }
 
@@ -32,3 +49,18 @@ DOCART_NATIVE_PLUGIN (FxReverbPlugin, Fx::reverbDescriptor)
 DOCART_NATIVE_PLUGIN (FxDelayPlugin, Fx::delayDescriptor)
 DOCART_NATIVE_PLUGIN (FxSaturationPlugin, Fx::saturationDescriptor)
 DOCART_NATIVE_PLUGIN (FxImagerPlugin, Fx::imagerDescriptor)
+DOCART_NATIVE_PLUGIN (FxBusCompPlugin, Fx::busCompDescriptor)
+DOCART_NATIVE_PLUGIN (FxFetPlugin, Fx::fetDescriptor)
+DOCART_NATIVE_PLUGIN (FxOptoPlugin, Fx::optoDescriptor)
+DOCART_NATIVE_PLUGIN (FxLa2aPlugin, Fx::la2aDescriptor)
+DOCART_NATIVE_PLUGIN (FxAsa6aPlugin, Fx::asaDescriptor)
+DOCART_NATIVE_PLUGIN (FxVariMuPlugin, Fx::variMuDescriptor)
+DOCART_NATIVE_PLUGIN (FxDCompPlugin, Fx::dCompDescriptor)
+DOCART_NATIVE_PLUGIN (FxSoothePlugin, Fx::sootheDescriptor)
+DOCART_NATIVE_PLUGIN (FxLProPlugin, Fx::lproDescriptor)
+DOCART_NATIVE_PLUGIN (FxLimit2Plugin, Fx::limit2Descriptor)
+DOCART_NATIVE_PLUGIN (FxMaximPlugin, Fx::maximDescriptor)
+DOCART_NATIVE_PLUGIN (FxSoftLimitPlugin, Fx::softLimitDescriptor)
+DOCART_NATIVE_PLUGIN (FxMv2Plugin, Fx::mv2Descriptor)
+DOCART_NATIVE_PLUGIN (FxParallelPlugin, Fx::parallelDescriptor)
+DOCART_NATIVE_PLUGIN (FxDevilDocPlugin, Fx::devilDocDescriptor)

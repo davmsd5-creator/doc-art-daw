@@ -2270,6 +2270,12 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                       [report] (const juce::String& what) { report->info (what); }, outDir);
 
+    // Phase 6, suite : la famille Dynamique
+    if (wantGroup ("Dynamique"))
+        SelfTestKit::addDynamicsTests (*this, steps->list,
+                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                       [report] (const juce::String& what) { report->info (what); }, outDir);
+
     // k) rapport
     steps->list.push_back ([sp, report, outDir, onDone] (std::function<void()>)
     {

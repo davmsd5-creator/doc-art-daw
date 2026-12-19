@@ -106,6 +106,10 @@ set(DOCART_SOURCES
     Source/Fx/FxDynamics.cpp
     Source/Fx/FxCompPro.cpp
     Source/Fx/FxCompProUi.cpp
+    Source/Fx/FxRackUi.cpp
+    Source/Fx/FxCharComps.cpp
+    Source/Fx/FxLimitersPro.cpp
+    Source/Fx/FxSoothe.cpp
     Source/Fx/FxSpace.cpp
     Source/Fx/FxColour.cpp
     Source/SelfTest.cpp
@@ -136,7 +140,8 @@ set(DOCART_SOURCES
     Source/SelfTestRouting.cpp
     Source/SelfTestAutomationFull.cpp
     Source/SelfTestBrowser.cpp
-    Source/SelfTestCompPro.cpp)
+    Source/SelfTestCompPro.cpp
+    Source/SelfTestDynamics.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

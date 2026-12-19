@@ -690,18 +690,20 @@ namespace EditHelpers
         };
     }
 
-    /** Nom affiché d'un plugin : en français pour les effets intégrés. */
+    /** Nom affiché d'un plugin (inserts, console, inspecteur) : le nom seul, sans l'explication entre
+        parenthèses du menu des effets (« L-Pro », pas « L-Pro (limiteur de mastering...) »). */
     inline juce::String getPluginDisplayName (te::Plugin& p)
     {
         const auto type = p.getPluginType();
+        auto nameOnly = [] (const juce::String& s) { return s.upToFirstOccurrenceOf (" (", false, false); };
 
         for (auto& fx : getBuiltInEffects())
             if (fx.xmlType == type)
-                return fx.displayName;
+                return nameOnly (fx.displayName);
 
         for (auto& fx : getLegacyEffects())
             if (fx.xmlType == type)
-                return fx.displayName;
+                return nameOnly (fx.displayName);
 
         return p.getName();
     }
