@@ -300,12 +300,29 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
                "Groupe dans la console : sortie affichée (Voix 1 vers « Chœurs », groupe vers Master), couper ne coupe que le groupe, "
                "solo du groupe fait entendre ses pistes, volume -5 dB, panoramique, insert et envois comme une piste"_fr);
 
-        // Le vumètre du groupe bouge vraiment quand on lit le son des pistes
-        auto& transport = g->edit.getTransport();
-        transport.looping = false;
-        transport.setPosition (te::TimePosition::fromSeconds (0.5));
-        transport.play (false);
-        pumpAudio (sp->getEngine(), 0.4);
+        // Le vumètre du groupe bouge vraiment quand on lit le son des pistes.
+        // D'abord, laisser le moteur reconstruire le son avec la Reverb ajoutée (sinon la carte son
+        // simulée du test peut faire passer le son dans l'effet avant qu'il soit prêt).
+        juce::Timer::callAfterDelay (400, [sp, st, check, next, track]
+        {
+            if (sp == nullptr)
+                return;
+
+            auto* g = track (st->group);
+
+            if (g == nullptr)
+            {
+                check (false, "Routage : le groupe « Chœurs » existe encore avant la lecture"_fr);
+                next();
+                return;
+            }
+
+            auto& transport = g->edit.getTransport();
+            transport.ensureContextAllocated (true);
+            transport.looping = false;
+            transport.setPosition (te::TimePosition::fromSeconds (0.5));
+            transport.play (false);
+            pumpAudio (sp->getEngine(), 0.4);
 
         juce::Timer::callAfterDelay (120, [sp, st, check, next, track]
         {
@@ -326,6 +343,7 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
                 check (db > -40.0f, "Vumètre réel du groupe pendant la lecture ("_fr + juce::String (db, 1) + " dB)");
                 next();
             });
+        });
         });
     });
 
