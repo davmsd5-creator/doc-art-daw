@@ -41,6 +41,19 @@ namespace
         }
     }
 
+    /** La part ajoutée par l'exciter : inchangée jusqu'à 1 (0 dBFS), puis arrondie en douceur vers 2 (+6 dBFS), jamais
+        au-delà. Avec beaucoup de saturation, sans volume constant, elle pouvait dépasser +24 dBFS. */
+    inline float limitExciter (float e) noexcept
+    {
+        const float a = std::abs (e);
+
+        if (a <= 1.0f)
+            return e;
+
+        const float y = 1.0f + std::tanh (a - 1.0f);
+        return e < 0.0f ? -y : y;
+    }
+
     /** Le gain qui garde le même volume (pour un sinus à -18 dBFS) : calculé quand le réglage change. */
     float compensationFor (int type, float driveGain)
     {
@@ -170,7 +183,7 @@ namespace
                             // L'exciter : les aigus seuls sont saturés, et seules les harmoniques créées sont ajoutées
                             const float high = exciterHp.process (x, (int) c);
                             const float harm = exciterPost.process (std::tanh (high * 4.0f) * 0.25f - high * 0.25f, (int) c);
-                            y += excite * 4.0f * harm * driveGain;
+                            y += limitExciter (excite * 4.0f * harm * driveGain);
                         }
 
                         d[i] = y * outGain;

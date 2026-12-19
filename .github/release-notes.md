@@ -13,9 +13,9 @@ Cette version est la plus récente. Elle apporte la famille Multibande : le son 
 - Pas encore : de-esser multibande, suréchantillonnage dans la Saturation multibande, bandes flottantes de Doc C6.
 
 ### Vérifié par les tests
-- **893 tests automatiques réussis, 1 échec**, dont 14 pour la famille Multibande (tous réussis) et 28 pour la Dynamique (tous réussis).
+- **894 tests automatiques réussis, 0 échec**, dont 14 pour la famille Multibande et 28 pour la Dynamique.
 - Mesuré : le partage en bandes ne change pas le son (0,00 dB), la courbe de l'écran colle au son (0,03 dB au plus), sidechain par bande, égaliseur dynamique, graves propres, Maxim : l'aigu baisse de 1,97 dB au lieu de 12,43 dB sous les coups de grave.
-- Le seul échec concerne l'ancien plugin **Saturation** (famille Couleur, pas changé ici) : avec un réglage extrême, il sort un peu trop fort. Il sera repris plus tard.
+- Ancien plugin **Saturation** corrigé : avec beaucoup de saturation, l'exciter et le volume constant coupé, il pouvait sortir à +24 dBFS. La part de l'exciter est maintenant arrondie au-delà de 0 dBFS. Les réglages normaux et les anciens projets sonnent pareil.
 
 ### À vérifier sur ton Mac
 1. Sur une voix : menu **Multibande > Doc C4**, preset « Vocal Body and Air ». Dans les inserts, le nom seul.
