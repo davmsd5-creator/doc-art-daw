@@ -22,7 +22,8 @@ static juce::Array<juce::File> listByDate (const juce::File& folder, const juce:
         if (ta != tb)
             return ta > tb;
 
-        return a.getFileName().compareNatural (b.getFileName()) > 0;
+        // Sans l'extension : « ...-123)(2) » (écrite après, dans la même milliseconde) passe bien avant « ...-123) »
+        return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) > 0;
     });
 
     return files;

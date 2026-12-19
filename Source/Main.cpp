@@ -53,6 +53,12 @@ public:
         }
     }
 
+    static juce::File& crashLogFile()
+    {
+        static juce::File f;
+        return f;
+    }
+
     /** --selftest [dossier] : test automatique, utilisé par la fabrication sur GitHub. */
     void startSelfTest (const juce::String& commandLine)
     {
@@ -69,6 +75,15 @@ public:
             if (juce::File::isAbsolutePath (path))
                 folder = juce::File (path);
         }
+
+        // Si le studio plante pendant le test : la pile des appels (l'endroit exact du code) va dans le rapport en cours,
+        // que la fabrication affiche (sur Windows, les noms viennent du fichier .pdb fabriqué à côté du programme).
+        crashLogFile() = folder.getChildFile ("report-en-cours.txt");
+        juce::SystemStats::setApplicationCrashHandler ([] (void*)
+        {
+            crashLogFile().appendText ("\n*** PLANTAGE : pile des appels ***\n" + juce::SystemStats::getStackBacktrace() + "\n",
+                                       false, false, "\n");
+        });
 
         juce::Timer::callAfterDelay (800, [this, folder, deviceTest, diagnosticTest]
         {

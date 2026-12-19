@@ -223,7 +223,9 @@ jobs:
           echo "RELEASE_TITLE=$titre" >> "$GITHUB_ENV"
 
       - name: Préparer la fabrication
-        run: cmake -S . -B build -A x64 -DDOCART_BUILD_NUMBER=${{ github.run_number }}
+        # /Z7 et /DEBUG : un fichier .pdb à côté du programme, pour que la pile des appels d'un plantage
+        # donne les noms des fonctions (le programme reste optimisé comme avant).
+        run: cmake -S . -B build -A x64 -DDOCART_BUILD_NUMBER=${{ github.run_number }} "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Z7" "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Z7" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG:FULL /OPT:REF /OPT:ICF /INCREMENTAL:NO"
 
       - name: Fabriquer DOC ART STUDIO
         run: cmake --build build --config Release --target DocArtStudio --parallel
@@ -238,7 +240,7 @@ jobs:
           if (-not (Test-Path (Join-Path $out "report.txt"))) {
             # Le studio s'est arrêté pendant le test : son code de sortie et les derniers tests passés
             Write-Output "::error title=Test automatique::Le studio s'est arrêté pendant le test (code de sortie $($p.ExitCode), voir les dernières lignes ci-dessous)"
-            Get-Content (Join-Path $out "report-en-cours.txt") -Tail 30 -ErrorAction SilentlyContinue
+            Get-Content (Join-Path $out "report-en-cours.txt") -Tail 90 -ErrorAction SilentlyContinue
             exit 1
           }
           Get-Content (Join-Path $out "report.txt")
