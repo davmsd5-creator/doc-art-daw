@@ -46,6 +46,36 @@ bool NativePlugin::isLegacyProperty (const juce::String& id)
 
 namespace
 {
+    /** Taille mini / maxi de l'intérieur de la fenêtre : on y ajoute le cadre (la barre de titre du Mac compte dans la fenêtre). */
+    struct ContentConstrainer  : public juce::ComponentBoundsConstrainer
+    {
+        juce::Component* content = nullptr;
+        int minW = 1, minH = 1, maxW = 4000, maxH = 4000;
+
+        void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& previous, const juce::Rectangle<int>& limits,
+                          bool top, bool left, bool bottom, bool right) override
+        {
+            int dw = 0, dh = 0;
+
+            if (content != nullptr)
+                if (auto* window = content->getTopLevelComponent(); window != nullptr && window != content)
+                {
+                    dw = window->getWidth() - content->getWidth();
+                    dh = window->getHeight() - content->getHeight();
+
+                    if (auto* peer = window->getPeer())
+                    {
+                        const auto frame = peer->getFrameSize();
+                        dw += frame.getLeftAndRight();
+                        dh += frame.getTopAndBottom();
+                    }
+                }
+
+            setSizeLimits (minW + dw, minH + dh, maxW + dw, maxH + dh);
+            juce::ComponentBoundsConstrainer::checkBounds (bounds, previous, limits, top, left, bottom, right);
+        }
+    };
+
     struct NativeEditorComponent  : public te::Plugin::EditorComponent
     {
         explicit NativeEditorComponent (NativePlugin& p) : plugin (p), editor (Fx::createEditor (p))
@@ -59,7 +89,11 @@ namespace
             {
                 // Taille mini = la taille prévue ; on garde la taille choisie par l'utilisateur dans le projet
                 const int minW = juce::jmax (1, d.minWidth > 0 ? d.minWidth : d.width), minH = juce::jmax (1, d.minHeight > 0 ? d.minHeight : d.height);
-                constrainer.setSizeLimits (minW, minH, minW * 3, minH * 3);
+                constrainer.content = this;
+                constrainer.minW = minW;
+                constrainer.minH = minH;
+                constrainer.maxW = minW * 3;
+                constrainer.maxH = minH * 3;
                 const int savedW = (int) p.getWindowProperty ("width"), savedH = (int) p.getWindowProperty ("height");
 
                 if (savedW > 0 && savedH > 0)
@@ -80,13 +114,18 @@ namespace
         {
             editor->setBounds (getLocalBounds());
 
+            // Les effets à taille fixe ne lisent ni n'écrivent aucun réglage de taille
             const auto& d = plugin.getDescriptor();
+
+            if (! ready || ! d.resizable)
+                return;
+
             const int savedW = (int) plugin.getWindowProperty ("width"), savedH = (int) plugin.getWindowProperty ("height");
             const bool unchanged = savedW > 0 ? (getWidth() == savedW && getHeight() == savedH)
                                               : (getWidth() == d.width && getHeight() == d.height);
 
             // Seulement quand l'utilisateur change la taille : ouvrir la fenêtre ne modifie pas le projet
-            if (ready && d.resizable && getWidth() > 0 && getHeight() > 0 && ! unchanged)
+            if (getWidth() > 0 && getHeight() > 0 && ! unchanged)
             {
                 plugin.setWindowProperty ("width", getWidth());
                 plugin.setWindowProperty ("height", getHeight());
@@ -98,7 +137,7 @@ namespace
 
         NativePlugin& plugin;
         std::unique_ptr<juce::Component> editor;
-        juce::ComponentBoundsConstrainer constrainer;
+        ContentConstrainer constrainer;
         bool ready = false;
     };
 
