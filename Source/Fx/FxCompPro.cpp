@@ -564,8 +564,11 @@ const Descriptor& compDescriptor()
         d.analyzerCapacity = 4096;
         d.sidechain = true;
         d.latencyCanChange = true;
-        d.width = 900;
-        d.height = 600;
+        d.width = 1000;
+        d.height = 640;
+        d.resizable = true;
+        d.minWidth = 900;
+        d.minHeight = 600;
         return d;
     }();
 

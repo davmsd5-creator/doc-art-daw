@@ -290,6 +290,7 @@ namespace
         std::function<bool()> isOn;
         juce::Path icon;
         bool pill = false;      // bouton en pastille (le style, au centre)
+        bool toggleSwitch = false;  // petit interrupteur allumé / éteint, le texte à droite (Contourner)
 
         void setText (const juce::String& t)    { if (t != text) { text = t; repaint(); } }
         const juce::String& getText() const     { return text; }
@@ -314,6 +315,22 @@ namespace
             }
 
             const auto colour = on ? themeSource.theme().accent : (isEnabled() ? Theme::text : Theme::textFaint);
+
+            if (toggleSwitch)
+            {
+                auto r = getLocalBounds();
+                auto sw = r.removeFromLeft (30).toFloat().withSizeKeepingCentre (28.0f, 14.0f);
+                g.setColour (on ? themeSource.theme().accent : juce::Colour (0xff3a3b40));
+                g.fillRoundedRectangle (sw, 7.0f);
+                g.setColour (juce::Colours::black.withAlpha (0.5f));
+                g.drawRoundedRectangle (sw, 7.0f, 1.0f);
+                g.setColour (on ? juce::Colours::white : Theme::textDim);
+                g.fillEllipse ((on ? sw.getRight() - 13.0f : sw.getX() + 1.0f), sw.getY() + 1.0f, 12.0f, 12.0f);
+                g.setColour (on ? themeSource.theme().accent : Theme::textDim);
+                g.setFont (Theme::font (12.0f));
+                g.drawFittedText (text, r.withTrimmedLeft (6), juce::Justification::centredLeft, 1, 0.8f);
+                return;
+            }
 
             if (! icon.isEmpty())
             {
@@ -463,7 +480,8 @@ public:
 
         // Barre du bas
         bypassButton = makeButton ("Contourner", [this] { host.setBypassed (! host.isBypassed()); }, [this] { return host.isBypassed(); });
-        bypassButton->setTooltip ("Contourner Comp Pro : le son passe sans traitement (touche B)");
+        bypassButton->toggleSwitch = true;
+        bypassButton->setTooltip ("Contourner Comp Pro : allumé, le son passe sans traitement (touche B)"_fr);
         inputKnob = make<ArcSlider> (*host.getParam ("in"), *this);
         outputKnob = make<ArcSlider> (*host.getParam ("out"), *this);
         displayRangeButton = makeButton ({}, [this] { cycleDisplayRange(); });
@@ -710,11 +728,11 @@ public:
 
     void applyPin()
     {
-        if (auto* top = getTopLevelComponent(); top != nullptr && top != this)
+        // Seulement une fois la fenêtre posée à l'écran (premier tic du minuteur, ou clic) : changer « au-dessus »
+        // pendant que la fenêtre s'ouvre la recrée avant qu'elle ait sa taille (fenêtre 128 x 128 sur Mac).
+        if (auto* top = getTopLevelComponent(); top != nullptr && top != this && top->isOnDesktop())
             top->setAlwaysOnTop (isPinned());
     }
-
-    void parentHierarchyChanged() override      { applyPin(); }
 
     void cycleDisplayRange()
     {
@@ -923,6 +941,7 @@ public:
 
         // Les boutons recouvrent le bas de l'écran (comme sur la maquette)
         auto controls = screen.withTrimmedTop (screen.getHeight() - (sidechainOpen ? 300 : 220));
+        controlsTop = controls.getY();
         auto sc = sidechainOpen ? controls.removeFromBottom (80) : juce::Rectangle<int>();
         auto small = controls.removeFromBottom (48);
         auto big = controls;
@@ -950,7 +969,7 @@ public:
         auto smallSlot = [&] (juce::Component& c, int index)
         {
             const int cx = screen.getX() + col / 2 + index * col + col / 4;
-            c.setBounds (juce::Rectangle<int> (130, 44).withCentre ({ cx, small.getCentreY() }));
+            c.setBounds (juce::Rectangle<int> (juce::jmin (130, col - 12), 44).withCentre ({ cx, small.getCentreY() }));
         };
 
         smallSlot (*knee, 0);
@@ -1129,9 +1148,13 @@ public:
         const float dashes[] = { 6.0f, 5.0f };
         g.setColour (t.accent.withAlpha (draggingThreshold ? 0.95f : 0.6f));
         g.drawDashedLine ({ (float) screen.getX(), ty, (float) scale.getRight(), ty }, dashes, 2, 1.2f);
-        g.setFont (Theme::font (11.0f, true));
-        g.drawText ("SEUIL " + host.getParam ("threshold")->getText(), scale.getX() + 8, (int) ty - 16, 160, 14,
-                    juce::Justification::centredLeft, false);
+        // Le nom sur la ligne, seulement au-dessus des boutons (sinon le bouton SEUIL l'affiche déjà, sans rien superposer)
+        if (ty - 16.0f > (float) scale.getY() && ty < (float) controlsTop - 4.0f)
+        {
+            g.setFont (Theme::font (11.0f, true));
+            g.drawText ("SEUIL " + host.getParam ("threshold")->getText(), scale.getX() + 8, (int) ty - 16, 160, 14,
+                        juce::Justification::centredLeft, false);
+        }
 
         // La courbe entrée / sortie (verte), sur un carré à gauche, et l'onglet pour la cacher
         if (curveShown)
@@ -1281,10 +1304,11 @@ public:
 
         // La fenêtre du studio se met « toujours devant » après nous : l'épingle choisie passe ensuite
         if (! pinApplied)
-        {
-            applyPin();
-            pinApplied = true;
-        }
+            if (auto* top = getTopLevelComponent(); top != nullptr && top != this && top->isOnDesktop() && top->isShowing())
+            {
+                applyPin();
+                pinApplied = true;
+            }
 
         for (auto* r : refreshables)
             r->refresh();
@@ -1361,6 +1385,7 @@ private:
     float displayRange = 36.0f, inDb = -100.0f, outDb = -100.0f, reductionShown = 0.0f;
     float inHold = -100.0f, outHold = -100.0f, reductionHold = 0.0f;
     bool sidechainOpen = false, curveShown = true, draggingThreshold = false, pinApplied = false;
+    int controlsTop = 0;
 
 };
 

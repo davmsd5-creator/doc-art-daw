@@ -182,6 +182,8 @@ namespace Fx
         bool wantsTempo = false;
         int analyzerCapacity = 0;           // > 0 : l'hôte crée une file pour l'analyseur
         bool sidechain = false;             // accepte un sidechain externe (entrées 3 et 4)
+        bool resizable = false;             // fenêtre agrandissable à la souris (taille gardée dans le projet)
+        int minWidth = 0, minHeight = 0;    // taille mini si agrandissable (0 = width x height)
         bool latencyCanChange = false;      // la latence suit un réglage : l'hôte relance le rendu quand elle change
 
         /** Facultatif : une fenêtre entièrement propre à l'effet (sinon la fenêtre commune). */

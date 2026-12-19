@@ -859,4 +859,96 @@ void SelfTestKit::addCompProTests (MainComponent& mc, std::vector<Step>& steps, 
 
         next();
     });
+
+    //==============================================================================
+    // c7) La vraie fenêtre : taille lisible, agrandissable, taille gardée à la réouverture, contourner en interrupteur
+    steps.push_back ([sp, check, outDir] (std::function<void()> next)
+    {
+        auto* lead = te::getAudioTracks (*sp->getEdit())[0];
+        auto* comp = dynamic_cast<NativePlugin*> (findType (*lead, "docartComp"));
+
+        if (comp == nullptr)
+        {
+            check (false, "Comp Pro présent pour ouvrir sa fenêtre"_fr);
+            next();
+            return;
+        }
+
+        auto findWindow = []() -> juce::ResizableWindow*
+        {
+            for (int i = juce::Desktop::getInstance().getNumComponents(); --i >= 0;)
+                if (auto* w = dynamic_cast<juce::ResizableWindow*> (juce::Desktop::getInstance().getComponent (i)))
+                    if (w->getName() == "Comp Pro" && w->isVisible())
+                        return w;
+
+            return nullptr;
+        };
+
+        comp->setWindowProperty ("width", {});
+        comp->setWindowProperty ("height", {});
+        comp->showWindowExplicitly();
+
+        juce::Timer::callAfterDelay (600, [comp, check, outDir, findWindow, next]
+        {
+            auto* w = findWindow();
+            auto* content = w != nullptr ? w->getContentComponent() : nullptr;
+
+            if (content == nullptr)
+            {
+                check (false, "La fenêtre de Comp Pro s'ouvre"_fr);
+                next();
+                return;
+            }
+
+            const auto first = content->getLocalBounds();
+            const bool resizable = w->isResizable();
+            const bool onTop = w->isAlwaysOnTop();
+            const bool snap = saveSnapshot (*w, outDir.getChildFile ("capture-comp-pro-fenetre.png"));
+
+            // Le contourner : un petit interrupteur, pas un gros bouton
+            juce::Rectangle<int> bypassBounds;
+
+            for (auto* c : content->getChildren())
+                for (auto* cc : c->getChildren())
+                    if (cc->getName() == "Contourner")
+                        bypassBounds = cc->getBounds();
+
+            // Trop petit : refusé (la taille mini reste lisible) ; plus grand : accepté et gardé
+            w->setBoundsConstrained (w->getBounds().withSize (300, 200));
+            const auto tooSmall = content->getLocalBounds();
+            saveSnapshot (*w, outDir.getChildFile ("capture-comp-pro-mini.png"));
+            w->setBoundsConstrained (w->getBounds().withSize (1150 + w->getWidth() - content->getWidth(),
+                                                               760 + w->getHeight() - content->getHeight()));
+            const auto bigger = content->getLocalBounds();
+            const bool saved = (int) comp->getWindowProperty ("width") == bigger.getWidth()
+                                && (int) comp->getWindowProperty ("height") == bigger.getHeight();
+
+            comp->windowState->closeWindowExplicitly();
+
+            juce::Timer::callAfterDelay (300, [comp, check, findWindow, next, first, resizable, onTop, snap, bypassBounds, tooSmall, bigger, saved]
+            {
+                comp->showWindowExplicitly();
+
+                juce::Timer::callAfterDelay (600, [comp, check, findWindow, next, first, resizable, onTop, snap, bypassBounds, tooSmall, bigger, saved]
+                {
+                    auto* w2 = findWindow();
+                    const auto again = w2 != nullptr && w2->getContentComponent() != nullptr ? w2->getContentComponent()->getLocalBounds()
+                                                                                             : juce::Rectangle<int>();
+                    comp->windowState->closeWindowExplicitly();
+
+                    check (first.getWidth() >= 900 && first.getHeight() >= 600 && resizable && onTop && snap,
+                           "Fenêtre réelle de Comp Pro : "_fr + juce::String (first.getWidth()) + " x " + juce::String (first.getHeight())
+                             + " à l'ouverture (mini 900 x 600), agrandissable à la souris, épinglée devant ; capture-comp-pro-fenetre.png"_fr);
+                    check (tooSmall.getWidth() >= 900 && tooSmall.getHeight() >= 600 && bigger.getWidth() == 1150 && bigger.getHeight() == 760 && saved,
+                           "Redimensionner : 300 x 200 refusé (reste "_fr + juce::String (tooSmall.getWidth()) + " x " + juce::String (tooSmall.getHeight())
+                             + "), 1150 x 760 accepté ("_fr + juce::String (bigger.getWidth()) + " x " + juce::String (bigger.getHeight()) + ") et gardé dans le projet"_fr);
+                    check (again.getWidth() == 1150 && again.getHeight() == 760,
+                           "Rouverte : Comp Pro garde sa taille ("_fr + juce::String (again.getWidth()) + " x " + juce::String (again.getHeight()) + ")");
+                    check (! bypassBounds.isEmpty() && bypassBounds.getWidth() <= 120 && bypassBounds.getHeight() <= 30,
+                           "Contourner est un petit interrupteur ("_fr + juce::String (bypassBounds.getWidth()) + " x " + juce::String (bypassBounds.getHeight()) + ")");
+                    next();
+                });
+            });
+        });
+    });
 }

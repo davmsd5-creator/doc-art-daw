@@ -48,17 +48,58 @@ namespace
 {
     struct NativeEditorComponent  : public te::Plugin::EditorComponent
     {
-        explicit NativeEditorComponent (NativePlugin& p) : editor (Fx::createEditor (p))
+        explicit NativeEditorComponent (NativePlugin& p) : plugin (p), editor (Fx::createEditor (p))
         {
             addAndMakeVisible (*editor);
-            setSize (editor->getWidth(), editor->getHeight());
+
+            const auto& d = p.getDescriptor();
+            int w = editor->getWidth(), h = editor->getHeight();
+
+            if (d.resizable)
+            {
+                // Taille mini = la taille prévue ; on garde la taille choisie par l'utilisateur dans le projet
+                const int minW = juce::jmax (1, d.minWidth > 0 ? d.minWidth : d.width), minH = juce::jmax (1, d.minHeight > 0 ? d.minHeight : d.height);
+                constrainer.setSizeLimits (minW, minH, minW * 3, minH * 3);
+                const int savedW = (int) p.getWindowProperty ("width"), savedH = (int) p.getWindowProperty ("height");
+
+                if (savedW > 0 && savedH > 0)
+                {
+                    w = savedW;
+                    h = savedH;
+                }
+
+                w = juce::jlimit (minW, minW * 3, w);
+                h = juce::jlimit (minH, minH * 3, h);
+            }
+
+            setSize (w, h);
+            ready = true;
         }
 
-        void resized() override                                             { editor->setBounds (getLocalBounds()); }
-        bool allowWindowResizing() override                                 { return false; }
-        juce::ComponentBoundsConstrainer* getBoundsConstrainer() override  { return nullptr; }
+        void resized() override
+        {
+            editor->setBounds (getLocalBounds());
 
+            const auto& d = plugin.getDescriptor();
+            const int savedW = (int) plugin.getWindowProperty ("width"), savedH = (int) plugin.getWindowProperty ("height");
+            const bool unchanged = savedW > 0 ? (getWidth() == savedW && getHeight() == savedH)
+                                              : (getWidth() == d.width && getHeight() == d.height);
+
+            // Seulement quand l'utilisateur change la taille : ouvrir la fenêtre ne modifie pas le projet
+            if (ready && d.resizable && getWidth() > 0 && getHeight() > 0 && ! unchanged)
+            {
+                plugin.setWindowProperty ("width", getWidth());
+                plugin.setWindowProperty ("height", getHeight());
+            }
+        }
+
+        bool allowWindowResizing() override                                 { return plugin.getDescriptor().resizable; }
+        juce::ComponentBoundsConstrainer* getBoundsConstrainer() override  { return plugin.getDescriptor().resizable ? &constrainer : nullptr; }
+
+        NativePlugin& plugin;
         std::unique_ptr<juce::Component> editor;
+        juce::ComponentBoundsConstrainer constrainer;
+        bool ready = false;
     };
 
     /** Applique un gain qui glisse de `from` à `to` sur le bloc (pas de clic quand on tourne Entrée / Sortie). */
