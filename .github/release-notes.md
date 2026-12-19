@@ -1,32 +1,29 @@
-## Famille Dynamique
+## Multibande
 
-Cette version est la plus récente. Elle apporte toute la famille Dynamique : 18 plugins avec un vrai moteur et une fenêtre commune.
+Cette version est la plus récente. Elle apporte la famille Multibande : le son est partagé en bandes (graves, médiums, aigus...) et chaque bande est traitée à part.
 
 ### Ce qui est nouveau
-- **Compresseurs** : SSL Bus (colle le mix), 1176 (très rapide), Opto (doux), LA-2A (deux boutons), ASA-6A (lampes, 6 temps), Vari-Mu (lampes, ratio qui grandit avec le son), D-Comp (simple pour la voix).
-- **Voix et nettoyage** : Gate (avec seuil automatique qui suit le bruit de fond), De-Esser (détecteur Large ou Précis), Soothe1 (calme les résonances qui piquent).
-- **Limiteurs** : L-Pro (7 styles, avance 1, 2 ou 5 ms), Limit 2, Maxim (4 modes), Limiter (niveleur, relâchement automatique, volume en LUFS en bas), SoftLimit (genou doux). Rien ne dépasse le plafond.
-- **Parallèles** : MV2 (monte les détails faibles, baisse les forts), Parallèle Comp, Devil Doc (écrase et distord la copie, mélangée à l'original).
-- **Une fenêtre commune pour les 18** : petit bouton rond allumé/éteint pour contourner, A/B, Copier, annuler/rétablir, réglages avec < et >, thèmes 1 à 9 et 0, aide (touche H), fenêtre épinglée.
-- **Menu Afficher 50 / 75 / 100 / 125 / 150 / 200 %** (touches + et -), ou tire le coin à la souris : tout grandit ensemble, aucun texte coupé. La taille est gardée dans le projet.
-- **185 presets d'usine** en anglais, en 8 catégories. Tes réglages ne sont jamais remplacés sans ta question.
-- **Dans les inserts, le nom seul** : « L-Pro », sans explication entre parenthèses.
-- **Anciens projets** : Gate, De-Esser et Limiter (ancien « Limiteur ») gardent tous leurs réglages et sonnent comme avant.
-- **Windows** : correction d'un plantage quand l'ordinateur n'a pas d'entrée audio.
-- Comp Pro ne change pas dans cette version.
-- Pas encore : suréchantillonnage, multibande dans Maxim, sidechain d'une autre piste pour ces 18 (seul Comp Pro l'a), aiguille VU seulement sur les compresseurs.
+- **Doc C4** : compresseur 4 bandes. Chaque bande a son seuil et sa plage (négative = baisse quand ça dépasse, positive = remonte), attaque, relâchement, gain, solo et bypass.
+- **Doc C6** : la même chose en 6 bandes, avec en plus un **sidechain par bande** : une bande peut écouter une autre piste (par exemple les graves de la basse qui se poussent sous le kick).
+- **MB Pro** : de 2 à 6 bandes ; chaque bande compresse, ou baisse le son faible (souffle, résonance de pièce). Ratio, plage, avance 0, 2 ou 5 ms.
+- **Maxim multibande** : nouveau réglage BANDES (Large, 2, 3, 4). En multibande, les graves ne font plus pomper les aigus. Par défaut Large : tes anciens projets sonnent comme avant.
+- Aussi : **Égaliseur dynamique** (4 bandes qui ne bougent que quand la fréquence dépasse) et **Saturation multibande** (chaleur par zones, les graves restent propres).
+- **Fenêtre** : même fenêtre que la Dynamique (A/B, thèmes, Afficher 50 à 200 %, épingle). Sur l'écran : clic sur une bande pour la choisir, glisser haut / bas = son gain, molette = son seuil, double-clic = solo, lignes verticales à glisser = fréquences. Touches [ et ] = bande, S = solo, X = bypass. La courbe montre le vrai traitement.
+- Dans le menu des effets : nouvelle catégorie **Multibande**. 49 presets d'usine en anglais.
+- Pas encore : de-esser multibande, suréchantillonnage dans la Saturation multibande, bandes flottantes de Doc C6.
 
 ### Vérifié par les tests
-- **880 tests automatiques réussis, 0 échec**, dont 31 pour la famille Dynamique : ratios mesurés, plafond jamais dépassé, gate, de-esser, résonances, parallèles, stabilité, presets, anciens projets, et la vraie fenêtre de chacun des 18 (ouverte à 100 %, 150 % gardé à la réouverture).
+- **893 tests automatiques réussis, 1 échec**, dont 14 pour la famille Multibande (tous réussis) et 28 pour la Dynamique (tous réussis).
+- Mesuré : le partage en bandes ne change pas le son (0,00 dB), la courbe de l'écran colle au son (0,03 dB au plus), sidechain par bande, égaliseur dynamique, graves propres, Maxim : l'aigu baisse de 1,97 dB au lieu de 12,43 dB sous les coups de grave.
+- Le seul échec concerne l'ancien plugin **Saturation** (famille Couleur, pas changé ici) : avec un réglage extrême, il sort un peu trop fort. Il sera repris plus tard.
 
 ### À vérifier sur ton Mac
-1. Sur une piste, ajoute **SSL Bus** : la fenêtre s'ouvre, tout est lisible. Dans les inserts, le nom est seul, sans parenthèses.
-2. Choisis **Afficher 150 %** : tout grandit. Ferme, rouvre : toujours 150 %. Essaie aussi de tirer le coin à la souris.
-3. Touche **B** : le bouton rond s'éteint (contourné), rallume. **A/B** : règle A, puis B, compare.
-4. Essaie un preset Vocals avec < et >, puis les thèmes 1 à 9 et 0.
-5. Sur une voix : **De-Esser** (Écouter, puis cherche la fréquence), **Soothe1**, **Gate** avec Seuil auto.
-6. Sur le Master : **L-Pro** plafond -1, monte le gain : le son monte, rien ne dépasse.
-7. Ouvre un ancien projet avec Gate, De-Esser ou Limiteur : mêmes réglages, même son. **Rien de cassé** : prises, export, console, routage, automation, Browser, Comp Pro.
+1. Sur une voix : menu **Multibande > Doc C4**, preset « Vocal Body and Air ». Dans les inserts, le nom seul.
+2. Clique la bande **Aigus**, double-clic pour l'écouter seule, puis tire une ligne verticale.
+3. **Doc C6** : passe le Sub en Sidechain, branche la piste du kick : les graves se poussent.
+4. **MB Pro** : choisis 6 bandes, essaie le mode Expandeur sur une prise bruyante.
+5. **Maxim** sur le Master : compare BANDES Large et 4.
+6. Afficher 150 %, ferme, rouvre : toujours 150 %. **Rien de cassé** : prises, export, console, routage, Dynamique, Comp Pro.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
