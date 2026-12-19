@@ -754,7 +754,9 @@ namespace
             { "docartBusComp", "SSL Bus" }, { "docartFet", "1176" }, { "docartOpto", "Opto" }, { "docartLa2a", "LA-2A" },
             { "docartAsa6a", "ASA-6A" }, { "docartVariMu", "Vari-Mu" }, { "docartDComp", "D-Comp" }, { "docartSoothe", "Soothe1" },
             { "docartLPro", "L-Pro" }, { "docartLimit2", "Limit 2" }, { "docartMaxim", "Maxim" }, { "docartSoftLimit", "SoftLimit" },
-            { "docartMv2", "MV2" }, { "docartParallel", "Parallèle Comp"_fr }, { "docartDevilDoc", "Devil Doc" }
+            { "docartMv2", "MV2" }, { "docartParallel", "Parallèle Comp"_fr }, { "docartDevilDoc", "Devil Doc" },
+            { "docartC4", "Doc C4" }, { "docartC6", "Doc C6" }, { "docartMbPro", "MB Pro" },
+            { "docartDynEq", "Égaliseur dynamique"_fr }, { "docartMbSat", "Saturation multibande" }
         };
         auto it = names.find (key);
         return it != names.end() ? it->second : key;

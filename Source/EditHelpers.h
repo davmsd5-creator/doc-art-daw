@@ -651,7 +651,7 @@ namespace EditHelpers
     /** Les catégories du menu des effets intégrés, dans l'ordre. */
     inline juce::StringArray getEffectCategories()
     {
-        return { "EQ", "Dynamique", "Espace", "Couleur", "Stéréo"_fr, "Voix", "Master" };
+        return { "EQ", "Dynamique", "Multibande", "Espace", "Couleur", "Stéréo"_fr, "Voix", "Master" };
     }
 
     /** Les effets proposés dans les menus : les effets DOC ART, la chaîne Voix, la Justesse, le Master.

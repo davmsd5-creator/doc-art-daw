@@ -13,7 +13,27 @@
     plus grand : aucun texte coupé), la taille est gardée dans le projet. */
 namespace Fx::Rack
 {
-    enum class Kind { compressor, limiter, gate, deEsser, soothe };
+    enum class Kind { compressor, limiter, gate, deEsser, soothe, multiband };
+
+    /** La famille Multibande (phase 7) : ce que la fenêtre doit savoir des bandes. Les réglages d'une bande ont des
+        identifiants « b1thr », « b2gain »... : les sections dont tous les réglages commencent par « bN » sont celles
+        de la bande N (une seule bande affichée à la fois, choisie sur l'écran ou avec [ et ]). */
+    struct Bands
+    {
+        int count = 0;                                              // nombre de bandes au plus
+        std::function<int (const float* params)> active;            // nombre de bandes en service (facultatif)
+        std::function<juce::String (int band)> name;                // nom court sur l'écran
+        juce::StringArray handles;                                  // fréquences déplaçables sur l'écran
+        bool handlesAreBands = false;                               // vrai : poignée k = centre de la bande k (égaliseur)
+        juce::String soloSuffix, bypassSuffix, gainSuffix, thresholdSuffix;
+
+        /** Les valeurs envoyées par bande : réduction (dB, du haut), gain signé (dB), ou niveau (dB pleine échelle). */
+        enum class Bars { reduction, signedGain, level };
+        Bars bars = Bars::reduction;
+
+        /** La courbe (dB) à la fréquence f : `live` = valeurs de bande reçues (nullptr : la courbe au repos). */
+        std::function<float (const float* params, const float* live, double freq)> response;
+    };
 
     struct Info
     {
@@ -28,6 +48,8 @@ namespace Fx::Rack
 
         /** Facultatif : la ligne du pied (ex. le volume en LUFS du Limiter), à la place de la phrase de l'effet. */
         std::function<juce::String (EditorHost&)> status;
+
+        Bands bands;                    // famille Multibande seulement
     };
 
     /** Branche la fenêtre commune sur un descripteur (le paramètre « theme » doit exister). */
@@ -40,6 +62,7 @@ namespace Fx::Rack
         puis, pour Soothe1, la réduction de chaque bande. */
     constexpr int frameValues = 3;
     constexpr int sootheBands = 32;
+    constexpr int maxBands = 6;         // famille Multibande : une valeur par bande après les trois premières
 
     /** Le rassembleur de trames, côté son (sans allocation). */
     struct FrameWriter
@@ -80,7 +103,8 @@ namespace Fx::Rack
     };
 
     /** Pour le test automatique : les actions de la fenêtre (ab, copy, next, prev, pin, paint, zoom:<pourcent>,
-        key:x) et son état (slot, preset, pinned, theme, scale, history, bypass, kind, overlaps). */
+        key:x, band:N, solo, bypassBand) et son état (slot, preset, pinned, theme, scale, history, bypass, kind,
+        overlaps, band, bandValues). */
     bool editorAction (juce::Component& editor, const juce::String& action);
     juce::String editorState (juce::Component& editor, const juce::String& what);
 }

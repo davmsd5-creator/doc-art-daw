@@ -8,6 +8,7 @@
 
 #include "Fx/FxEffects.h"
 #include "Fx/FxRack.h"
+#include "Fx/FxMultiband.h"
 #include "Fx/FxCompPro.h"
 #include "Fx/FxUi.h"
 #include "Presets.h"
@@ -515,6 +516,29 @@ namespace
                     groups.push_back (group);
             }
 
+            // Famille Multibande : à quelle bande appartient chaque section (-1 : réglages communs)
+            for (auto& group : groups)
+            {
+                int band = -1;
+
+                for (int b = 0; b < info.bands.count && band < 0; ++b)
+                {
+                    const auto prefix = "b" + juce::String (b + 1);
+                    bool all = true;
+
+                    for (auto* c : group.controls)
+                        all = all && c->getName().startsWith (prefix) && ! juce::CharacterFunctions::isDigit (c->getName()[prefix.length()]);
+
+                    if (all)
+                        band = b;
+                }
+
+                groupBand.push_back (band);
+            }
+
+            if (plugin != nullptr && info.bands.count > 0)
+                selectedBand = juce::jlimit (0, info.bands.count - 1, (int) plugin->getWindowProperty ("band"));
+
             bypassButton = makeButton ({}, [this] { host.setBypassed (! host.isBypassed()); }, [this] { return ! host.isBypassed(); });
             bypassButton->round = true;
             bypassButton->setName ("Contourner");
@@ -850,6 +874,18 @@ namespace
                 default:    break;
             }
 
+            if (isMultiband())
+            {
+                switch (juce::CharacterFunctions::toLowerCase (c))
+                {
+                    case '[':   selectBand (selectedBand - 1); return true;
+                    case ']':   selectBand (selectedBand + 1); return true;
+                    case 's':   toggleBandParam (selectedBand, info.bands.soloSuffix); return true;
+                    case 'x':   toggleBandParam (selectedBand, info.bands.bypassSuffix); return true;
+                    default:    break;
+                }
+            }
+
             return false;
         }
 
@@ -858,6 +894,12 @@ namespace
         void mouseDown (const juce::MouseEvent& e) override
         {
             grabKeyboardFocus();
+
+            if (isMultiband() && bandArea.contains (e.getPosition()))
+            {
+                bandMouseDown (e);
+                return;
+            }
 
             if (vuArea.contains (e.getPosition()))
             {
@@ -880,6 +922,12 @@ namespace
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            if (draggingHandle >= 0 || draggingGain >= 0)
+            {
+                bandMouseDrag (e);
+                return;
+            }
+
             if (! draggingLine)
                 return;
 
@@ -893,6 +941,16 @@ namespace
 
         void mouseUp (const juce::MouseEvent&) override
         {
+            if (draggingHandle >= 0)
+                if (auto* p = host.getParam (info.bands.handles[draggingHandle]))
+                    p->endGesture();
+
+            if (draggingGain >= 0)
+                if (auto* p = host.getParam (Mb::bandId (draggingGain, info.bands.gainSuffix)))
+                    p->endGesture();
+
+            draggingHandle = draggingGain = -1;
+
             if (draggingLine)
                 if (auto* p = host.getParam (info.lineId))
                     p->endGesture();
@@ -900,14 +958,37 @@ namespace
             draggingLine = false;
         }
 
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (isMultiband() && bandArea.contains (e.getPosition()) && handleAt (e.x) < 0)
+                toggleBandParam (bandAt (e.x), info.bands.soloSuffix);
+        }
+
         void mouseMove (const juce::MouseEvent& e) override
         {
+            if (isMultiband() && bandArea.contains (e.getPosition()))
+            {
+                setMouseCursor (handleAt (e.x) >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+                return;
+            }
+
             const bool over = info.lineId.isNotEmpty() && scale.contains (e.getPosition()) && std::abs ((float) e.y - lineY()) < 10.0f;
             setMouseCursor (over ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
+            if (isMultiband() && bandArea.contains (e.getPosition()))
+            {
+                const int b = bandAt (e.x);
+                selectBand (b);
+
+                if (auto* p = host.getParam (Mb::bandId (b, info.bands.thresholdSuffix)))
+                    gesture (*p, juce::jlimit (p->getSpec().min, p->getSpec().max, p->get() + (w.deltaY + w.deltaX) * 4.0f));
+
+                return;
+            }
+
             if (info.lineId.isNotEmpty() && scale.contains (e.getPosition()))
                 if (auto* p = host.getParam (info.lineId))
                     gesture (*p, juce::jlimit (p->getSpec().min, p->getSpec().max, p->get() + (w.deltaY + w.deltaX) * 4.0f));
@@ -964,6 +1045,7 @@ namespace
 
                 screen = b;
                 scale = screen.reduced (0, 12).withTrimmedRight (34);
+                bandArea = isMultiband() ? screen.reduced (6, 6).withTrimmedRight (30).withTrimmedBottom (14) : juce::Rectangle<int>();
                 curveArea = info.transfer ? scale.withWidth (juce::jmin (scale.getHeight(), scale.getWidth() / 3)) : juce::Rectangle<int>();
             }
 
@@ -997,6 +1079,9 @@ namespace
             textes trop larges pour la largeur de la fenêtre (aucun texte coupé). */
         int numControlRows() const
         {
+            if (isMultiband())
+                return 2;
+
             if (numControls() > 8 || groups.size() > 4)
                 return 2;
 
@@ -1017,7 +1102,33 @@ namespace
             // Répartit les sections en lignes, équilibrées par nombre de réglages
             std::vector<std::vector<size_t>> lines ((size_t) rows);
 
-            if (rows == 1)
+            if (isMultiband())
+            {
+                // Ligne 1 : la bande choisie ; ligne 2 : les réglages communs
+                for (size_t i = 0; i < groups.size(); ++i)
+                {
+                    const bool visible = groupBand[i] < 0 || groupBand[i] == selectedBand;
+
+                    for (auto* c : groups[i].controls)
+                        c->setVisible (visible && controlShown (*c));
+
+                    if (visible && shownCount (groups[i]) > 0)
+                        lines[groupBand[i] >= 0 ? 0 : 1].push_back (i);
+                }
+            }
+            else
+            {
+                // Les fréquences de séparation qui ne servent pas sont cachées (ex. Maxim en mode Large)
+                for (auto& group : groups)
+                    for (auto* c : group.controls)
+                        c->setVisible (controlShown (*c));
+            }
+
+            if (isMultiband())
+            {
+                // déjà rangées
+            }
+            else if (rows == 1)
             {
                 for (size_t i = 0; i < groups.size(); ++i)
                     lines[0].push_back (i);
@@ -1071,12 +1182,16 @@ namespace
                     int gw = 0;
 
                     for (auto* c : g.controls)
-                        gw += controlWeight (*c);
+                        if (controlShown (*c))
+                            gw += controlWeight (*c);
 
                     const int innerWidth = inner.getWidth();    // la part de chacun, prise sur toute la section
 
                     for (auto* c : g.controls)
                     {
+                        if (! controlShown (*c))
+                            continue;
+
                         const int cw = gw > 0 ? innerWidth * controlWeight (*c) / gw : innerWidth;
                         auto cell = inner.removeFromLeft (cw);
 
@@ -1106,16 +1221,371 @@ namespace
             return juce::jmax (92, c.neededWidth() + 10);
         }
 
-        static int groupWeight (const Group& g)
+        int groupWeight (const Group& g) const
         {
             int w = 0;
 
             for (auto* c : g.controls)
-                w += controlWeight (*c);
+                if (controlShown (*c))
+                    w += controlWeight (*c);
 
             return w + 12;
         }
 
+    public:
+        //==============================================================================
+        // Famille Multibande
+        bool isMultiband() const    { return info.kind == Rack::Kind::multiband && info.bands.count > 0; }
+
+        int activeBands() const
+        {
+            if (! info.bands.active)
+                return info.bands.count;
+
+            std::vector<float> params;
+            gatherParams (params);
+            return juce::jlimit (1, info.bands.count, info.bands.active (params.data()));
+        }
+
+        /** Une fréquence de séparation qui ne sert pas (moins de bandes en service) n'est pas montrée. */
+        bool controlShown (const Control& c) const
+        {
+            if (info.bands.count == 0 || ! info.bands.active || info.bands.handlesAreBands)
+                return true;
+
+            const int k = info.bands.handles.indexOf (c.getName());
+            return k < 0 || k < activeBands() - 1;
+        }
+
+        int shownCount (const Group& g) const
+        {
+            int n = 0;
+
+            for (auto* c : g.controls)
+                n += controlShown (*c) ? 1 : 0;
+
+            return n;
+        }
+
+        void selectBand (int b)
+        {
+            b = juce::jlimit (0, activeBands() - 1, b);
+
+            if (b != selectedBand)
+            {
+                selectedBand = b;
+
+                if (plugin != nullptr)
+                    plugin->setWindowProperty ("band", b);
+
+                layoutControls();
+            }
+
+            repaint();
+        }
+
+        void toggleBandParam (int band, const juce::String& suffix)
+        {
+            if (suffix.isNotEmpty())
+                if (auto* p = host.getParam (Mb::bandId (band, suffix)))
+                    gesture (*p, p->get() > 0.5f ? 0.0f : 1.0f);
+
+            selectBand (band);
+            refreshAll();
+        }
+
+    private:
+        double freqAt (float x) const       { return 20.0 * std::pow (1000.0, juce::jlimit (0.0, 1.0, (double) (x - (float) bandArea.getX()) / (double) juce::jmax (1, bandArea.getWidth()))); }
+        float xFor (double f) const         { return (float) bandArea.getX() + (float) bandArea.getWidth() * (float) (std::log (juce::jlimit (20.0, 20000.0, f) / 20.0) / std::log (1000.0)); }
+        float yForGain (float db) const     { return (float) bandArea.getCentreY() - juce::jlimit (-1.0f, 1.0f, db / bandRange) * (float) bandArea.getHeight() * 0.5f; }
+
+        /** Les fréquences des poignées, telles que le son les utilise (rangées). */
+        std::vector<float> handleFreqs() const
+        {
+            const int n = info.bands.handlesAreBands ? info.bands.handles.size() : activeBands() - 1;
+            std::vector<float> raw ((size_t) juce::jmax (0, n)), out ((size_t) juce::jmax (0, n));
+
+            for (int k = 0; k < n; ++k)
+                raw[(size_t) k] = value (info.bands.handles[k]);
+
+            if (info.bands.handlesAreBands)
+                return raw;
+
+            if (n > 0)
+                Mb::sanitize (raw.data(), n, out.data());
+
+            return out;
+        }
+
+        int handleAt (int x) const
+        {
+            const auto f = handleFreqs();
+
+            for (size_t k = 0; k < f.size(); ++k)
+                if (std::abs ((float) x - xFor (f[k])) < 7.0f)
+                    return (int) k;
+
+            return -1;
+        }
+
+        int bandAt (int x) const
+        {
+            const auto f = handleFreqs();
+
+            if (info.bands.handlesAreBands)
+            {
+                size_t best = 0;
+
+                for (size_t k = 1; k < f.size(); ++k)
+                    if (std::abs ((float) x - xFor (f[k])) < std::abs ((float) x - xFor (f[best])))
+                        best = k;
+
+                return (int) best;
+            }
+
+            int b = 0;
+
+            for (auto freq : f)
+                b += (float) x > xFor (freq) ? 1 : 0;
+
+            return b;
+        }
+
+        void bandMouseDown (const juce::MouseEvent& e)
+        {
+            const int h = handleAt (e.x);
+            const int b = h >= 0 && info.bands.handlesAreBands ? h : bandAt (e.x);
+            selectBand (b);
+
+            if (e.mods.isPopupMenu())
+            {
+                showBandMenu (b);
+                return;
+            }
+
+            if (h >= 0)
+            {
+                if (auto* p = host.getParam (info.bands.handles[h]))
+                {
+                    draggingHandle = h;
+                    p->beginGesture();
+                }
+            }
+            else if (auto* p = host.getParam (Mb::bandId (b, info.bands.gainSuffix)))
+            {
+                draggingGain = b;
+                dragStartValue = p->get();
+                p->beginGesture();
+            }
+        }
+
+        void bandMouseDrag (const juce::MouseEvent& e)
+        {
+            if (draggingHandle >= 0)
+            {
+                if (auto* p = host.getParam (info.bands.handles[draggingHandle]))
+                    p->set (juce::jlimit (p->getSpec().min, p->getSpec().max, (float) freqAt ((float) e.x)));
+            }
+            else if (auto* p = host.getParam (Mb::bandId (draggingGain, info.bands.gainSuffix)))
+            {
+                // Glisser vers le haut : plus de gain (Maj = plus fin)
+                const float perPixel = (e.mods.isShiftDown() ? 0.2f : 1.0f) * bandRange * 2.0f / (float) juce::jmax (1, bandArea.getHeight());
+                p->set (juce::jlimit (p->getSpec().min, p->getSpec().max, dragStartValue - (float) e.getDistanceFromDragStartY() * perPixel));
+            }
+
+            repaint();
+        }
+
+        void showBandMenu (int b)
+        {
+            juce::PopupMenu m;
+            auto has = [this, b] (const juce::String& suffix) { return suffix.isNotEmpty() && host.getParam (Mb::bandId (b, suffix)) != nullptr; };
+            auto on = [this, b] (const juce::String& suffix) { return value (Mb::bandId (b, suffix)) > 0.5f; };
+
+            if (has (info.bands.soloSuffix))     m.addItem (1, "Solo (double-clic, touche S)", true, on (info.bands.soloSuffix));
+            if (has (info.bands.bypassSuffix))   m.addItem (2, "Contourner la bande (touche X)", true, on (info.bands.bypassSuffix));
+            if (has (info.bands.soloSuffix))     m.addItem (3, "Retirer tous les solos");
+            m.addSeparator();
+            m.addItem (4, "Bande précédente  [ "_fr, b > 0);
+            m.addItem (5, "Bande suivante  ] ", b < activeBands() - 1);
+
+            m.showMenuAsync (juce::PopupMenu::Options().withParentComponent (this), [this, b] (int r)
+            {
+                if (r == 1)         toggleBandParam (b, info.bands.soloSuffix);
+                else if (r == 2)    toggleBandParam (b, info.bands.bypassSuffix);
+                else if (r == 3)
+                {
+                    for (int k = 0; k < info.bands.count; ++k)
+                        if (auto* p = host.getParam (Mb::bandId (k, info.bands.soloSuffix)))
+                            if (p->get() > 0.5f)
+                                gesture (*p, 0.0f);
+
+                    refreshAll();
+                }
+                else if (r == 4)    selectBand (b - 1);
+                else if (r == 5)    selectBand (b + 1);
+            });
+        }
+
+        float bandValue (int b) const   { return bandShown[(size_t) juce::jlimit (0, Rack::maxBands - 1, b)]; }
+
+        void paintBands (juce::Graphics& g, const CompPro::ThemeColours& t)
+        {
+            g.setColour (juce::Colour (0xff0d0e11));
+            g.fillRoundedRectangle (screen.toFloat(), 6.0f);
+            auto area = bandArea.toFloat();
+            const auto& bands = info.bands;
+            const auto freqs = handleFreqs();
+            const int active = activeBands();
+            std::vector<float> params;
+            gatherParams (params);
+
+            // Grille : fréquences et dB
+            g.setFont (Theme::font (10.0f));
+
+            for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
+            {
+                const float x = xFor (f);
+                g.setColour (juce::Colours::white.withAlpha (0.05f));
+                g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
+                g.setColour (Theme::textFaint);
+                g.drawText (f >= 1000.0 ? juce::String ((int) (f / 1000.0)) + " k" : juce::String ((int) f),
+                            juce::Rectangle<float> (x - 20.0f, area.getBottom() + 1.0f, 40.0f, 12.0f), juce::Justification::centred, false);
+            }
+
+            for (int db = -12; db <= 12; db += 6)
+            {
+                const float y = yForGain ((float) db);
+                g.setColour (juce::Colours::white.withAlpha (db == 0 ? 0.12f : 0.05f));
+                g.drawHorizontalLine ((int) y, area.getX(), area.getRight());
+                g.setColour (Theme::textFaint);
+                g.drawText ((db > 0 ? "+" : "") + juce::String (db), juce::Rectangle<float> (area.getRight() + 3.0f, y - 6.0f, 26.0f, 12.0f),
+                            juce::Justification::centredLeft, false);
+            }
+
+            // Les zones des bandes (celle qu'on règle est éclairée)
+            auto zone = [&] (int b) -> juce::Range<float>
+            {
+                if (bands.handlesAreBands)
+                {
+                    const float x = xFor (freqs[(size_t) b]);
+                    return { x - 10.0f, x + 10.0f };
+                }
+
+                const float x0 = b == 0 ? area.getX() : xFor (freqs[(size_t) b - 1]);
+                const float x1 = b >= active - 1 ? area.getRight() : xFor (freqs[(size_t) b]);
+                return { x0, x1 };
+            };
+
+            for (int b = 0; b < active; ++b)
+            {
+                const auto z = zone (b);
+                const bool off = bands.bypassSuffix.isNotEmpty() && value (Mb::bandId (b, bands.bypassSuffix)) > 0.5f;
+                const bool solo = bands.soloSuffix.isNotEmpty() && value (Mb::bandId (b, bands.soloSuffix)) > 0.5f;
+                const juce::Rectangle<float> r (z.getStart(), area.getY(), z.getLength(), area.getHeight());
+
+                if (! bands.handlesAreBands)
+                {
+                    g.setColour (b == selectedBand ? t.accent.withAlpha (0.10f) : juce::Colours::white.withAlpha ((b % 2) == 0 ? 0.015f : 0.03f));
+                    g.fillRect (r);
+                }
+
+                // Ce que fait la bande en ce moment
+                const float v = bandValue (b);
+                const float cx = bands.handlesAreBands ? z.getStart() + 4.0f : r.getCentreX() - 6.0f;
+                const juce::Rectangle<float> barSlot (cx, area.getY() + 18.0f, 12.0f, area.getHeight() - 22.0f);
+
+                if (bands.bars == Rack::Bands::Bars::reduction)
+                {
+                    g.setColour (t.reduction.withAlpha (0.85f));
+                    g.fillRect (barSlot.withHeight (barSlot.getHeight() * juce::jlimit (0.0f, 1.0f, v / 24.0f)));
+                }
+                else if (bands.bars == Rack::Bands::Bars::signedGain)
+                {
+                    const float y0 = yForGain (0.0f), y1 = yForGain (v);
+                    g.setColour ((v < 0.0f ? t.reduction : t.accent).withAlpha (0.85f));
+                    g.fillRect (juce::Rectangle<float> (cx, juce::jmin (y0, y1), 12.0f, std::abs (y1 - y0)));
+                }
+                else
+                {
+                    const float norm = juce::jlimit (0.0f, 1.0f, (v + 60.0f) / 60.0f);
+                    g.setColour (t.accent.withAlpha (0.35f));
+                    g.fillRect (barSlot.withTrimmedTop (barSlot.getHeight() * (1.0f - norm)));
+                }
+
+                // Le nom (en entier, ou le numéro si la zone est trop étroite)
+                juce::String label = bands.name ? bands.name (b) : juce::String (b + 1);
+
+                if (solo)   label << " S";
+                if (off)    label << " -";
+
+                const auto font = Theme::font (10.5f, true);
+                g.setFont (font);
+
+                if (textWidth (font, label) > (int) r.getWidth() - 4 && ! bands.handlesAreBands)
+                    label = juce::String (b + 1) + (solo ? " S" : "") + (off ? " -" : "");
+
+                g.setColour (b == selectedBand ? t.accent : (off ? Theme::textFaint : Theme::textDim));
+                const float lw = (float) textWidth (font, label) + 4.0f;
+                const float lx = bands.handlesAreBands ? juce::jlimit (area.getX(), area.getRight() - lw, z.getStart() + 10.0f - lw * 0.5f)
+                                                       : r.getCentreX() - lw * 0.5f;
+                g.drawText (label, juce::Rectangle<float> (lx, area.getY() + 2.0f, lw, 14.0f), juce::Justification::centred, false);
+            }
+
+            // Les courbes, calculées avec les mêmes filtres que le son : au repos (pointillés) et en ce moment
+            if (bands.response)
+            {
+                std::array<float, Rack::maxBands> live {};
+
+                for (int b = 0; b < Rack::maxBands; ++b)
+                    live[(size_t) b] = bandValue (b);
+
+                juce::Path still, moving;
+                const int points = juce::jmax (60, (int) area.getWidth() / 3);
+
+                for (int k = 0; k <= points; ++k)
+                {
+                    const float x = area.getX() + area.getWidth() * (float) k / (float) points;
+                    const double f = freqAt (x);
+                    const float y0 = yForGain (bands.response (params.data(), nullptr, f));
+                    const float y1 = yForGain (bands.response (params.data(), live.data(), f));
+
+                    if (k == 0) { still.startNewSubPath (x, y0); moving.startNewSubPath (x, y1); }
+                    else        { still.lineTo (x, y0); moving.lineTo (x, y1); }
+                }
+
+                juce::Path dashed;
+                const float dashes[] = { 5.0f, 4.0f };
+                juce::PathStrokeType (1.2f).createDashedStroke (dashed, still, dashes, 2);
+                g.setColour (t.curve.withAlpha (0.55f));
+                g.fillPath (dashed);
+                g.setColour (t.curve);
+                g.strokePath (moving, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // Les poignées : fréquences de séparation (ou centres des bandes), à glisser
+            for (size_t k = 0; k < freqs.size(); ++k)
+            {
+                const float x = xFor (freqs[k]);
+                const bool hot = draggingHandle == (int) k || (bands.handlesAreBands && (int) k == selectedBand);
+                g.setColour (t.accent.withAlpha (hot ? 0.95f : 0.55f));
+                g.drawLine (x, area.getY() + 16.0f, x, area.getBottom(), hot ? 2.0f : 1.2f);
+                g.fillEllipse (x - 4.0f, area.getBottom() - 9.0f, 8.0f, 8.0f);
+            }
+
+            // Le seuil de la bande choisie, en clair
+            if (auto* p = host.getParam (Mb::bandId (selectedBand, bands.thresholdSuffix)))
+            {
+                g.setFont (Theme::font (11.0f, true));
+                g.setColour (Theme::textDim);
+                const juce::String text = (bands.name ? bands.name (selectedBand) : juce::String (selectedBand + 1)) + " : " + p->getSpec().label + " " + p->getText();
+                g.drawText (text, juce::Rectangle<float> (area.getX() + 6.0f, area.getBottom() - 30.0f, area.getWidth() * 0.6f, 14.0f),
+                            juce::Justification::centredLeft, false);
+            }
+        }
+
+
+    public:
         //==============================================================================
         float yFor (float db) const     { return (float) scale.getY() + juce::jlimit (0.0f, 1.0f, -db / displayRange) * (float) scale.getHeight(); }
         float lineY() const             { return info.lineId.isNotEmpty() ? yFor (value (info.lineId)) : -100.0f; }
@@ -1131,6 +1601,8 @@ namespace
 
             if (info.kind == Rack::Kind::soothe)
                 paintSoothe (g, t);
+            else if (isMultiband())
+                paintBands (g, t);
             else
                 paintScreen (g, t);
 
@@ -1439,7 +1911,7 @@ namespace
         {
             if (auto* fifo = host.getAnalyzer())
             {
-                const int frameSize = Rack::frameValues + (info.kind == Rack::Kind::soothe ? Rack::sootheBands : 0);
+                const int frameSize = Rack::frameValues + (info.kind == Rack::Kind::soothe ? Rack::sootheBands : isMultiband() ? info.bands.count : 0);
                 float frame[(Rack::frameValues + Rack::sootheBands) * 16];
                 const int capacity = frameSize * 16;
                 int got;
@@ -1457,6 +1929,17 @@ namespace
                         if (info.kind == Rack::Kind::soothe)
                             for (int b = 0; b < Rack::sootheBands; ++b)
                                 sootheShown[(size_t) b] = juce::jmax (frame[i + Rack::frameValues + b], sootheShown[(size_t) b] * 0.9f);
+
+                        if (isMultiband())
+                            for (int b = 0; b < info.bands.count && b < Rack::maxBands; ++b)
+                            {
+                                const float v = frame[i + Rack::frameValues + b];
+                                auto& shown = bandShown[(size_t) b];
+
+                                if (info.bands.bars == Rack::Bands::Bars::reduction)      shown = juce::jmax (v, shown * 0.9f);
+                                else if (info.bands.bars == Rack::Bands::Bars::level)     shown = juce::jmax (v, shown - 0.6f);
+                                else                                                      shown = v;
+                            }
                     }
 
                     if (got < capacity)
@@ -1509,6 +1992,20 @@ namespace
             for (auto* r : refreshables)
                 r->refresh();
 
+            if (info.bands.count > 0)
+            {
+                const int active = activeBands();
+
+                if (isMultiband() && selectedBand >= active)
+                    selectBand (active - 1);
+
+                if (active != laidOutBands)
+                {
+                    laidOutBands = active;
+                    layoutControls();
+                }
+            }
+
             repaint();
         }
 
@@ -1523,6 +2020,9 @@ namespace
             for (auto& g : groups)
                 for (auto* c : g.controls)
                 {
+                    if (! c->isVisible())
+                        continue;
+
                     all.push_back (c);
 
                     if (c->neededWidth() > c->getWidth() + 1)
@@ -1565,6 +2065,15 @@ namespace
         }
 
         int getHistoryFilled() const        { return filled; }
+        int getSelectedBand() const         { return selectedBand; }
+
+        /** La courbe au repos de l'écran (dB) à cette fréquence : la même fonction que celle qui la dessine. */
+        float responseAt (double f) const
+        {
+            std::vector<float> params;
+            gatherParams (params);
+            return info.bands.response ? info.bands.response (params.data(), nullptr, f) : 0.0f;
+        }
 
         Rack::Info info;
 
@@ -1596,6 +2105,7 @@ namespace
         juce::OwnedArray<juce::Component> owned;
         std::vector<Refreshable*> refreshables;
         std::vector<Group> groups;
+        std::vector<int> groupBand;
         std::vector<std::pair<juce::String, juce::Rectangle<int>>> sectionAreas;
 
         HeaderButton* bypassButton = nullptr, * undoButton = nullptr, * redoButton = nullptr, * abButton = nullptr, * copyButton = nullptr,
@@ -1607,6 +2117,10 @@ namespace
         juce::Image logo;
         std::vector<float> historyIn, historyOut, historyGr;
         std::array<float, Rack::sootheBands> sootheShown {};
+        std::array<float, Rack::maxBands> bandShown {};
+        juce::Rectangle<int> bandArea;
+        int selectedBand = 0, draggingHandle = -1, draggingGain = -1, laidOutBands = -1;
+        float dragStartValue = 0.0f, bandRange = 18.0f;
         int historyPos = 0, filled = 0, flashTicks = 0;
         float displayRange = 36.0f, inDb = -120.0f, outDb = -120.0f, reductionShown = 0.0f, outHold = -120.0f, reductionHold = 0.0f, vuValue = 0.0f;
         bool draggingLine = false, vuShowsOutput = false, pinApplied = false;
@@ -1624,7 +2138,7 @@ namespace Rack
         d.scalable = true;
 
         if (d.analyzerCapacity == 0)
-            d.analyzerCapacity = (frameValues + (info.kind == Kind::soothe ? sootheBands : 0)) * 256;
+            d.analyzerCapacity = (frameValues + (info.kind == Kind::soothe ? sootheBands : info.kind == Kind::multiband ? info.bands.count : 0)) * 256;
 
         d.createEditor = [info] (EditorHost& h) -> std::unique_ptr<juce::Component>
         {
@@ -1646,6 +2160,9 @@ namespace Rack
         else if (action == "pin")           e->setPinned (! e->isPinned());
         else if (action.startsWith ("zoom:")) e->setScale (action.fromFirstOccurrenceOf (":", false, false).getDoubleValue() / 100.0);
         else if (action == "paint")         { auto img = e->createComponentSnapshot (e->getLocalBounds()); return img.isValid(); }
+        else if (action.startsWith ("band:"))  e->selectBand (action.fromFirstOccurrenceOf (":", false, false).getIntValue());
+        else if (action == "solo")          e->toggleBandParam (e->getSelectedBand(), e->info.bands.soloSuffix);
+        else if (action == "bypassBand")    e->toggleBandParam (e->getSelectedBand(), e->info.bands.bypassSuffix);
         else if (action.startsWith ("key:"))
             return e->keyPressed (juce::KeyPress (action.getLastCharacter(), {}, action.getLastCharacter()));
         else
@@ -1670,6 +2187,9 @@ namespace Rack
         if (what == "overlaps")     return juce::String (e->countOverlapsAndCuts());
         if (what == "overlapsDetail") { juce::StringArray d; e->countOverlapsAndCuts (&d); return d.joinIntoString (", "); }
         if (what == "kind")         return juce::String ((int) e->info.kind);
+        if (what == "band")         return juce::String (e->getSelectedBand());
+        if (what == "activeBands")  return juce::String (e->activeBands());
+        if (what.startsWith ("response:"))  return juce::String (e->responseAt (what.fromFirstOccurrenceOf (":", false, false).getDoubleValue()), 3);
         return {};
     }
 }

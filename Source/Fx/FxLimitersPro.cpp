@@ -8,6 +8,7 @@
 #include "Fx/FxEffects.h"
 #include "Fx/FxDynCommon.h"
 #include "Fx/FxLimiter.h"
+#include "Fx/FxMultiband.h"
 
 namespace Fx
 {
@@ -251,7 +252,8 @@ namespace
     {
     public:
         explicit MaximProcessor (const Descriptor& d)
-            : gn (I (d, "gain")), ceil (I (d, "ceiling")), md (I (d, "mode")), chr (I (d, "character")), tr (I (d, "transients"))
+            : gn (I (d, "gain")), ceil (I (d, "ceiling")), md (I (d, "mode")), chr (I (d, "character")), tr (I (d, "transients")),
+              bnd (I (d, "bands")), mx { I (d, "mx1"), I (d, "mx2"), I (d, "mx3") }
         {
             lookaheads = { 0.005, 0.003, 0.002, 0.001 };
             limiters.resize (lookaheads.size());
@@ -270,22 +272,82 @@ namespace
             b.releaseSeconds = 0.010 * std::pow (50.0, (double) p[chr] / 100.0);
             b.adaptiveAmount = m.adaptive;
             b.limiter = m.limiter;
+
+            // Mode multibande (phase 7) : chaque bande a son compresseur avant le limiteur ; « Large » = comme avant
+            numBands = juce::jlimit (1, 4, juce::roundToInt (p[bnd]) + 1);
+
+            if (numBands > 1)
+            {
+                const float xs[] = { p[mx[0]], p[mx[1]], p[mx[2]] };
+                float sorted[3] {};
+                cross.set (xs, numBands);
+                Mb::sanitize (xs, numBands - 1, sorted);
+                bandThreshold = b.ceilingDb - 3.0f;
+                bandRelease = Dsp::timeCoef (sr, juce::jmax (0.03, b.releaseSeconds * 2.0));
+
+                for (int k = 0; k < numBands; ++k)
+                    bandDetector[k] = Dsp::timeCoef (sr, juce::jlimit (0.002, 0.05, 1.5 / (double) (k == 0 ? 30.0f : sorted[k - 1])));
+            }
+
             return b;
         }
 
         void prepareExtra() override
         {
+            cross.prepare (sr);
+            bandAttack = Dsp::timeCoef (sr, 0.002);
             fastA = Dsp::timeCoef (sr, 0.0005);
             fastR = Dsp::timeCoef (sr, 0.020);
             slowA = Dsp::timeCoef (sr, 0.030);
             slowR = Dsp::timeCoef (sr, 0.030);
         }
 
-        void resetExtra() override      { fast = slow = 0.0f; }
+        void resetExtra() override
+        {
+            fast = slow = 0.0f;
+            cross.reset();
+
+            for (auto& f : followers)
+                f.reset();
+        }
 
         /** Les transitoires : le corps du son (ce qui tient) est baissé jusqu'à 6 dB, les attaques (le son monte
             plus vite que sa moyenne) passent entières. Après le limiteur, les attaques ressortent du reste. */
         void shape (float* s, int nc) noexcept override
+        {
+            shapeTransients (s, nc);
+
+            if (numBands > 1)
+                shapeBands (s, nc);
+        }
+
+        /** Les bandes : le grave qui pousse ne fait plus baisser les aigus (moins de pompage), chaque zone est tenue à part. */
+        void shapeBands (float* s, int nc) noexcept
+        {
+            float bl[Mb::maxBands], br[Mb::maxBands];
+            cross.process (s[0], 0, bl);
+
+            if (nc > 1)     cross.process (s[1], 1, br);
+            else            std::copy (bl, bl + numBands, br);
+
+            float l = 0.0f, r = 0.0f;
+
+            for (int b = 0; b < numBands; ++b)
+            {
+                auto& fol = followers[(size_t) b];
+                const float level = fol.detect (juce::jmax (std::abs (bl[b]), std::abs (br[b])), bandDetector[b]);
+                const float g = dbToGain (fol.smooth (Dsp::compressorGainDb (level, bandThreshold, 4.0f, 6.0f), bandAttack, bandRelease, true));
+                l += bl[b] * g;
+                r += br[b] * g;
+            }
+
+            s[0] = l;
+
+            if (nc > 1)
+                s[1] = r;
+        }
+
+        void shapeTransients (float* s, int nc) noexcept
         {
             if (transientAmount <= 0.0f)
                 return;
@@ -301,8 +363,12 @@ namespace
         }
 
     private:
-        int gn, ceil, md, chr, tr;
+        int gn, ceil, md, chr, tr, bnd, mx[3];
         float transientAmount = 0.0f, fast = 0.0f, slow = 0.0f, fastA = 0.0f, fastR = 0.0f, slowA = 0.0f, slowR = 0.0f;
+        int numBands = 1;
+        Mb::Crossover cross;
+        std::array<Mb::BandFollower, 4> followers;
+        float bandDetector[4] {}, bandThreshold = -4.0f, bandAttack = 0.0f, bandRelease = 0.0f;
     };
 
     //==============================================================================
@@ -473,12 +539,18 @@ const Descriptor& maximDescriptor()
             percent ("character", "Caractère (rapide à lent)"_fr, "CARACTÈRE"_fr, 0.0f, 100.0f, 50.0f),
             percent ("transients", "Transitoires (punch gardé)"_fr, "TRANSITOIRES", 0.0f, 100.0f, 0.0f),
             Dyn::themeParam (2),
+            // Phase 7 : le mode multibande (ajouté à la fin : les anciens projets s'ouvrent en « Large », comme avant)
+            choice ("bands", "Bandes (Large = une seule)", "BANDES", { "Large", "2", "3", "4" }, 0),
+            hz ("mx1", "Séparation 1"_fr, "SÉP. 1"_fr, 40.0f, 16000.0f, 150.0f, 1000.0f),
+            hz ("mx2", "Séparation 2"_fr, "SÉP. 2"_fr, 40.0f, 16000.0f, 1500.0f, 1000.0f),
+            hz ("mx3", "Séparation 3"_fr, "SÉP. 3"_fr, 40.0f, 16000.0f, 6000.0f, 1000.0f),
         };
         d.params[2].instant = true;
         d.sections = {
             { "NIVEAU", { "gain", "ceiling" } },
             { "MODE", { "mode" } },
             { "CARACTÈRE"_fr, { "character", "transients" } },
+            { "MULTIBANDE", { "bands", "mx1", "mx2", "mx3" } },
         };
         d.presets = {
             preset ("Mastering", "Streaming Balanced", { { "gain", 5 }, { "ceiling", -1 }, { "mode", 1 }, { "theme", 2 } }),
@@ -493,10 +565,17 @@ const Descriptor& maximDescriptor()
         };
         d.createProcessor = [] { return std::make_unique<MaximProcessor> (maximDescriptor()); };
         d.latencyCanChange = true;
-        Rack::attach (d, limiterInfo (
+        auto info = limiterInfo (
             "Maxim : monte le GAIN jusqu'au volume voulu. Clean = le plus propre, Balanced = le choix de tous les jours, "
             "Loud = le plus fort, Fast = moins de retard. CARACTÈRE : à gauche plus rapide (plus fort), à droite plus lent "
-            "(plus doux). TRANSITOIRES garde le claquant de la batterie."_fr));
+            "(plus doux). TRANSITOIRES garde le claquant de la batterie. BANDES : Large = un seul limiteur ; 2 à 4 = chaque "
+            "zone (graves, médiums, aigus) est tenue à part avant le limiteur, les graves ne font plus pomper les aigus. "
+            "SÉP. = où les bandes se séparent."_fr);
+        info.bands.count = 4;
+        info.bands.handles = { "mx1", "mx2", "mx3" };
+        const int bandsIndex = d.indexOf ("bands");
+        info.bands.active = [bandsIndex] (const float* p) { return juce::roundToInt (p[bandsIndex]) + 1; };
+        Rack::attach (d, info);
         return d;
     }();
 

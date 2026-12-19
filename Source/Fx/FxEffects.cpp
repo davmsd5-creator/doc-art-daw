@@ -25,6 +25,11 @@ const char* FxSoftLimitPlugin::xmlTypeName = "docartSoftLimit";
 const char* FxMv2Plugin::xmlTypeName = "docartMv2";
 const char* FxParallelPlugin::xmlTypeName = "docartParallel";
 const char* FxDevilDocPlugin::xmlTypeName = "docartDevilDoc";
+const char* FxDocC4Plugin::xmlTypeName = "docartC4";
+const char* FxDocC6Plugin::xmlTypeName = "docartC6";
+const char* FxMbProPlugin::xmlTypeName = "docartMbPro";
+const char* FxDynEqPlugin::xmlTypeName = "docartDynEq";
+const char* FxMbSatPlugin::xmlTypeName = "docartMbSat";
 
 namespace Fx
 {
@@ -33,6 +38,7 @@ namespace Fx
         // Comp Pro, puis la famille Dynamique dans l'ordre du cahier, puis les autres
         return { &eqDescriptor(), &compDescriptor(),
                  &busCompDescriptor(), &fetDescriptor(), &optoDescriptor(), &la2aDescriptor(), &asaDescriptor(), &variMuDescriptor(), &dCompDescriptor(), &gateDescriptor(), &deEsserDescriptor(), &sootheDescriptor(), &lproDescriptor(), &limit2Descriptor(), &maximDescriptor(), &limiterDescriptor(), &softLimitDescriptor(), &mv2Descriptor(), &parallelDescriptor(), &devilDocDescriptor(),
+                 &docC4Descriptor(), &docC6Descriptor(), &mbProDescriptor(), &dynEqDescriptor(), &mbSatDescriptor(),
                  &transientDescriptor(), &reverbDescriptor(), &delayDescriptor(), &saturationDescriptor(), &imagerDescriptor() };
     }
 
@@ -64,5 +70,10 @@ namespace Fx
         pm.createBuiltInType<FxMv2Plugin>();
         pm.createBuiltInType<FxParallelPlugin>();
         pm.createBuiltInType<FxDevilDocPlugin>();
+        pm.createBuiltInType<FxDocC4Plugin>();
+        pm.createBuiltInType<FxDocC6Plugin>();
+        pm.createBuiltInType<FxMbProPlugin>();
+        pm.createBuiltInType<FxDynEqPlugin>();
+        pm.createBuiltInType<FxMbSatPlugin>();
     }
 }

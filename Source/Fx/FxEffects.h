@@ -35,6 +35,12 @@ namespace Fx
     const Descriptor& mv2Descriptor();
     const Descriptor& parallelDescriptor();
     const Descriptor& devilDocDescriptor();
+    // Phase 7 : la famille Multibande
+    const Descriptor& docC4Descriptor();
+    const Descriptor& docC6Descriptor();
+    const Descriptor& mbProDescriptor();
+    const Descriptor& dynEqDescriptor();
+    const Descriptor& mbSatDescriptor();
 
     std::vector<const Descriptor*> getAllDescriptors();
 }
@@ -64,3 +70,8 @@ DOCART_NATIVE_PLUGIN (FxSoftLimitPlugin, Fx::softLimitDescriptor)
 DOCART_NATIVE_PLUGIN (FxMv2Plugin, Fx::mv2Descriptor)
 DOCART_NATIVE_PLUGIN (FxParallelPlugin, Fx::parallelDescriptor)
 DOCART_NATIVE_PLUGIN (FxDevilDocPlugin, Fx::devilDocDescriptor)
+DOCART_NATIVE_PLUGIN (FxDocC4Plugin, Fx::docC4Descriptor)
+DOCART_NATIVE_PLUGIN (FxDocC6Plugin, Fx::docC6Descriptor)
+DOCART_NATIVE_PLUGIN (FxMbProPlugin, Fx::mbProDescriptor)
+DOCART_NATIVE_PLUGIN (FxDynEqPlugin, Fx::dynEqDescriptor)
+DOCART_NATIVE_PLUGIN (FxMbSatPlugin, Fx::mbSatDescriptor)
