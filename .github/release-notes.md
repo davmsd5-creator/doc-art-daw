@@ -1,29 +1,29 @@
-## Multibande
+## Égaliseurs
 
-Cette version est la plus récente. Elle apporte la famille Multibande : le son est partagé en bandes (graves, médiums, aigus...) et chaque bande est traitée à part.
+Cette version est la plus récente. Elle apporte la famille Égaliseurs : 6 égaliseurs dans le menu des effets, catégorie **EQ**.
 
 ### Ce qui est nouveau
-- **Doc C4** : compresseur 4 bandes. Chaque bande a son seuil et sa plage (négative = baisse quand ça dépasse, positive = remonte), attaque, relâchement, gain, solo et bypass.
-- **Doc C6** : la même chose en 6 bandes, avec en plus un **sidechain par bande** : une bande peut écouter une autre piste (par exemple les graves de la basse qui se poussent sous le kick).
-- **MB Pro** : de 2 à 6 bandes ; chaque bande compresse, ou baisse le son faible (souffle, résonance de pièce). Ratio, plage, avance 0, 2 ou 5 ms.
-- **Maxim multibande** : nouveau réglage BANDES (Large, 2, 3, 4). En multibande, les graves ne font plus pomper les aigus. Par défaut Large : tes anciens projets sonnent comme avant.
-- Aussi : **Égaliseur dynamique** (4 bandes qui ne bougent que quand la fréquence dépasse) et **Saturation multibande** (chaleur par zones, les graves restent propres).
-- **Fenêtre** : même fenêtre que la Dynamique (A/B, thèmes, Afficher 50 à 200 %, épingle). Sur l'écran : clic sur une bande pour la choisir, glisser haut / bas = son gain, molette = son seuil, double-clic = solo, lignes verticales à glisser = fréquences. Touches [ et ] = bande, S = solo, X = bypass. La courbe montre le vrai traitement.
-- Dans le menu des effets : nouvelle catégorie **Multibande**. 49 presets d'usine en anglais.
-- Pas encore : de-esser multibande, suréchantillonnage dans la Saturation multibande, bandes flottantes de Doc C6.
+- **EQ Pro D 4** : remplace l'ancien « EQ ». Tes anciens projets s'ouvrent avec les mêmes réglages et le même son. Analyseur de spectre avant / après derrière la courbe, fréquences qui ressortent repérées (un clic dessus les baisse), coupe-bas et coupe-haut, 6 bandes en cloche, encoche ou inclinaison, Stéréo / Mid / Side, écoute d'une bande seule (touche S), bandes dynamiques (touche D), bandes qui suivent la note chantée (touche T), niveau compensé pour comparer A/B au même volume.
+- **Match** (dans EQ Pro D 4) : choisis un morceau de référence, laisse jouer ta piste quelques secondes ; une courbe en pointillés est proposée. **Appliquer** ou **Annuler** ; un seul Ctrl+Z la défait.
+- **EQ 31 bandes** : 31 curseurs ; glisse la souris en travers pour dessiner la courbe, double-clic = 0 dB, plage ± 6 ou ± 12 dB, 11 presets.
+- **Pultec** : graves montés et baissés en même temps (creux juste au-dessus), aigus larges ou serrés, chaleur de lampe.
+- **API** : la cloche se resserre quand on pousse, punch de l'ampli.
+- **Neve** : graves plus denses, petit creux musical au-dessus du grave, coupe-bas.
+- **SSL** : égaliseur de console, précis au dixième de dB, propre tant que CONSOLE est à 0 (ce n'est pas le SSL Bus de la Dynamique).
+- **Fenêtre** : même fenêtre que la Dynamique (A/B, thèmes, Afficher 50 à 200 %, épingle). Glisser une poignée = fréquence et niveau, molette = largeur, double-clic = allumer / éteindre, clic droit = forme. 69 presets d'usine en anglais.
+- Pas encore : lien avec Soothe1, phase linéaire, suréchantillonnage dans la couleur analogique. Match propose au plus 2 plateaux et 4 cloches.
 
 ### Vérifié par les tests
-- **894 tests automatiques réussis, 0 échec**, dont 14 pour la famille Multibande et 28 pour la Dynamique.
-- Mesuré : le partage en bandes ne change pas le son (0,00 dB), la courbe de l'écran colle au son (0,03 dB au plus), sidechain par bande, égaliseur dynamique, graves propres, Maxim : l'aigu baisse de 1,97 dB au lieu de 12,43 dB sous les coups de grave.
-- Ancien plugin **Saturation** corrigé : avec beaucoup de saturation, l'exciter et le volume constant coupé, il pouvait sortir à +24 dBFS. La part de l'exciter est maintenant arrondie au-delà de 0 dBFS. Les réglages normaux et les anciens projets sonnent pareil.
+- **917 tests automatiques réussis, 0 échec**, dont 23 pour la famille Égaliseurs.
+- Mesuré : la courbe de l'écran colle au son (0,08 dB au plus), Mid / Side exact (-12,00 dB d'un côté, 0,00 dB de l'autre), bande dynamique (-9,00 dB sur un son fort, 0,00 dB sur un son faible), suivi de la voix (330 Hz repérés à 330,1 Hz), Match à 0,23 dB de la référence, chaque égaliseur a son propre caractère (Pultec harmoniques paires, API impaires, Neve plus dense dans les graves, SSL le plus propre).
 
 ### À vérifier sur ton Mac
-1. Sur une voix : menu **Multibande > Doc C4**, preset « Vocal Body and Air ». Dans les inserts, le nom seul.
-2. Clique la bande **Aigus**, double-clic pour l'écouter seule, puis tire une ligne verticale.
-3. **Doc C6** : passe le Sub en Sidechain, branche la piste du kick : les graves se poussent.
-4. **MB Pro** : choisis 6 bandes, essaie le mode Expandeur sur une prise bruyante.
-5. **Maxim** sur le Master : compare BANDES Large et 4.
-6. Afficher 150 %, ferme, rouvre : toujours 150 %. **Rien de cassé** : prises, export, console, routage, Dynamique, Comp Pro.
+1. Ouvre un ancien projet qui avait « EQ » : il s'appelle maintenant **EQ Pro D 4** et sonne pareil.
+2. Sur une voix : glisse une poignée, puis touche **S** pour écouter la bande seule.
+3. **Match** : choisis un morceau, joue ta piste 3 secondes, regarde les pointillés, puis **Appliquer**.
+4. Essaie **Pultec**, **API**, **Neve** et **SSL** sur la même voix, en poussant leur bouton de couleur.
+5. **EQ 31 bandes** : glisse la souris en travers des curseurs.
+6. Afficher 150 %, ferme, rouvre : toujours 150 %. **Rien de cassé** : prises, export, console, routage, Dynamique, Multibande.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
