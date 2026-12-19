@@ -1,9 +1,9 @@
 // =============================================================================
 //  Tests automatiques de la V6 : les effets DOC ART (architecture commune)
 //  x1) L'architecture : paramètres, textes, réglages d'usine, menu par catégorie.
-//  e1) DOC ART EQ hors ligne : transparent à plat, cloche, coupe-bas, coupe-haut,
+//  e1) EQ Pro D 4 hors ligne : transparent à plat, cloche, coupe-bas, coupe-haut,
 //      plateau, réglages qui glissent sans clic, charge processeur.
-//  e2) DOC ART EQ dans le studio : sur une piste, automatisable, réglage d'usine,
+//  e2) EQ Pro D 4 dans le studio : sur une piste, automatisable, réglage d'usine,
 //      enregistré dans le projet, contournement, rendu, fenêtre.
 // =============================================================================
 
@@ -225,7 +225,7 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
                     idsUnique = idsUnique && (d->indexOf (id) >= 0 || id == "in" || id == "out");
         }
 
-        check (idsUnique && defaultsInRange && textsOk && eq.params.size() == 33,
+        check (idsUnique && defaultsInRange && textsOk && eq.params.size() == 84,
                "V6, étape 1 : l'architecture commune des effets : identifiants uniques, valeurs par défaut dans les plages, "_fr
                "textes relus à l'identique, réglages d'usine valides ("_fr + juce::String ((int) Fx::getAllDescriptors().size()) + " effet(s))");
 
@@ -241,11 +241,11 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
         for (auto& fx : EditHelpers::getBuiltInEffects())
             inMenu = inMenu || (fx.xmlType == FxEqPlugin::xmlTypeName && fx.category == "EQ");
 
-        check (inMenu, "Console > case d'effet > Effets intégrés : rangés par catégorie, DOC ART EQ dans « EQ »"_fr);
+        check (inMenu, "Console > case d'effet > Effets intégrés : rangés par catégorie, EQ Pro D 4 dans « EQ »"_fr);
         next();
     });
 
-    // e1) DOC ART EQ, hors ligne
+    // e1) EQ Pro D 4, hors ligne
     steps.push_back ([check, info] (std::function<void()> next)
     {
         auto& eq = Fx::eqDescriptor();
@@ -260,7 +260,7 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
             for (int i = 0; i < in.getNumSamples(); ++i)
                 diff = juce::jmax (diff, std::abs (out.getSample (0, i) - in.getSample (0, i)));
 
-            check (diff < 1.0e-5f, "V6, DOC ART EQ : à plat, il laisse passer le son à l'identique (écart "_fr + juce::String (diff, 7) + ")");
+            check (diff < 1.0e-5f, "V6, EQ Pro D 4 : à plat, il laisse passer le son à l'identique (écart "_fr + juce::String (diff, 7) + ")");
         }
 
         Runner bell (eq);
@@ -324,15 +324,15 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             all.run (noise, sr, 256);
             const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
-            info ("DOC ART EQ, toutes les bandes (coupe-bas et coupe-haut à 48 dB/oct) : 10 s stéréo traitées en "_fr
+            info ("EQ Pro D 4, toutes les bandes (coupe-bas et coupe-haut à 48 dB/oct) : 10 s stéréo traitées en "_fr
                     + juce::String (ms, 1) + " ms (" + juce::String (10000.0 / juce::jmax (0.1, ms), 0) + " fois plus vite que le temps réel)"_fr);
-            check (ms < 2000.0, "DOC ART EQ reste léger pour le processeur (plus de 5 fois le temps réel avec tout allumé)"_fr);
+            check (ms < 2000.0, "EQ Pro D 4 reste léger pour le processeur (plus de 5 fois le temps réel avec tout allumé)"_fr);
         }
 
         next();
     });
 
-    // e2) DOC ART EQ dans le studio
+    // e2) EQ Pro D 4 dans le studio
     steps.push_back ([sp, check, info, outDir] (std::function<void()> next)
     {
         auto& edit = *sp->getEdit();
@@ -343,7 +343,7 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
 
         if (track == nullptr || eq == nullptr)
         {
-            check (false, "DOC ART EQ se crée sur une piste"_fr);
+            check (false, "EQ Pro D 4 se crée sur une piste"_fr);
             next();
             return;
         }
@@ -355,21 +355,23 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
         for (auto* p : params)
             allAutomatable = allAutomatable && p->isAutomationActive() == false && p->getParameterName().isNotEmpty();
 
-        check (allAutomatable, "DOC ART EQ sur une piste : "_fr + juce::String (params.size()) + " paramètres automatisables (dont Entrée et Sortie)"_fr);
+        check (allAutomatable, "EQ Pro D 4 sur une piste : "_fr + juce::String (params.size()) + " paramètres automatisables (dont Entrée et Sortie)"_fr);
 
         // Réglage d'usine
         int phone = -1;
 
         for (size_t i = 0; i < Fx::eqDescriptor().presets.size(); ++i)
-            if (Fx::eqDescriptor().presets[i].name == "Téléphone"_fr)
+            if (Fx::eqDescriptor().presets[i].name == "Vocal Telephone")
                 phone = (int) i;
 
         eq->applyFactoryPreset (phone);
         check (eq->getValue ("lpOn") > 0.5f && std::abs (eq->getValue ("lpFreq") - 3500.0f) < 0.5f && eq->getValue ("hpOn") > 0.5f,
-               "Réglage d'usine « Téléphone » : coupe-bas et coupe-haut allumés, 3,5 kHz"_fr);
+               "Réglage d'usine « Vocal Telephone » : coupe-bas et coupe-haut allumés, 3,5 kHz"_fr);
 
         // Enregistré dans le projet : une copie de la session retrouve les mêmes valeurs
-        eq->applyFactoryPreset (0);
+        for (auto& s : Fx::eqDescriptor().params)      // tout au neutre (EQ Pro D 4 n'a plus de réglage « Neutre »)
+            eq->setValue (s.id, s.def);
+
         eq->setValue ("mFreq", 1000.0f);
         eq->setValue ("mGain", 6.0f);
         eq->setValue ("out", -2.0f);
@@ -387,7 +389,7 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
                         copied = dynamic_cast<NativePlugin*> (p);
 
         check (copied != nullptr && std::abs (copied->getValue ("mGain") - 6.0f) < 0.001f && std::abs (copied->getValue ("out") + 2.0f) < 0.001f,
-               "Enregistré dans le projet : la session rouverte retrouve DOC ART EQ et ses réglages (+6 dB à 1 kHz, sortie -2 dB)"_fr);
+               "Enregistré dans le projet : la session rouverte retrouve EQ Pro D 4 et ses réglages (+6 dB à 1 kHz, sortie -2 dB)"_fr);
         copy.reset();
 
         // Le rendu : +6 dB - 2 dB = +4 dB ; contourné : 0 dB
@@ -418,7 +420,7 @@ void SelfTestKit::addFxTests (MainComponent& mc, std::vector<Step>& steps, Check
                         window = findWindowNamed (EditHelpers::getPluginDisplayName (*eq));
 
                     check (window != nullptr && saveSnapshot (*window, outDir.getChildFile ("capture-fx-eq.png")),
-                           "La fenêtre de DOC ART EQ s'ouvre : courbe, analyseur, poignées des 8 bandes (capture-fx-eq.png)"_fr);
+                           "La fenêtre de EQ Pro D 4 s'ouvre : courbe, analyseur, poignées des 8 bandes (capture-fx-eq.png)"_fr);
                     eq->hideWindowForShutdown();
 
                     // Ménage : la piste de test s'en va

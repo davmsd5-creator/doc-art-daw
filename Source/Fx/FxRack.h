@@ -11,9 +11,28 @@
     l'écran (onde qui arrive, réduction en rouge, courbe de transfert, seuil ou plafond déplaçable), les vumètres.
     En bas : les boutons de l'effet, rangés par sections. Toute la fenêtre s'agrandit à la souris (même dessin,
     plus grand : aucun texte coupé), la taille est gardée dans le projet. */
+namespace Fx::CompPro { struct ThemeColours; }
+
 namespace Fx::Rack
 {
-    enum class Kind { compressor, limiter, gate, deEsser, soothe, multiband };
+    enum class Kind { compressor, limiter, gate, deEsser, soothe, multiband, equalizer };
+
+    /** La famille Égaliseurs (phase 8) : un écran propre à l'effet (courbe, poignées, analyseur), posé à la place
+        de l'écran commun. La fenêtre garde l'en-tête, les vumètres, les réglages du bas et le pied. L'écran lit
+        lui-même la file de l'analyseur (la fenêtre ne la touche plus). */
+    class Screen  : public juce::Component
+    {
+    public:
+        // Donnés par la fenêtre
+        std::function<const CompPro::ThemeColours& ()> theme;
+        std::function<void (int band)> selectBand;      // la page de réglages du bas (-1 : aucune)
+        std::function<int ()> selectedBand;
+        std::function<void ()> changed;                 // un réglage a changé : tout redessiner
+
+        virtual void tick() {}                                              // 30 fois par seconde
+        virtual bool action (const juce::String&)                { return false; }   // pour les tests
+        virtual juce::String state (const juce::String&)         { return {}; }
+    };
 
     /** La famille Multibande (phase 7) : ce que la fenêtre doit savoir des bandes. Les réglages d'une bande ont des
         identifiants « b1thr », « b2gain »... : les sections dont tous les réglages commencent par « bN » sont celles
@@ -33,6 +52,11 @@ namespace Fx::Rack
 
         /** La courbe (dB) à la fréquence f : `live` = valeurs de bande reçues (nullptr : la courbe au repos). */
         std::function<float (const float* params, const float* live, double freq)> response;
+
+        /** Famille Égaliseurs : les réglages n'ont pas des identifiants « bN » (anciens projets). Facultatifs. */
+        std::function<int (const juce::String& paramId)> bandOf;                        // la bande d'un réglage (-1 : commun)
+        std::function<juce::String (int band, const juce::String& suffix)> idFor;       // l'identifiant d'un réglage de bande
+        std::function<bool (const juce::String& paramId)> secondRow;                    // réglage de bande rangé sur la 2e ligne
     };
 
     struct Info
@@ -49,7 +73,10 @@ namespace Fx::Rack
         /** Facultatif : la ligne du pied (ex. le volume en LUFS du Limiter), à la place de la phrase de l'effet. */
         std::function<juce::String (EditorHost&)> status;
 
-        Bands bands;                    // famille Multibande seulement
+        Bands bands;                    // familles Multibande et Égaliseurs
+
+        /** Famille Égaliseurs : l'écran propre à l'effet. */
+        std::function<std::unique_ptr<Screen> (EditorHost&)> screen;
     };
 
     /** Branche la fenêtre commune sur un descripteur (le paramètre « theme » doit exister). */

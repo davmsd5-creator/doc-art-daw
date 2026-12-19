@@ -513,7 +513,7 @@ void SelfTestKit::addCorrectionBTests (MainComponent& mc, std::vector<Step>& ste
         }
 
         // Phase 6 : 13 effets (le Nettoyage est retiré)
-        check (names.size() == 13 && withDocArt.isEmpty() && names.contains ("Voix") && names.contains ("Master") && names.contains ("EQ"),
+        check (names.size() == 13 && withDocArt.isEmpty() && names.contains ("Voix") && names.contains ("Master") && names.contains ("EQ Pro D 4"),
                "Noms des effets sans « DOC ART » : "_fr + names.joinIntoString (", "));
         next();
     });

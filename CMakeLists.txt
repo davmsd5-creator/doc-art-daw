@@ -102,6 +102,9 @@ set(DOCART_SOURCES
     Source/Fx/FxPlugin.cpp
     Source/Fx/FxEffects.cpp
     Source/Fx/FxEq.cpp
+    Source/Fx/FxEqScreen.cpp
+    Source/Fx/FxEq31.cpp
+    Source/Fx/FxAnalogEq.cpp
     Source/Fx/FxDisplays.cpp
     Source/Fx/FxDynamics.cpp
     Source/Fx/FxCompPro.cpp
@@ -143,7 +146,8 @@ set(DOCART_SOURCES
     Source/SelfTestBrowser.cpp
     Source/SelfTestCompPro.cpp
     Source/SelfTestDynamics.cpp
-    Source/SelfTestMultiband.cpp)
+    Source/SelfTestMultiband.cpp
+    Source/SelfTestEq.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

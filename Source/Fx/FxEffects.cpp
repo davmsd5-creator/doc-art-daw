@@ -30,13 +30,19 @@ const char* FxDocC6Plugin::xmlTypeName = "docartC6";
 const char* FxMbProPlugin::xmlTypeName = "docartMbPro";
 const char* FxDynEqPlugin::xmlTypeName = "docartDynEq";
 const char* FxMbSatPlugin::xmlTypeName = "docartMbSat";
+const char* FxEq31Plugin::xmlTypeName = "docartEq31";
+const char* FxPultecPlugin::xmlTypeName = "docartPultec";
+const char* FxApiEqPlugin::xmlTypeName = "docartApiEq";
+const char* FxNeveEqPlugin::xmlTypeName = "docartNeveEq";
+const char* FxSslEqPlugin::xmlTypeName = "docartSslEq";
 
 namespace Fx
 {
     std::vector<const Descriptor*> getAllDescriptors()
     {
-        // Comp Pro, puis la famille Dynamique dans l'ordre du cahier, puis les autres
-        return { &eqDescriptor(), &compDescriptor(),
+        // Famille Égaliseurs, Comp Pro, puis la famille Dynamique dans l'ordre du cahier, puis les autres
+        return { &eqDescriptor(), &eq31Descriptor(), &pultecDescriptor(), &apiEqDescriptor(), &neveEqDescriptor(), &sslEqDescriptor(),
+                 &compDescriptor(),
                  &busCompDescriptor(), &fetDescriptor(), &optoDescriptor(), &la2aDescriptor(), &asaDescriptor(), &variMuDescriptor(), &dCompDescriptor(), &gateDescriptor(), &deEsserDescriptor(), &sootheDescriptor(), &lproDescriptor(), &limit2Descriptor(), &maximDescriptor(), &limiterDescriptor(), &softLimitDescriptor(), &mv2Descriptor(), &parallelDescriptor(), &devilDocDescriptor(),
                  &docC4Descriptor(), &docC6Descriptor(), &mbProDescriptor(), &dynEqDescriptor(), &mbSatDescriptor(),
                  &transientDescriptor(), &reverbDescriptor(), &delayDescriptor(), &saturationDescriptor(), &imagerDescriptor() };
@@ -75,5 +81,10 @@ namespace Fx
         pm.createBuiltInType<FxMbProPlugin>();
         pm.createBuiltInType<FxDynEqPlugin>();
         pm.createBuiltInType<FxMbSatPlugin>();
+        pm.createBuiltInType<FxEq31Plugin>();
+        pm.createBuiltInType<FxPultecPlugin>();
+        pm.createBuiltInType<FxApiEqPlugin>();
+        pm.createBuiltInType<FxNeveEqPlugin>();
+        pm.createBuiltInType<FxSslEqPlugin>();
     }
 }

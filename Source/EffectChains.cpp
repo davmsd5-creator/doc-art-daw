@@ -87,7 +87,7 @@ namespace
     {
         static const std::map<juce::String, juce::String> names {
             { "docartVoix", "Voix" }, { "docartJustesse", "Justesse" },
-            { "docartMaster", "Master" }, { "docartEq", "EQ" }, { "docartComp", "Comp Pro" },
+            { "docartMaster", "Master" }, { "docartEq", "EQ Pro D 4" }, { "docartComp", "Comp Pro" },
             { "docartGate", "Gate" }, { "docartDeEsser", "De-Esser" }, { "docartTransient", "Transient" },
             { "docartLimiter", "Limiter" }, { "docartReverb", "Reverb" }, { "docartDelay", "Delay" },
             { "docartSaturation", "Saturation" }, { "docartImager", "Stéréo"_fr },
@@ -96,7 +96,9 @@ namespace
             { "docartLPro", "L-Pro" }, { "docartLimit2", "Limit 2" }, { "docartMaxim", "Maxim" }, { "docartSoftLimit", "SoftLimit" },
             { "docartMv2", "MV2" }, { "docartParallel", "Parallèle Comp"_fr }, { "docartDevilDoc", "Devil Doc" },
             { "docartC4", "Doc C4" }, { "docartC6", "Doc C6" }, { "docartMbPro", "MB Pro" },
-            { "docartDynEq", "Égaliseur dynamique"_fr }, { "docartMbSat", "Saturation multibande" }
+            { "docartDynEq", "Égaliseur dynamique"_fr }, { "docartMbSat", "Saturation multibande" },
+            { "docartEq31", "EQ 31 bandes" }, { "docartPultec", "Pultec" }, { "docartApiEq", "API" },
+            { "docartNeveEq", "Neve" }, { "docartSslEq", "SSL" }
         };
         auto it = names.find (type);
         return it != names.end() ? it->second : type;

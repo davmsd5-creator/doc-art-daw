@@ -41,6 +41,11 @@ namespace Fx
     const Descriptor& mbProDescriptor();
     const Descriptor& dynEqDescriptor();
     const Descriptor& mbSatDescriptor();
+    const Descriptor& eq31Descriptor();
+    const Descriptor& pultecDescriptor();
+    const Descriptor& apiEqDescriptor();
+    const Descriptor& neveEqDescriptor();
+    const Descriptor& sslEqDescriptor();
 
     std::vector<const Descriptor*> getAllDescriptors();
 }
@@ -75,3 +80,8 @@ DOCART_NATIVE_PLUGIN (FxDocC6Plugin, Fx::docC6Descriptor)
 DOCART_NATIVE_PLUGIN (FxMbProPlugin, Fx::mbProDescriptor)
 DOCART_NATIVE_PLUGIN (FxDynEqPlugin, Fx::dynEqDescriptor)
 DOCART_NATIVE_PLUGIN (FxMbSatPlugin, Fx::mbSatDescriptor)
+DOCART_NATIVE_PLUGIN (FxEq31Plugin, Fx::eq31Descriptor)
+DOCART_NATIVE_PLUGIN (FxPultecPlugin, Fx::pultecDescriptor)
+DOCART_NATIVE_PLUGIN (FxApiEqPlugin, Fx::apiEqDescriptor)
+DOCART_NATIVE_PLUGIN (FxNeveEqPlugin, Fx::neveEqDescriptor)
+DOCART_NATIVE_PLUGIN (FxSslEqPlugin, Fx::sslEqDescriptor)
