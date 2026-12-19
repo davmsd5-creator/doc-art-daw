@@ -34,6 +34,16 @@ public:
     enum class LoopGrab { none, start, end, whole };
     LoopGrab loopGrabAt (juce::Point<float>) const;
 
+    /** Ce que la règle affiche (choix enregistré dans le projet ; anciens projets : mesures et temps). */
+    enum class Format { bars = 0, seconds, samples, timecode };
+    static Format getFormat (const te::Edit&);
+    static void setFormat (te::Edit&, Format);
+    static juce::String getFormatName (Format);
+    /** Le temps écrit comme la règle l'affiche : « 5 », « 1:02,5 », « 2 734 000 », « 00:01:02:12 ». */
+    static juce::String formatTime (te::Edit&, te::TimePosition, Format);
+    /** Le sous-menu « Règle : afficher en ». */
+    static juce::PopupMenu createFormatMenu (te::Edit&, std::function<void()> changed);
+
 private:
     void timerCallback() override;
     void viewStateChanged() override     { repaint(); }

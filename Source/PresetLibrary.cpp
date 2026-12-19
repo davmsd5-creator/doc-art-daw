@@ -10,6 +10,33 @@ juce::StringArray getCategories()
     return { "Lead", "Chœurs"_fr, "Backs", "Ad-libs", "Bus vocal", "Mastering", "Voix parlée"_fr, "Créatif"_fr };
 }
 
+void confirmReplace (bool exists, const juce::String& what, std::function<void()> then)
+{
+    if (! exists)
+    {
+        if (then) then();
+        return;
+    }
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                    .withTitle ("Remplacer « "_fr + what + " » ?"_fr)
+                                    .withMessage ("« "_fr + what + " » existe déjà dans tes réglages. Le remplacer par les réglages actuels ? "_fr
+                                                  "L'ancienne version reste récupérable (Bibliothèque > Versions)."_fr)
+                                    .withButton ("Remplacer", 1)
+                                    .withButton ("Annuler", 0),
+                                  [then] (int result)
+    {
+        if (result == 1 && then)
+            then();
+    });
+}
+
+bool presetExists (te::Plugin& plugin, const juce::String& name)
+{
+    return Presets::getNames (Presets::getKey (plugin)).contains (name.trim());
+}
+
 namespace
 {
     juce::File presetsRoot()
@@ -764,7 +791,7 @@ void PresetLibraryPanel::refresh()
 
         if (! fav)
             for (auto& c : EffectChains::listFactoryChains (q, cat))
-                items.add ({ Item::chain, c.name, {}, c.category, c.describe, false, true });
+                items.add ({ Item::chain, c.name, {}, c.category, "Style "_fr + c.style + " · "_fr + c.describe, false, true });
     }
 
     list.updateContent();

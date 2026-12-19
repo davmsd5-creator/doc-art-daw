@@ -108,6 +108,9 @@ namespace SelfTestKit
     /** Phase automation complète : envois, groupes, dessin, réglage fin, couper / rallumer, effacer, copier, session. */
     void addAutomationFullTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
+    /** Phase 5 : règle (formats), presets jamais écrasés sans confirmation, chaînes par style, Browser et Média, préécoute. */
+    void addBrowserTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)
     {

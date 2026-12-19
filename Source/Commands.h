@@ -123,6 +123,9 @@ namespace CommandIDs
         // Routage et groupes
         groupSelectedTracks,
         deleteUnusedTracks,
-        toggleTrackAutomation
+        toggleTrackAutomation,
+
+        // Phase 5 : Browser et Média (touche F)
+        showMediaBrowser
     };
 }

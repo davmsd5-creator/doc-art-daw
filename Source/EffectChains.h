@@ -36,6 +36,7 @@ namespace EffectChains
     struct ChainInfo
     {
         juce::String name, category, describe;
+        juce::String style;     // chaînes d'usine : Afrobeat, Pop / urbain, R&B / soul...
         bool favourite = false;
         bool factory = false;
         int version = 1;
@@ -65,6 +66,8 @@ namespace EffectChains
 
     /** Chaînes d'usine par rôle vocal, construites avec les effets natifs et leurs réglages réels. */
     juce::Array<ChainInfo> listFactoryChains (const juce::String& search = {}, const juce::String& category = {});
+    /** Les styles des chaînes d'usine (Afrobeat, Pop / urbain...). */
+    juce::StringArray getFactoryStyles();
     int loadFactoryChain (te::PluginList&, const juce::String& name, bool replace);
 
     //==============================================================================

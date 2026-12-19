@@ -357,20 +357,24 @@ void PresetBar::askName()
         if (sp == nullptr || name.trim().isEmpty())
             return;
 
-        juce::PopupMenu cats;
-        cats.addSectionHeader ("Catégorie (rôle vocal) :"_fr);
-        cats.addItem ("Sans catégorie"_fr, [sp, name]
+        auto saveWith = [sp, name] (const juce::String& category)
         {
-            if (sp != nullptr && PresetLibrary::savePreset (sp->plugin, name.trim(), {}))
-                sp->rebuildMenu();
-        });
+            if (sp == nullptr)
+                return;
 
-        for (auto& c : PresetLibrary::getCategories())
-            cats.addItem (c, [sp, name, c]
+            PresetLibrary::confirmReplace (PresetLibrary::presetExists (sp->plugin, name), name.trim(), [sp, name, category]
             {
-                if (sp != nullptr && PresetLibrary::savePreset (sp->plugin, name.trim(), c))
+                if (sp != nullptr && PresetLibrary::savePreset (sp->plugin, name.trim(), category))
                     sp->rebuildMenu();
             });
+        };
+
+        juce::PopupMenu cats;
+        cats.addSectionHeader ("Catégorie (rôle vocal) :"_fr);
+        cats.addItem ("Sans catégorie"_fr, [saveWith] { saveWith ({}); });
+
+        for (auto& c : PresetLibrary::getCategories())
+            cats.addItem (c, [saveWith, c] { saveWith (c); });
 
         cats.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sp.getComponent()));
     });

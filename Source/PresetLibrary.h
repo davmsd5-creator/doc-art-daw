@@ -18,6 +18,11 @@ namespace PresetLibrary
     /** Catégories par rôle vocal (§15, §21, §24). */
     juce::StringArray getCategories();
 
+    /** Un preset ou une chaîne personnelle ne s'écrase jamais sans confirmation : si `exists`, demande
+        « Remplacer » / « Annuler » (l'ancienne version reste dans Versions), sinon appelle `then` tout de suite. */
+    void confirmReplace (bool exists, const juce::String& what, std::function<void()> then);
+    bool presetExists (te::Plugin&, const juce::String& name);
+
     struct PresetInfo
     {
         juce::String name, pluginKey, category;

@@ -432,12 +432,18 @@ void InsertList::addChainItems (juce::PopupMenu& m)
                 if (sp == nullptr)
                     return;
 
-                if (auto l = sp->getList(); l != nullptr && EffectChains::save (*l, name, category))
+                PresetLibrary::confirmReplace (EffectChains::getNames().contains (name.trim()), name.trim(), [sp, name, category]
                 {
-                    if (sp->showMessage)
-                        sp->showMessage ("Chaîne « "_fr + name.trim() + " » enregistrée : "_fr + EffectChains::describe (*l)
-                                           + ". Clic sur une case vide d'une autre piste > Chaînes d'effets pour la recharger."_fr);
-                }
+                    if (sp == nullptr)
+                        return;
+
+                    if (auto l = sp->getList(); l != nullptr && EffectChains::save (*l, name, category))
+                    {
+                        if (sp->showMessage)
+                            sp->showMessage ("Chaîne « "_fr + name.trim() + " » enregistrée : "_fr + EffectChains::describe (*l)
+                                               + ". Clic sur une case vide d'une autre piste > Chaînes d'effets pour la recharger."_fr);
+                    }
+                });
             };
 
             cats.addItem ("Sans catégorie"_fr, [saveWith] { saveWith ({}); });
@@ -610,8 +616,14 @@ void InsertList::showPluginMenu (te::Plugin& plugin, int slot)
             askForText ("Enregistrer le réglage"_fr, "Nom du réglage (il se retrouve dans tous tes projets) :"_fr, "Mon réglage"_fr, "Enregistrer",
                         [p, sp] (juce::String name)
             {
-                if (name.trim().isNotEmpty() && Presets::save (*p, name) && sp != nullptr && sp->showMessage)
-                    sp->showMessage ("Réglage « "_fr + name.trim() + " » enregistré pour "_fr + EditHelpers::getPluginDisplayName (*p) + ".");
+                if (name.trim().isEmpty())
+                    return;
+
+                PresetLibrary::confirmReplace (PresetLibrary::presetExists (*p, name), name.trim(), [p, sp, name]
+                {
+                    if (PresetLibrary::savePreset (*p, name.trim(), {}) && sp != nullptr && sp->showMessage)
+                        sp->showMessage ("Réglage « "_fr + name.trim() + " » enregistré pour "_fr + EditHelpers::getPluginDisplayName (*p) + ".");
+                });
             });
         });
 

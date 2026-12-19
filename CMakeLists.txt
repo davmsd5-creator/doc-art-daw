@@ -67,6 +67,7 @@ set(DOCART_SOURCES
     Source/ArrangeView.cpp
     Source/Automation.cpp
     Source/AutomationActions.cpp
+    Source/Browser.cpp
     Source/Markers.cpp
     Source/Shortcuts.cpp
     Source/EffectChains.cpp
@@ -133,7 +134,8 @@ set(DOCART_SOURCES
     Source/SelfTestInspector.cpp
     Source/SelfTestConsole.cpp
     Source/SelfTestRouting.cpp
-    Source/SelfTestAutomationFull.cpp)
+    Source/SelfTestAutomationFull.cpp
+    Source/SelfTestBrowser.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

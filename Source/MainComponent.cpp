@@ -9,6 +9,7 @@
 #include "Mixer.h"
 #include "ProjectSafety.h"
 #include "HistoryPanel.h"
+#include "Browser.h"
 
 #ifndef DOCART_BUILD_NUMBER
  #define DOCART_BUILD_NUMBER 0
@@ -981,7 +982,8 @@ void MainComponent::importBeatWithChooser()
     });
 }
 
-void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition time, bool replaceExisting)
+void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition time, bool replaceExisting,
+                                 bool newUndoStep)
 {
     if (edit == nullptr || files.isEmpty())
         return;
@@ -1007,7 +1009,8 @@ void MainComponent::importFiles (const juce::StringArray& files, te::AudioTrack*
     if (target == nullptr)
         return;
 
-    edit->getUndoManager().beginNewTransaction ("Importer");
+    if (newUndoStep)
+        edit->getUndoManager().beginNewTransaction ("Importer");
 
     if (replaceExisting)
         for (auto c : target->getClips())
@@ -1488,6 +1491,12 @@ void MainComponent::showStudioSetup()
 
 void MainComponent::showLibraryPanel()
 {
+    showPanelWindow ("Bibliothèque : presets, collections, chaînes vocales"_fr,
+                     new PresetLibraryPanel (makeLibraryActions()), this);
+}
+
+PresetLibraryPanel::Actions MainComponent::makeLibraryActions()
+{
     PresetLibraryPanel::Actions actions;
     juce::Component::SafePointer<MainComponent> sp (this);
 
@@ -1540,8 +1549,114 @@ void MainComponent::showLibraryPanel()
              + ") : ajoute-le dans la console, puis recharge le preset."_fr;
     };
 
-    showPanelWindow ("Bibliothèque : presets, collections, chaînes vocales"_fr,
-                     new PresetLibraryPanel (actions), this);
+    return actions;
+}
+
+MediaBrowserPanel::Actions MainComponent::makeBrowserActions()
+{
+    MediaBrowserPanel::Actions actions;
+    const auto library = makeLibraryActions();
+    juce::Component::SafePointer<MainComponent> sp (this);
+
+    actions.loadPreset = library.loadPreset;
+    actions.loadChain = library.loadChain;
+    actions.showMessage = library.showMessage;
+    actions.projectFolder = [sp] { return sp != nullptr && sp->projectFile != juce::File() ? sp->projectFile.getParentDirectory() : juce::File(); };
+    actions.openProject = [sp] (const juce::File& f) { if (sp != nullptr) sp->openProjectWithPrompt (f); };
+
+    actions.addAudio = [sp] (const juce::File& f, bool beat, bool reference) -> juce::String
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return "Ouvre d'abord une session."_fr;
+
+        if (! f.existsAsFile())
+            return "Fichier introuvable : "_fr + f.getFullPathName();
+
+        auto& edit = *sp->edit;
+        edit.getUndoManager().beginNewTransaction ("Ajouter depuis le Browser");
+
+        if (beat)
+        {
+            auto beatTrack = VocalSession::findTrack (edit, VocalSession::Role::beat);
+
+            if (beatTrack == nullptr || beatTrack->getClips().isEmpty())
+            {
+                sp->importFiles (juce::StringArray (f.getFullPathName()), beatTrack, 0_tp, false, false);
+                return "Beat « "_fr + f.getFileName() + " » ajouté sur la piste Beat."_fr;
+            }
+
+            auto extra = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, beatTrack), nullptr, true);
+
+            if (extra == nullptr)
+                return "Impossible d'ajouter une piste."_fr;
+
+            extra->setName ("Beat " + f.getFileNameWithoutExtension());
+            extra->setColour (VocalSession::getRoleColour (VocalSession::Role::beat).darker (0.25f));
+            sp->importFiles (juce::StringArray (f.getFullPathName()), extra.get(), 0_tp, false, false);
+            return "La piste Beat a déjà un son : « "_fr + f.getFileName() + " » ajouté sur une piste en plus (« "_fr + extra->getName() + " »)."_fr;
+        }
+
+        const auto name = (reference ? "Référence - "_fr : juce::String()) + f.getFileNameWithoutExtension();
+        auto* track = EditHelpers::addAudioTrack (edit, nullptr, name);
+
+        if (track == nullptr)
+            return "Impossible d'ajouter une piste."_fr;
+
+        sp->importFiles (juce::StringArray (f.getFullPathName()), track, 0_tp, false, false);
+
+        if (reference)
+        {
+            track->setMute (true);
+            return "Référence ajoutée sur la piste « "_fr + name + " », coupée (M) pour ne pas sortir dans le mix : "_fr
+                   "rallume-la pour comparer. Cmd+Z pour l'enlever."_fr;
+        }
+
+        return "« "_fr + f.getFileName() + " » ajouté sur une nouvelle piste (« "_fr + name + " »). Cmd+Z pour l'enlever."_fr;
+    };
+
+    actions.addPlugin = [sp] (const MediaBrowser::Entry& e) -> juce::String
+    {
+        if (sp == nullptr || sp->edit == nullptr)
+            return "Ouvre d'abord une session."_fr;
+
+        auto* audio = dynamic_cast<te::AudioTrack*> (sp->arrangeView != nullptr ? sp->arrangeView->getViewState().getSelectedTrack() : nullptr);
+
+        if (audio == nullptr)
+            return "Sélectionne d'abord la piste qui doit recevoir l'effet."_fr;
+
+        te::Plugin::Ptr p;
+
+        if (e.factory)
+        {
+            p = sp->edit->getPluginCache().createNewPlugin (e.key, {});
+        }
+        else
+        {
+            for (auto& d : sp->engine.getPluginManager().knownPluginList.getTypes())
+                if (d.createIdentifierString() == e.key)
+                {
+                    if (d.isInstrument)
+                        return "« "_fr + e.name + " » est un instrument : les instruments viendront plus tard dans DOC ART STUDIO."_fr;
+
+                    p = sp->edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, d);
+                    break;
+                }
+        }
+
+        if (p == nullptr)
+            return "« "_fr + e.name + " » n'a pas pu être chargé."_fr;
+
+        sp->edit->getUndoManager().beginNewTransaction ("Ajouter un effet : "_fr + e.name);
+        Mixer::insertAt (audio->pluginList, p, Mixer::getInserts (audio->pluginList).size());
+        return "« "_fr + e.name + " » ajouté en dernier effet sur "_fr + audio->getName() + ". Cmd+Z pour l'enlever.";
+    };
+
+    return actions;
+}
+
+void MainComponent::showBrowserPanel()
+{
+    showPanelWindow ("Browser et Média"_fr, new MediaBrowserPanel (engine, makeBrowserActions()), this);
 }
 
 void MainComponent::showAbout()
@@ -2780,7 +2895,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                                     toggleSnap, normaliseClips, addSection, toggleMixer, showPluginScanner, exportAudio, tuneClip, alignClips, reduceBreaths, analyseBeat, proposeMix, prepareMaster,
                                     showAutomation, toggleAutomationRead,
                                     addMarker, nextMarker, previousMarker, nudgeLeft, nudgeRight, nudgeLeftGrid, nudgeRightGrid, editShortcuts,
-                                    saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary,
+                                    saveNewVersion, showHistory, findMissingFiles, gatherAudioFiles, showPresetLibrary, showMediaBrowser,
                                     zoomIn, zoomOut, zoomToFit,
                                     trackHeightUp, trackHeightDown, allTracksHeightUp, allTracksHeightDown, cutSilences,
                                     waveZoomIn, waveZoomOut, waveZoomReset, toggleInspector, toggleChannelRack, groupSelectedTracks, deleteUnusedTracks, toggleTrackAutomation,
@@ -2923,6 +3038,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case showPluginScanner: info.setInfo ("Rechercher mes plugins (VST3 / AU)...", "Trouver tes plugins VST3 et AU", "Studio", 0); break;
         case showPresetLibrary: info.setInfo ("Bibliothèque : presets, collections, chaînes vocales..."_fr,
                                               "Presets par rôle vocal, collections personnelles et chaînes d'effets"_fr, "Studio", 0); break;
+        case showMediaBrowser:  info.setInfo ("Browser et Média..."_fr,
+                                              "Sons, beats, plugins, presets, chaînes, références, projets récents, avec préécoute"_fr, "Studio", 0);
+                                info.addDefaultKeypress ('f', 0); break;
 
         case playStop:          info.setInfo ("Lecture / Stop", "Lecture / Stop", "Transport", 0);
                                 info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
@@ -3030,6 +3148,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case about:             showAbout(); return true;
         case showPluginScanner: MixerView::showPluginScanner (engine, this); return true;
         case showPresetLibrary: showLibraryPanel(); return true;
+        case showMediaBrowser:  showBrowserPanel(); return true;
         default: break;
     }
 
@@ -3375,6 +3494,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 
         case 4:
             m.addCommandItem (cm, importBeat);
+            m.addCommandItem (cm, showMediaBrowser);
             m.addCommandItem (cm, showPresetLibrary);
             m.addSeparator();
             m.addCommandItem (cm, gatherAudioFiles);
@@ -3447,6 +3567,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (cm, toggleMixer);
             m.addCommandItem (cm, toggleChannelRack);
             m.addCommandItem (cm, showHistory);
+            m.addCommandItem (cm, showMediaBrowser);
             m.addCommandItem (cm, showPresetLibrary);
             m.addSeparator();
 

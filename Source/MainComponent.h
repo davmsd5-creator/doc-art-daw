@@ -10,6 +10,7 @@
 #include "Align.h"
 #include "Clean.h"
 #include "BeatAnalysis.h"
+#include "Browser.h"
 #include "AutoMix.h"
 #include "AutoMaster.h"
 #include "SilencePanel.h"
@@ -70,6 +71,7 @@ public:
     bool openSessionForTest (const juce::File& f)               { return openProjectFile (f); }
     juce::File getProjectFileForTest() const                    { return projectFile; }
     StartScreen& getStartScreenForTest()                        { return startScreen; }
+    MediaBrowserPanel::Actions makeBrowserActionsForTest()      { return makeBrowserActions(); }
 
     /** Comme un vrai enregistrement : l'état d'avant est noté, `record` pose la prise, puis l'arrêt est traité
         exactement comme après la touche Stop (rangement dans les couloirs 0,7 s plus tard, sauvegarde). */
@@ -128,7 +130,8 @@ private:
     void maybeSaveChanges (std::function<void (bool proceed)>);
 
     void importBeatWithChooser();
-    void importFiles (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition, bool replaceExisting);
+    void importFiles (const juce::StringArray& files, te::AudioTrack* target, te::TimePosition, bool replaceExisting,
+                      bool newUndoStep = true);
     void offerTempoFromFileName (const juce::File& original);
     /** Écoute le beat (tempo et tonalité) et propose de régler la session comme lui (V5). */
     void offerBeatAnalysis (const juce::File& original, const juce::File& audio, bool fromMenu);
@@ -230,6 +233,9 @@ private:
     void onRecordingStopped();
     void showStudioSetup();
     void showLibraryPanel();
+    void showBrowserPanel();
+    PresetLibraryPanel::Actions makeLibraryActions();
+    MediaBrowserPanel::Actions makeBrowserActions();
     void showAbout();
 
     juce::File getProjectFolder() const     { return projectFile.getParentDirectory(); }

@@ -517,9 +517,45 @@ namespace
                 { "docartComp", true, { { "threshold", -19 }, { "ratio", 2.5f }, { "attack", 8 }, { "release", 160 },
                                         { "sidechainHpf", 100 } } },
                 { "docartLimiter", true, { { "gain", 2 }, { "ceiling", -1 } } } } },
+            { "Afrobeat Backs", "Backs", {
+                { "docartVoix", true, { { "lowcut", 150 }, { "mud", -3 }, { "presence", 1 }, { "air", 3 },
+                                        { "deess", 5 }, { "threshold", -20 }, { "ratio", 3 }, { "output", -4 } } },
+                { "docartImager", true, { { "midWidth", 145 }, { "highWidth", 160 }, { "monoBass", 1 } } },
+                { "docartDelay", true, { { "note", 6 }, { "feedback", 25 }, { "ducking", 40 }, { "mix", 14 } } },
+                { "docartReverb", true, { { "space", 3 }, { "decay", 2.2f }, { "predelay", 30 }, { "mix", 20 } } } } },
+            { "Afrobeat Ad-libs", "Ad-libs", {
+                { "docartVoix", true, { { "lowcut", 160 }, { "presence", 3.5f }, { "air", 3 },
+                                        { "threshold", -22 }, { "ratio", 4 }, { "attack", 6 }, { "release", 90 },
+                                        { "saturation", 20 }, { "output", -3 } } },
+                { "docartSaturation", true, { { "drive", 9 }, { "type", 1 }, { "mix", 50 } } },
+                { "docartDelay", true, { { "note", 5 }, { "mode", 1 }, { "feedback", 40 }, { "ducking", 45 }, { "mix", 22 } } },
+                { "docartReverb", true, { { "space", 3 }, { "decay", 1.6f }, { "predelay", 20 }, { "mix", 15 } } } } },
         };
         return chains;
     }
+
+    /** Le style musical d'une chaîne d'usine (en plus de son rôle vocal). */
+    juce::String styleFor (const juce::String& name)
+    {
+        if (name.startsWith ("Afrobeat"))   return "Afrobeat";
+        if (name == "Modern Lead Vocal" || name == "Wide Backing Vocals")  return "Pop / urbain";
+        if (name == "Smooth Vocal Chain")   return "R&B / soul";
+        if (name == "Choir Bus")            return "Gospel / chorale";
+        if (name == "Aggressive Ad-libs")   return "Rap / trap";
+        if (name == "Clean Speech")         return "Parole (podcast, voix off)";
+        return {};
+    }
+}
+
+juce::StringArray getFactoryStyles()
+{
+    juce::StringArray out;
+
+    for (auto& fc : factoryChains())
+        out.addIfNotAlreadyThere (styleFor (fc.name));
+
+    out.removeEmptyStrings();
+    return out;
 }
 
 juce::Array<ChainInfo> listFactoryChains (const juce::String& search, const juce::String& category)
@@ -531,6 +567,7 @@ juce::Array<ChainInfo> listFactoryChains (const juce::String& search, const juce
         ChainInfo c;
         c.name = fc.name;
         c.category = fc.category;
+        c.style = styleFor (fc.name);
         c.factory = true;
 
         for (auto& s : fc.steps)
@@ -542,7 +579,7 @@ juce::Array<ChainInfo> listFactoryChains (const juce::String& search, const juce
             continue;
 
         if (search.trim().isNotEmpty()
-            && ! (c.name + " " + c.category + " " + c.describe).containsIgnoreCase (search.trim()))
+            && ! (c.name + " " + c.category + " " + c.style + " " + c.describe).containsIgnoreCase (search.trim()))
             continue;
 
         out.add (c);

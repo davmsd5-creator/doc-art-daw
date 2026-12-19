@@ -549,6 +549,102 @@ te::MarkerClip* TimeRuler::markerAt (juce::Point<float> p) const
     return nullptr;
 }
 
+//==============================================================================
+namespace
+{
+    const juce::Identifier rulerFormatId ("docartRulerFormat");
+    constexpr int timecodeFps = 25;
+}
+
+TimeRuler::Format TimeRuler::getFormat (const te::Edit& edit)
+{
+    const int v = (int) edit.state.getProperty (rulerFormatId, 0);
+    return v >= 0 && v <= 3 ? (Format) v : Format::bars;
+}
+
+void TimeRuler::setFormat (te::Edit& edit, Format f)
+{
+    if (getFormat (edit) == f)
+        return;
+
+    edit.state.setProperty (rulerFormatId, (int) f, nullptr);
+    edit.markAsChanged();
+}
+
+juce::String TimeRuler::getFormatName (Format f)
+{
+    switch (f)
+    {
+        case Format::seconds:   return "Secondes (minutes:secondes)";
+        case Format::samples:   return "Échantillons"_fr;
+        case Format::timecode:  return "Timecode (heures:minutes:secondes:images, 25 i/s)";
+        case Format::bars:      break;
+    }
+
+    return "Mesures et temps";
+}
+
+juce::String TimeRuler::formatTime (te::Edit& edit, te::TimePosition t, Format f)
+{
+    const double s = juce::jmax (0.0, t.inSeconds());
+
+    switch (f)
+    {
+        case Format::seconds:
+        {
+            const int m = (int) std::floor (s / 60.0 + 1.0e-9);
+            const double rest = juce::jmax (0.0, s - m * 60.0);
+            auto text = juce::String (rest, 1).replaceCharacter ('.', ',');
+            return juce::String (m) + ":" + (rest < 9.95 ? "0" : "") + text;
+        }
+
+        case Format::samples:
+        {
+            auto rate = edit.engine.getDeviceManager().getSampleRate();
+            if (rate <= 0.0) rate = 44100.0;
+            auto digits = juce::String ((juce::int64) std::llround (s * rate));
+            juce::String out;
+
+            for (int i = 0; i < digits.length(); ++i)
+            {
+                if (i > 0 && (digits.length() - i) % 3 == 0)
+                    out << " ";
+                out << digits[i];
+            }
+
+            return out;
+        }
+
+        case Format::timecode:
+        {
+            const auto frames = (juce::int64) std::floor (s * timecodeFps + 1.0e-6);
+            const auto secs = frames / timecodeFps;
+            return juce::String::formatted ("%02d:%02d:%02d:%02d", (int) (secs / 3600), (int) ((secs / 60) % 60),
+                                            (int) (secs % 60), (int) (frames % timecodeFps));
+        }
+
+        case Format::bars:
+            break;
+    }
+
+    return EditHelpers::formatBarsBeats (edit, t).upToFirstOccurrenceOf (" . ", false, false);
+}
+
+juce::PopupMenu TimeRuler::createFormatMenu (te::Edit& edit, std::function<void()> changed)
+{
+    juce::PopupMenu m;
+    te::Edit* e = &edit;
+
+    for (auto f : { Format::bars, Format::seconds, Format::samples, Format::timecode })
+        m.addItem (getFormatName (f), true, getFormat (edit) == f, [e, f, changed]
+        {
+            setFormat (*e, f);
+            if (changed) changed();
+        });
+
+    return m;
+}
+
 void TimeRuler::showMarkerMenu (te::MarkerClip* marker, te::TimePosition at)
 {
     auto& edit = viewState.edit;
@@ -606,6 +702,11 @@ void TimeRuler::showMarkerMenu (te::MarkerClip* marker, te::TimePosition at)
 
         m.addSubMenu ("Aller au repère", go);
     }
+
+    m.addSeparator();
+    juce::Component::SafePointer<TimeRuler> self (this);
+    m.addSubMenu ("Règle : afficher en ("_fr + getFormatName (getFormat (edit)).upToFirstOccurrenceOf (" (", false, false) + ")",
+                  createFormatMenu (edit, [self] { if (self != nullptr) self->repaint(); }));
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
@@ -708,9 +809,11 @@ void TimeRuler::paint (juce::Graphics& g)
             for (size_t j = i + 1; j < lines.size(); ++j)
                 if (lines[j].isBar) { barWidth = lines[j].x - lines[i].x; break; }
 
+    const auto format = getFormat (viewState.edit);
+    const float minSpacing = format == Format::bars ? 38.0f : format == Format::seconds ? 52.0f : 92.0f;
     int labelEvery = 1;
 
-    while (barWidth * (float) labelEvery < 38.0f && labelEvery < 256)
+    while (barWidth * (float) labelEvery < minSpacing && labelEvery < 256)
         labelEvery *= 2;
 
     g.setFont (Theme::font (11.5f, true));
@@ -726,7 +829,9 @@ void TimeRuler::paint (juce::Graphics& g)
             if (labelled)
             {
                 g.setColour (Theme::text.withAlpha (0.85f));
-                g.drawText (juce::String (l.barNumber), juce::Rectangle<float> (l.x + 4.0f, 3.0f, 40.0f, 14.0f),
+                const auto label = format == Format::bars ? juce::String (l.barNumber)
+                                                          : formatTime (viewState.edit, te::TimePosition::fromSeconds (viewState.xToTime (l.x)), format);
+                g.drawText (label, juce::Rectangle<float> (l.x + 4.0f, 3.0f, minSpacing * (float) labelEvery - 6.0f, 14.0f),
                             juce::Justification::centredLeft, false);
             }
         }

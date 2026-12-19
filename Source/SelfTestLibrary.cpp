@@ -236,8 +236,20 @@ void SelfTestKit::addLibraryTests (MainComponent& mc, std::vector<Step>& steps, 
         edit.getUndoManager().beginNewTransaction ("Chaîne d'usine"_fr);
         const int added = EffectChains::loadFactoryChain (st->b->pluginList, "Afrobeat Lead Chain", true);
         const auto loaded = EffectChains::describe (st->b->pluginList);
-        check (factory.size() == 7 && added == 6 && loaded.contains ("Voix") && loaded.contains ("Reverb"),
-               "Chaînes d'usine : 7 chaînes par rôle, Afrobeat Lead Chain chargée (6 effets réels : "_fr + loaded + ")");
+        check (factory.size() == 9 && added == 6 && loaded.contains ("Voix") && loaded.contains ("Reverb"),
+               "Chaînes d'usine : 9 chaînes par rôle, Afrobeat Lead Chain chargée (6 effets réels : "_fr + loaded + ")");
+
+        // Par style et par rôle : les chaînes Afrobeat couvrent Lead, Backs et Ad-libs, chargées pour de vrai
+        const auto afro = EffectChains::listFactoryChains ("Afrobeat");
+        juce::StringArray roles;
+        for (auto& c : afro) roles.add (c.category + " (" + c.style + ")");
+        edit.getUndoManager().beginNewTransaction ("Chaîne d'usine"_fr);
+        const int backs = EffectChains::loadFactoryChain (st->b->pluginList, "Afrobeat Backs", true);
+        const auto backsText = EffectChains::describe (st->b->pluginList);
+        check (afro.size() == 3 && roles.joinIntoString (", ") == "Lead (Afrobeat), Backs (Afrobeat), Ad-libs (Afrobeat)"
+                 && EffectChains::getFactoryStyles().size() >= 5 && backs == 4 && backsText.contains ("Reverb"),
+               "Chaînes d'usine par style et rôle : "_fr + roles.joinIntoString (", ") + " ; styles : "
+                 + EffectChains::getFactoryStyles().joinIntoString (", ") + " ; Afrobeat Backs chargée : "_fr + backsText);
         next();
     });
 
