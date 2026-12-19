@@ -274,7 +274,7 @@ void SelfTestKit::addBrowserTests (MainComponent& mc, std::vector<Step>& steps, 
         const int expectedRecent = AppSettings::get() != nullptr ? AppSettings::get()->getRecentProjects().size() : 0;
         const bool untouched = te::getAudioTracks (*sp->getEdit()).size() == tracksBefore;
 
-        check (audio && found == 1 && beats && plugins >= 14 && family && presets && afro == 3 && chainDetail.contains ("Afrobeat")
+        check (audio && found == 1 && beats && plugins >= 13 && family && presets && afro == 3 && chainDetail.contains ("Afrobeat")
                  && added && refs && recent == expectedRecent && untouched,
                "Browser et Média : Audio (2 sons, recherche « lead » : "_fr + juce::String (found) + "), Beats (1 : " + beatDetail + "), Plugins ("
                  + juce::String (plugins) + ", ex. " + pluginDetail + "), Presets (« Lead perso » et usine), Chaînes Afrobeat ("_fr + juce::String (afro)

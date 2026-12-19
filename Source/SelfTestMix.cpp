@@ -149,10 +149,10 @@ void SelfTestKit::addMixTests (MainComponent& mc, std::vector<Step>& steps, Chec
 
         check (std::abs (Tracks::getSendDb (*choirs, 0) + 10.0f) < 0.1f && std::abs (choirs->getVolumePlugin()->getPan() + 0.8f) < 0.01f,
                "Les chœurs : plus de reverb (-10 dB) et très écartés"_fr);
-        check (std::abs (Tracks::getSendDb (*adlibs, 1) + 14.0f) < 0.1f && insertOf<DenoisePlugin> (adlibs) != nullptr
-                 && std::abs (insertOf<DenoisePlugin> (adlibs)->reduction->getCurrentValue() - 14.0f) < 0.01f,
-               "Les ad-libs : plus de delay (-14 dB), et DOC ART Nettoyage « Moyen » car leur bruit de fond s'entend"_fr);
-        check (insertOf<DenoisePlugin> (lead) == nullptr, "Pas de nettoyage sur le lead, qui n'a pas de bruit de fond"_fr);
+        check (std::abs (Tracks::getSendDb (*adlibs, 1) + 14.0f) < 0.1f,
+               "Les ad-libs : plus de delay (-14 dB)"_fr);
+        check ([&] { for (auto p : adlibs->pluginList) if (p->getPluginType() == "docartNettoyage") return false; return true; }(),
+               "Phase 6 : plus d'ancien Nettoyage ajouté par le mix automatique, même quand le bruit de fond s'entend"_fr);
 
         auto* voice = insertOf<VoiceChainPlugin> (lead);
         const bool slow = EditHelpers::getBpm (edit) < 95.0;

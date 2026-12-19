@@ -584,6 +584,10 @@ static void setupFxTrack (te::AudioTrack& t, int bus, const juce::String& effect
             d->feedbackValue = -9.0f;
             d->lengthMs = juce::jlimit (20, 2000, juce::roundToInt (60000.0 / juce::jmax (30.0, EditHelpers::getBpm (edit)) * 0.75));
         }
+        else if (auto native = dynamic_cast<NativePlugin*> (fx.get()))
+        {
+            native->setValue ("mix", 100.0f);    // Reverb et Delay DOC ART sur une piste de retour : 100 % d'effet
+        }
 
         t.pluginList.insertPlugin (fx, 1, nullptr);
     }

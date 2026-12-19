@@ -89,7 +89,6 @@ set(DOCART_SOURCES
     Source/Tuning.cpp
     Source/Align.cpp
     Source/Clean.cpp
-    Source/Denoise.cpp
     Source/BeatAnalysis.cpp
     Source/AutoMix.cpp
     Source/Loudness.cpp
@@ -105,6 +104,8 @@ set(DOCART_SOURCES
     Source/Fx/FxEq.cpp
     Source/Fx/FxDisplays.cpp
     Source/Fx/FxDynamics.cpp
+    Source/Fx/FxCompPro.cpp
+    Source/Fx/FxCompProUi.cpp
     Source/Fx/FxSpace.cpp
     Source/Fx/FxColour.cpp
     Source/SelfTest.cpp
@@ -116,7 +117,6 @@ set(DOCART_SOURCES
     Source/SelfTestTuning.cpp
     Source/SelfTestAlign.cpp
     Source/SelfTestClean.cpp
-    Source/SelfTestDenoise.cpp
     Source/SelfTestBeat.cpp
     Source/SelfTestMix.cpp
     Source/SelfTestMaster.cpp
@@ -135,7 +135,8 @@ set(DOCART_SOURCES
     Source/SelfTestConsole.cpp
     Source/SelfTestRouting.cpp
     Source/SelfTestAutomationFull.cpp
-    Source/SelfTestBrowser.cpp)
+    Source/SelfTestBrowser.cpp
+    Source/SelfTestCompPro.cpp)
 
 target_sources(DocArtStudio PRIVATE ${DOCART_SOURCES})
 target_include_directories(DocArtStudio PRIVATE Source)

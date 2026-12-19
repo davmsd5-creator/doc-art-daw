@@ -122,6 +122,8 @@ std::unique_ptr<te::Edit> loadAutosave (te::Engine& engine, const juce::File& au
     if (! state.isValid())
         return {};
 
+    Fx::CompPro::upgradeLegacyCompressors (state);
+
     auto id = te::ProjectItemID::fromProperty (state, te::IDs::projectID);
 
     if (! id.isValid())

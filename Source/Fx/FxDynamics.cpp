@@ -1,6 +1,6 @@
 // =============================================================================
-//  Les effets de dynamique DOC ART (V6, étape 2)
-//  Compresseur, Gate / Expander, De-Esser, Transient Shaper, Limiteur / Maximiseur.
+//  Les effets de dynamique DOC ART (V6, étape 2) ; le compresseur est Comp Pro (FxCompPro.cpp)
+//  Gate / Expander, De-Esser, Transient Shaper, Limiteur / Maximiseur.
 //  Tous liés en stéréo (les deux canaux baissent ensemble : l'image ne bouge pas).
 // =============================================================================
 
@@ -27,113 +27,6 @@ namespace
         auto* p = h.getParam (id);
         return p != nullptr ? p->get() : 0.0f;
     }
-
-    //==============================================================================
-    // Compresseur
-    //==============================================================================
-    class CompProcessor  : public Processor
-    {
-    public:
-        explicit CompProcessor (const Descriptor& d)
-        {
-            Index i (d);
-            thr = i ("threshold"); rat = i ("ratio"); att = i ("attack"); rel = i ("release"); autoRel = i ("autoRelease");
-            kn = i ("knee"); det = i ("detection"); hpf = i ("sidechainHpf"); mk = i ("makeup"); autoMk = i ("autoMakeup"); mx = i ("mix");
-        }
-
-        void prepare (double sampleRate, int) override
-        {
-            sr = sampleRate;
-            rmsCoef = Dsp::timeCoef (sr, 0.010);
-            sustainCoef = Dsp::timeCoef (sr, 0.4);
-            reset();
-        }
-
-        void reset() override
-        {
-            filter.reset();
-            ms = 0.0f;
-            grDb = 0.0f;
-            sustained = 0.0f;
-            designedHpf = -1.0f;
-        }
-
-        static float autoMakeupDb (float threshold, float ratio, float knee)
-        {
-            return -0.5f * Dsp::compressorGainDb (-10.0f, threshold, ratio, knee);
-        }
-
-        void process (float* const* ch, int nc, int n, const float* p, const ProcessContext&) noexcept override
-        {
-            const float threshold = p[thr], ratio = p[rat], knee = p[kn], mix = p[mx] / 100.0f;
-            const bool rms = p[det] > 0.5f, autoRelease = p[autoRel] > 0.5f;
-            const float aCoef = Dsp::timeCoef (sr, p[att] / 1000.0);
-            const float rFixed = Dsp::timeCoef (sr, p[rel] / 1000.0);
-            const float makeup = p[mk] + (p[autoMk] > 0.5f ? autoMakeupDb (threshold, ratio, knee) : 0.0f);
-
-            if (p[hpf] != designedHpf)
-            {
-                filter.c = Dsp::highPass (sr, p[hpf], 0.7071);
-                designedHpf = p[hpf];
-            }
-
-            const bool filtering = p[hpf] > 21.0f;
-            float maxReduction = 0.0f, level = -120.0f;
-
-            for (int i = 0; i < n; ++i)
-            {
-                float d = 0.0f;
-
-                for (int c = 0; c < nc; ++c)
-                {
-                    const float x = ch[c][i];
-                    d = juce::jmax (d, std::abs (filtering ? filter.process (x, c) : x));
-                }
-
-                if (rms)
-                {
-                    ms = d * d + (ms - d * d) * rmsCoef;
-                    level = ms > 1.0e-12f ? 10.0f * std::log10 (ms) : -120.0f;
-                }
-                else
-                {
-                    level = gainToDb (d);
-                }
-
-                const float target = Dsp::compressorGainDb (level, threshold, ratio, knee);
-                float rCoef = rFixed;
-
-                if (autoRelease)
-                {
-                    // Relâchement selon la musique : court après un coup isolé, long quand ça compresse sans arrêt
-                    sustained = -grDb + (sustained + grDb) * sustainCoef;
-                    const float hold = juce::jlimit (0.0f, 1.0f, sustained / juce::jmax (0.5f, -grDb + 0.5f));
-                    rCoef = Dsp::timeCoef (sr, (0.4 + 2.6 * hold) * p[rel] / 1000.0);
-                }
-
-                grDb = target + (grDb - target) * (target < grDb ? aCoef : rCoef);
-                const float g = dbToGain (grDb + makeup);
-                const float k = 1.0f + mix * (g - 1.0f);
-
-                for (int c = 0; c < nc; ++c)
-                    ch[c][i] *= k;
-
-                maxReduction = juce::jmax (maxReduction, -grDb);
-            }
-
-            if (meters != nullptr)
-            {
-                Meters::raise (meters->reduction, maxReduction);
-                meters->values[0] = level;
-            }
-        }
-
-    private:
-        int thr, rat, att, rel, autoRel, kn, det, hpf, mk, autoMk, mx;
-        double sr = 44100.0;
-        Dsp::Biquad filter;
-        float ms = 0.0f, grDb = 0.0f, sustained = 0.0f, rmsCoef = 0.0f, sustainCoef = 0.0f, designedHpf = -1.0f;
-    };
 
     //==============================================================================
     // Gate / Expander
@@ -525,84 +418,6 @@ namespace
     {
         return std::make_unique<DynamicsDisplay> (h, std::move (c));
     }
-}
-
-//==============================================================================
-const Descriptor& compDescriptor()
-{
-    static const Descriptor d = []
-    {
-        Descriptor d;
-        d.xmlType = "docartComp";
-        d.name = "Compresseur";
-        d.shortName = "Comp";
-        d.menuHint = "compresseur, parallèle possible"_fr;
-        d.category = "Dynamique";
-        d.tagline = "Égalise le volume : ce qui dépasse le seuil est baissé selon le ratio. Mélange = compression parallèle."_fr;
-        d.params = {
-            db ("threshold", "Seuil", "SEUIL", -60.0f, 0.0f, -18.0f),
-            ratio ("ratio", "Ratio", "RATIO", 1.0f, 20.0f, 4.0f, 4.0f),
-            db ("knee", "Genou", "GENOU", 0.0f, 24.0f, 6.0f),
-            ms ("attack", "Attaque", "ATTAQUE", 0.1f, 200.0f, 10.0f, 10.0f),
-            ms ("release", "Relâchement"_fr, "RELÂCHEMENT"_fr, 10.0f, 2000.0f, 120.0f, 150.0f),
-            toggle ("autoRelease", "Relâchement automatique"_fr, "AUTO", false),
-            choice ("detection", "Détection"_fr, "DÉTECTION"_fr, { "Crête"_fr, "RMS" }, 1),
-            hz ("sidechainHpf", "Coupe-bas du détecteur"_fr, "COUPE-BAS DÉT."_fr, 20.0f, 500.0f, 20.0f, 80.0f),
-            db ("makeup", "Gain de compensation", "COMPENSATION", -12.0f, 24.0f, 0.0f),
-            toggle ("autoMakeup", "Compensation automatique", "AUTO", true),
-            percent ("mix", "Mélange (parallèle)"_fr, "MÉLANGE"_fr, 0.0f, 100.0f, 100.0f),
-        };
-        d.sections = {
-            { "COMPRESSION", { "threshold", "ratio", "knee" } },
-            { "TEMPS", { "attack", "release", "autoRelease" } },
-            { "DÉTECTEUR"_fr, { "detection", "sidechainHpf" } },
-            { "SORTIE", { "makeup", "autoMakeup", "mix" } },
-        };
-        d.presets = {
-            { "Voix : naturelle", { { "threshold", -20 }, { "ratio", 2.5f }, { "attack", 15 }, { "release", 150 }, { "knee", 6 } } },
-            { "Voix : devant (rap, afro)", { { "threshold", -24 }, { "ratio", 4 }, { "attack", 5 }, { "release", 80 }, { "knee", 3 } } },
-            { "Voix : douce (kizomba, zouk)", { { "threshold", -18 }, { "ratio", 2 }, { "attack", 25 }, { "release", 250 }, { "knee", 9 } } },
-            { "Bus voix : colle", { { "threshold", -16 }, { "ratio", 1.8f }, { "attack", 30 }, { "release", 300 }, { "autoRelease", 1 },
-                                    { "knee", 6 } } },
-            { "Parallèle (New York)"_fr, { { "threshold", -35 }, { "ratio", 8 }, { "attack", 2 }, { "release", 100 }, { "mix", 40 } } },
-            { "Beat : punch", { { "threshold", -14 }, { "ratio", 3 }, { "attack", 30 }, { "release", 120 }, { "sidechainHpf", 80 },
-                                { "detection", 0 } } },
-            // Rôles vocaux (cahier des charges V6, §9.3) : mêmes réglages que la bibliothèque centrale
-            { "Modern Lead", { { "threshold", -20 }, { "ratio", 3 }, { "attack", 12 }, { "release", 140 }, { "knee", 6 } } },
-            { "Afrobeat Lead", { { "threshold", -24 }, { "ratio", 4 }, { "attack", 5 }, { "release", 80 }, { "knee", 3 }, { "sidechainHpf", 90 } } },
-            { "Smooth Lead", { { "threshold", -18 }, { "ratio", 2 }, { "attack", 25 }, { "release", 250 }, { "knee", 9 } } },
-            { "Choir Compression", { { "threshold", -20 }, { "ratio", 2.5f }, { "attack", 30 }, { "release", 300 }, { "knee", 9 } } },
-            { "Harmony Control", { { "threshold", -22 }, { "ratio", 3.5f }, { "attack", 15 }, { "release", 180 }, { "knee", 6 } } },
-            { "Soft Backings", { { "threshold", -18 }, { "ratio", 2 }, { "attack", 30 }, { "release", 280 }, { "knee", 9 } } },
-            { "Present Backings", { { "threshold", -23 }, { "ratio", 3.5f }, { "attack", 10 }, { "release", 120 }, { "knee", 4 } } },
-            { "Aggressive Ad-libs", { { "threshold", -26 }, { "ratio", 6 }, { "attack", 3 }, { "release", 70 }, { "knee", 2 } } },
-            { "Smooth Ad-libs", { { "threshold", -20 }, { "ratio", 2.5f }, { "attack", 18 }, { "release", 200 }, { "knee", 8 } } },
-            { "Vocal Glue", { { "threshold", -16 }, { "ratio", 1.8f }, { "attack", 30 }, { "release", 300 }, { "autoRelease", 1 }, { "knee", 6 } } },
-            { "Vocal Density", { { "threshold", -28 }, { "ratio", 5 }, { "attack", 8 }, { "release", 110 }, { "mix", 55 }, { "knee", 4 } } },
-            { "Clean Speech", { { "threshold", -19 }, { "ratio", 2.5f }, { "attack", 8 }, { "release", 160 }, { "knee", 8 }, { "sidechainHpf", 100 } } },
-            { "Podcast Voice", { { "threshold", -21 }, { "ratio", 3 }, { "attack", 6 }, { "release", 130 }, { "knee", 6 }, { "sidechainHpf", 80 } } },
-            { "Parallel Vocal Punch", { { "threshold", -35 }, { "ratio", 8 }, { "attack", 2 }, { "release", 100 }, { "mix", 40 } } },
-            { "Afrobeat Vocal Density", { { "threshold", -32 }, { "ratio", 6 }, { "attack", 4 }, { "release", 90 }, { "mix", 45 }, { "sidechainHpf", 90 } } },
-        };
-        d.createProcessor = [] { return std::make_unique<CompProcessor> (compDescriptor()); };
-        d.createDisplay = [] (EditorHost& h)
-        {
-            DynamicsDisplay::Config c;
-            c.transfer = [&h] (float in)
-            {
-                const float t = param (h, "threshold"), r = param (h, "ratio"), k = param (h, "knee");
-                const float makeup = param (h, "makeup") + (param (h, "autoMakeup") > 0.5f ? CompProcessor::autoMakeupDb (t, r, k) : 0.0f);
-                return in + Dsp::compressorGainDb (in, t, r, k) + makeup;
-            };
-            return dynamicsDisplay (h, c);
-        };
-        d.displayHeight = 170;
-        d.width = 980;
-        d.height = 420;
-        return d;
-    }();
-
-    return d;
 }
 
 const Descriptor& gateDescriptor()

@@ -395,7 +395,7 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
         st->reverbBus = fx != nullptr ? Tracks::getFxBus (*fx) : -1;
         const int bus = st->reverbBus;
 
-        const bool made = fx != nullptr && Tracks::isFxTrack (*fx) && bus >= 0 && hasPluginType (*fx, te::ReverbPlugin::xmlTypeName)
+        const bool made = fx != nullptr && Tracks::isFxTrack (*fx) && bus >= 0 && hasPluginType (*fx, FxReverbPlugin::xmlTypeName)
                             && near (Tracks::getSendDb (*voice (0), bus), RoutingActions::defaultSendDb)
                             && near (Tracks::getSendDb (*voice (1), bus), RoutingActions::defaultSendDb)
                             && Tracks::getSendDb (*voice (2), bus) < -99.0f;
@@ -431,7 +431,7 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
         RoutingActions::createFxGroupNow (vs, kinds[2], "Comp parallèle"_fr, {}, true);
         auto* comp = vs.getSelectedTrack();
         const bool kindsOk = delay != nullptr && comp != nullptr && delay != comp
-                               && hasPluginType (*delay, te::DelayPlugin::xmlTypeName) && hasPluginType (*comp, FxCompPlugin::xmlTypeName)
+                               && hasPluginType (*delay, FxDelayPlugin::xmlTypeName) && hasPluginType (*comp, FxCompPlugin::xmlTypeName)
                                && near (Tracks::getSendDb (*voice (2), Tracks::getFxBus (*delay)), RoutingActions::defaultSendDb)
                                && near (Tracks::getSendDb (*voice (2), Tracks::getFxBus (*comp)), RoutingActions::defaultSendDb);
         um.undo();
@@ -622,7 +622,7 @@ void SelfTestKit::addRoutingTests (MainComponent& mc, std::vector<Step>& steps, 
             auto send = VocalSession::getSend (*voice (0), bus);
             kept = voice (0)->getOutput().getDestinationTrack() == g && g->getOutput().getDestinationTrack() == b
                      && g->getColour() == juce::Colour (0xffd04040) && Tracks::getFxBus (*fx) == bus
-                     && hasPluginType (*fx, te::ReverbPlugin::xmlTypeName)
+                     && hasPluginType (*fx, FxReverbPlugin::xmlTypeName)
                      && near (Tracks::getSendDb (*voice (0), bus), -9.0f) && send != nullptr && Mixer::isSendPreFader (*voice (0), *send)
                      && ! Tracks::isSendOn (*voice (1), bus) && near (Tracks::getSendLevelDb (*voice (1), bus), RoutingActions::defaultSendDb);
             Tracks::setSendOn (*voice (1), bus, true);

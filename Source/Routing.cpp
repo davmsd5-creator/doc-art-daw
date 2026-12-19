@@ -67,8 +67,8 @@ namespace
 std::vector<FxKind> getFxKinds()
 {
     return {
-        { "Reverb...", "Reverb", te::ReverbPlugin::xmlTypeName },
-        { "Delay...", "Delay", te::DelayPlugin::xmlTypeName },
+        { "Reverb...", "Reverb", FxReverbPlugin::xmlTypeName },
+        { "Delay...", "Delay", FxDelayPlugin::xmlTypeName },
         { "Compression parallèle..."_fr, "Compression parallèle"_fr, FxCompPlugin::xmlTypeName },
         { "Vide (j'y mettrai mes effets)..."_fr, "Effet", {} },
     };

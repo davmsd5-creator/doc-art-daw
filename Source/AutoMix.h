@@ -13,7 +13,8 @@
         les chœurs 9 dB, les ad-libs 4 dB ;
       - le panoramique : doublures, backs, chœurs et ad-libs écartés à gauche et à droite (un sur deux) ;
       - l'effet « DOC ART Voix » avec le réglage qui va avec le rôle (Lead afro, ou Lead douce si le beat
-        est lent ; Chœurs ; Ad-libs), et « DOC ART Nettoyage » quand le bruit de fond s'entend ;
+        est lent ; Chœurs ; Ad-libs) ; le bruit de fond est mesuré et affiché (la réduction de bruit
+        DOC ART viendra plus tard : l'ancien Nettoyage est retiré en phase 6) ;
       - la Reverb et le Delay : plus de reverb sur les chœurs, plus de delay sur les ad-libs.
     Chaque choix est expliqué. */
 namespace AutoMix
@@ -24,9 +25,9 @@ namespace AutoMix
         VocalSession::Role role = VocalSession::Role::voice;
         float measuredDb = -100.0f, targetDb = -100.0f, faderDb = 0.0f, pan = 0.0f, reverbDb = -100.0f, delayDb = -100.0f;
         float noiseFloorDb = -120.0f;
-        juce::String voicePreset, cleanerPreset;
+        juce::String voicePreset;
         juce::String why;                   // pourquoi ce volume et ce panoramique
-        juce::String voiceWhy, cleanerWhy;  // pourquoi ces effets (vide si rien à dire)
+        juce::String voiceWhy;              // pourquoi cet effet (vide si rien à dire)
         juce::String explanation;           // tout, en une phrase
     };
 

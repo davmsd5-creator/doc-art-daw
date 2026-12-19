@@ -518,6 +518,9 @@ void Editor::timerCallback()
 
 std::unique_ptr<juce::Component> createEditor (EditorHost& host)
 {
+    if (host.getDescriptor().createEditor)
+        return host.getDescriptor().createEditor (host);
+
     return std::make_unique<Editor> (host);
 }
 

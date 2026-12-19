@@ -25,6 +25,7 @@ public:
     void reset() override;
     int getNumOutputChannelsGivenInputs (int numInputChannels) override     { return juce::jmin (juce::jmax (1, numInputChannels), 2); }
     BusLayout getBusses() const override                    { return BusLayout::singleStereoInOut(); }
+    void getChannelNames (juce::StringArray* ins, juce::StringArray* outs) override;
     double getLatencySeconds() override;
     double getTailLength() const override;
     void applyToBuffer (const te::PluginRenderContext&) override;
@@ -53,6 +54,20 @@ public:
     float getValue (const juce::String& id) const;
     void setValue (const juce::String& id, float value);
 
+    /** Le sidechain externe (effets qui l'acceptent) : les pistes possibles, celle choisie (vide : interne). */
+    juce::StringArray getSidechainChoices();
+    juce::String getSidechainTrackName();
+    void setSidechainTrack (const juce::String& choice);   // un nom de getSidechainChoices(), ou vide : interne
+    bool isSidechainConnected() const                       { return sidechainLive.load(); }
+
+    /** Des réglages de la fenêtre, gardés dans le projet sans passer par Annuler (A/B, épingle...). */
+    juce::var getWindowProperty (const juce::String& key) const;
+    void setWindowProperty (const juce::String& key, const juce::var&);
+
+    /** La valeur de tous les paramètres (sans Entrée / Sortie), et leur remise (un seul pas d'Annuler). */
+    juce::String captureState() const;
+    void restoreState (const juce::String&, const juce::String& undoName);
+
 private:
     struct Handle;
 
@@ -72,6 +87,8 @@ private:
     double sampleRate = 44100.0;
     float inGain = 1.0f, outGain = 1.0f;
     std::atomic<double> bpm { 120.0 };
+    std::atomic<bool> sidechainLive { false };
+    int reportedLatency = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NativePlugin)
 };

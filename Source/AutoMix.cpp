@@ -195,19 +195,6 @@ Plan makePlan (te::Edit& edit)
             default:            tp.voicePreset = "Chœurs (en retrait)"_fr; break;
         }
 
-        // Le bruit compte par rapport à la voix : une fois la voix à son volume, le bruit monte avec elle
-        const float noiseBelowVoice = tp.measuredDb - tp.noiseFloorDb;
-
-        if (tp.noiseFloorDb > -110.0f)
-        {
-            if (noiseBelowVoice < 20.0f)
-                tp.cleanerPreset = "Fort (bruit de fond fort)";
-            else if (noiseBelowVoice < 35.0f)
-                tp.cleanerPreset = "Moyen";
-            else if (noiseBelowVoice < 48.0f)
-                tp.cleanerPreset = "Léger (garde l'air)"_fr;
-        }
-
         tp.why = rule.why;
 
         if (tp.role == Role::lead)
@@ -217,19 +204,12 @@ Plan makePlan (te::Edit& edit)
         if (tp.role == Role::lead)
             tp.voiceWhy = p.bpm < 95.0 ? "beat lent : une voix douce" : "une voix brillante, devant";
 
-        if (tp.cleanerPreset.isNotEmpty())
-            tp.cleanerWhy = "bruit de fond à "_fr + dbText (tp.noiseFloorDb) + " dans les silences, seulement "_fr
-                              + juce::String (juce::roundToInt (noiseBelowVoice)) + " dB sous la voix"_fr;
-
         auto& e = tp.explanation;
         e << "chante à "_fr << dbText (tp.measuredDb) << " ; volume " << dbText (tp.faderDb) << " (" << tp.why << ")";
         e << " ; " << panText (tp.pan) << " ; DOC ART Voix « "_fr << tp.voicePreset << " »"_fr;
 
         if (tp.voiceWhy.isNotEmpty())
             e << " (" << tp.voiceWhy << ")";
-
-        if (tp.cleanerPreset.isNotEmpty())
-            e << " ; DOC ART Nettoyage « "_fr << tp.cleanerPreset << " » ("_fr << tp.cleanerWhy << ")";
 
         e << " ; Reverb " << dbText (tp.reverbDb) << ", Delay " << dbText (tp.delayDb) << ".";
         p.tracks.push_back (tp);
@@ -284,24 +264,6 @@ void apply (te::Edit& edit, const Plan& plan)
         Tracks::setSendDb (t, 0, tp.reverbDb);
         Tracks::setSendDb (t, 1, tp.delayDb);
 
-        // Le nettoyage, en premier
-        if (tp.cleanerPreset.isNotEmpty())
-        {
-            auto* cleaner = findInsert<DenoisePlugin> (t);
-
-            if (cleaner == nullptr && Mixer::getInserts (t.pluginList).size() < Mixer::numInsertSlots)
-            {
-                auto plugin = edit.getPluginCache().createNewPlugin (DenoisePlugin::xmlTypeName, {});
-                Mixer::insertAt (t.pluginList, plugin, 0);
-                cleaner = dynamic_cast<DenoisePlugin*> (plugin.get());
-            }
-
-            if (cleaner != nullptr)
-                for (auto& pr : DenoisePlugin::getPresets())
-                    if (pr.name == tp.cleanerPreset)
-                        cleaner->applyPreset (pr);
-        }
-
         // La chaîne voix, après les autres effets
         auto* voice = findInsert<VoiceChainPlugin> (t);
 
@@ -328,7 +290,8 @@ namespace
 
     int heightOf (const TrackPlan& tp)
     {
-        return (tp.cleanerPreset.isNotEmpty() ? 128 : 108) + cardGap;
+        juce::ignoreUnused (tp);
+        return 108 + cardGap;
     }
 
     int chip (juce::Graphics& g, const juce::String& text, int x, int y, juce::Colour fill, juce::Colour ink)
@@ -466,13 +429,6 @@ void ProposalPanel::Rows::paint (juce::Graphics& g)
         g.setColour (Theme::text);
         g.drawFittedText ("Effet : DOC ART Voix « "_fr + tp.voicePreset + " »"_fr + (tp.voiceWhy.isNotEmpty() ? " (" + tp.voiceWhy + ")" : juce::String()),
                           x0, y + 82, right - x0, 18, juce::Justification::centredLeft, 1, 0.9f);
-
-        if (tp.cleanerPreset.isNotEmpty())
-        {
-            g.setColour (Theme::gold);
-            g.drawFittedText ("+ DOC ART Nettoyage « "_fr + tp.cleanerPreset + " » : "_fr + tp.cleanerWhy + ".",
-                              x0, y + 102, right - x0, 18, juce::Justification::centredLeft, 1, 0.9f);
-        }
 
         y += h + cardGap;
     }

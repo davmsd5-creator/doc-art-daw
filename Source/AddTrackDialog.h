@@ -165,7 +165,7 @@ public:
             effectBox.addItem (effects[(size_t) i].displayName, i + 2);
 
         for (int i = 0; i < (int) effects.size(); ++i)
-            if (effects[(size_t) i].xmlType == te::ReverbPlugin::xmlTypeName)
+            if (effects[(size_t) i].xmlType == "docartReverb")
                 effectBox.setSelectedId (i + 2, juce::dontSendNotification);
 
         addButton.setButtonText ("Ajouter");

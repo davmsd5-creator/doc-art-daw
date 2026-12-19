@@ -86,8 +86,8 @@ namespace
     juce::String displayNameForType (const juce::String& type)
     {
         static const std::map<juce::String, juce::String> names {
-            { "docartVoix", "Voix" }, { "docartJustesse", "Justesse" }, { "docartNettoyage", "Nettoyage" },
-            { "docartMaster", "Master" }, { "docartEq", "EQ" }, { "docartComp", "Compresseur" },
+            { "docartVoix", "Voix" }, { "docartJustesse", "Justesse" },
+            { "docartMaster", "Master" }, { "docartEq", "EQ" }, { "docartComp", "Comp Pro" },
             { "docartGate", "Gate" }, { "docartDeEsser", "De-Esser" }, { "docartTransient", "Transient" },
             { "docartLimiter", "Limiteur" }, { "docartReverb", "Reverb" }, { "docartDelay", "Delay" },
             { "docartSaturation", "Saturation" }, { "docartImager", "Stéréo"_fr }
@@ -511,7 +511,6 @@ namespace
                 { "docartSaturation", true, { { "drive", 14 }, { "type", 2 }, { "mix", 60 } } },
                 { "docartDelay", true, { { "note", 5 }, { "mode", 1 }, { "feedback", 45 }, { "ducking", 35 }, { "mix", 24 } } } } },
             { "Clean Speech", "Voix parlée"_fr, {
-                { "docartNettoyage", true, {} },
                 { "docartVoix", true, { { "lowcut", 90 }, { "mud", -2 }, { "presence", 2 }, { "air", 1.5f },
                                         { "threshold", -18 }, { "ratio", 2.5f }, { "saturation", 5 } } },
                 { "docartComp", true, { { "threshold", -19 }, { "ratio", 2.5f }, { "attack", 8 }, { "release", 160 },

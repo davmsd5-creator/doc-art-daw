@@ -28,6 +28,7 @@ namespace Fx
         float centre = 0.0f;        // valeur au milieu de la course (0 : linéaire)
         juce::StringArray choices;  // pour Unit::choice (valeurs 0, 1, 2...)
         int decimals = 1;
+        bool instant = false;       // change tout de suite, sans glisser (ex. lookahead : un retard qui glisse ferait un « wouh »)
 
         juce::NormalisableRange<float> getRange() const;
         juce::String toText (float value) const;
@@ -55,6 +56,7 @@ namespace Fx
     {
         juce::String name;
         std::vector<std::pair<juce::String, float>> values;     // les paramètres absents prennent leur valeur par défaut
+        juce::String category;                                  // facultatif : rangement du menu (Vocals, Drums...)
     };
 
     struct Section
@@ -88,6 +90,7 @@ namespace Fx
 
         void push (const float* const* channels, int numChannels, int numSamples) noexcept;
         void pushStereo (const float* const* channels, int numChannels, int numSamples) noexcept;  // L et R entrelacés
+        void pushValues (const float* values, int count) noexcept;   // tel quel (des mesures, pas du son)
         int pull (float* dest, int maxSamples) noexcept;
         int getNumReady() const noexcept    { return fifo.getNumReady(); }
 
@@ -101,6 +104,8 @@ namespace Fx
         double sampleRate = 44100.0;
         double bpm = 120.0;
         bool playing = false;
+        const float* const* sidechain = nullptr;   // sidechain externe (une autre piste), s'il est branché
+        int numSidechainChannels = 0;
     };
 
     //==============================================================================
@@ -150,6 +155,8 @@ namespace Fx
                               const float* params, const ProcessContext&) noexcept = 0;
 
         virtual int getLatencySamples() const       { return 0; }
+        /** La latence pour ces réglages (effets dont la latence suit un réglage, ex. lookahead). */
+        virtual int getLatencyFor (const float* /*params*/) const       { return getLatencySamples(); }
         virtual double getTailSeconds (const float* /*params*/) const   { return 0.0; }
 
         Meters* meters = nullptr;           // donnés par l'hôte
@@ -174,6 +181,11 @@ namespace Fx
         int width = 780, height = 430;
         bool wantsTempo = false;
         int analyzerCapacity = 0;           // > 0 : l'hôte crée une file pour l'analyseur
+        bool sidechain = false;             // accepte un sidechain externe (entrées 3 et 4)
+        bool latencyCanChange = false;      // la latence suit un réglage : l'hôte relance le rendu quand elle change
+
+        /** Facultatif : une fenêtre entièrement propre à l'effet (sinon la fenêtre commune). */
+        std::function<std::unique_ptr<juce::Component> (EditorHost&)> createEditor;
 
         int indexOf (const juce::String& id) const;
     };

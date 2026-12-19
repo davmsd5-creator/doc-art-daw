@@ -47,8 +47,6 @@ namespace SelfTestKit
     /** V4, étape 2 : les respirations. */
     void addBreathTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
-    /** V4, étape 3 : le bruit, « DOC ART Nettoyage ». */
-    void addDenoiseTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
     /** V5, étape 1 : le tempo et la tonalité du beat. */
     void addBeatAnalysisTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
@@ -110,6 +108,9 @@ namespace SelfTestKit
 
     /** Phase 5 : règle (formats), presets jamais écrasés sans confirmation, chaînes par style, Browser et Média, préécoute. */
     void addBrowserTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
+
+    /** Phase 6 : Comp Pro (son mesuré, moteur réel, anciens projets, menus, réglages d'usine, fenêtre). */
+    void addCompProTests (MainComponent&, std::vector<Step>&, Check, Info, juce::File outDir);
 
     /** Deux sons purs mélangés (ex. une voix à 440 Hz et un « s » à 8 kHz). */
     inline bool writeTwoTones (const juce::File& f, double f1, float a1, double f2, float a2, double seconds)

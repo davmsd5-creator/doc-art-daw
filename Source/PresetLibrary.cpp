@@ -746,8 +746,8 @@ namespace
     juce::String effectName (const juce::String& key)
     {
         static const std::map<juce::String, juce::String> names {
-            { "docartVoix", "Voix" }, { "docartJustesse", "Justesse" }, { "docartNettoyage", "Nettoyage" },
-            { "docartMaster", "Master" }, { "docartEq", "EQ" }, { "docartComp", "Compresseur" },
+            { "docartVoix", "Voix" }, { "docartJustesse", "Justesse" },
+            { "docartMaster", "Master" }, { "docartEq", "EQ" }, { "docartComp", "Comp Pro" },
             { "docartGate", "Gate" }, { "docartDeEsser", "De-Esser" }, { "docartTransient", "Transient" },
             { "docartLimiter", "Limiteur" }, { "docartReverb", "Reverb" }, { "docartDelay", "Delay" },
             { "docartSaturation", "Saturation" }, { "docartImager", "Stéréo"_fr }

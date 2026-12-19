@@ -207,6 +207,23 @@ void SampleFifo::push (const float* const* channels, int numChannels, int numSam
     fifo.finishedWrite (n1 + n2);
 }
 
+void SampleFifo::pushValues (const float* values, int count) noexcept
+{
+    if (count <= 0 || fifo.getFreeSpace() < count)
+        return;     // la fenêtre ne lit plus : on n'écrase rien, on laisse tomber
+
+    int s1, n1, s2, n2;
+    fifo.prepareToWrite (count, s1, n1, s2, n2);
+
+    for (int i = 0; i < n1; ++i)
+        buffer[(size_t) (s1 + i)] = values[i];
+
+    for (int i = 0; i < n2; ++i)
+        buffer[(size_t) (s2 + i)] = values[n1 + i];
+
+    fifo.finishedWrite (n1 + n2);
+}
+
 void SampleFifo::pushStereo (const float* const* channels, int numChannels, int numSamples) noexcept
 {
     if (numChannels <= 0 || numSamples <= 0)

@@ -20,7 +20,6 @@
 #include "Master.h"
 #include "VoiceChain.h"
 #include "PitchCorrect.h"
-#include "Denoise.h"
 #include "Fx/FxPlugin.h"
 #include "Fx/FxEffects.h"
 
@@ -499,7 +498,7 @@ void SelfTestKit::addCorrectionBTests (MainComponent& mc, std::vector<Step>& ste
         // Les noms des effets, sans « DOC ART »
         juce::StringArray names, withDocArt;
 
-        for (auto type : { MasterPlugin::xmlTypeName, VoiceChainPlugin::xmlTypeName, PitchCorrectPlugin::xmlTypeName, DenoisePlugin::xmlTypeName,
+        for (auto type : { MasterPlugin::xmlTypeName, VoiceChainPlugin::xmlTypeName, PitchCorrectPlugin::xmlTypeName,
                            FxEqPlugin::xmlTypeName, FxCompPlugin::xmlTypeName, FxGatePlugin::xmlTypeName, FxDeEsserPlugin::xmlTypeName,
                            FxTransientPlugin::xmlTypeName, FxLimiterPlugin::xmlTypeName, FxReverbPlugin::xmlTypeName, FxDelayPlugin::xmlTypeName,
                            FxSaturationPlugin::xmlTypeName, FxImagerPlugin::xmlTypeName })
@@ -513,7 +512,8 @@ void SelfTestKit::addCorrectionBTests (MainComponent& mc, std::vector<Step>& ste
             }
         }
 
-        check (names.size() == 14 && withDocArt.isEmpty() && names.contains ("Voix") && names.contains ("Master") && names.contains ("EQ"),
+        // Phase 6 : 13 effets (le Nettoyage est retiré)
+        check (names.size() == 13 && withDocArt.isEmpty() && names.contains ("Voix") && names.contains ("Master") && names.contains ("EQ"),
                "Noms des effets sans « DOC ART » : "_fr + names.joinIntoString (", "));
         next();
     });

@@ -157,7 +157,7 @@ void NativePlugin::initialise (const te::PluginInitialisationInfo& info)
     for (size_t i = 0; i < descriptor.params.size(); ++i)
         smoothers[i].reset (params[i]->getCurrentValue());
 
-    if (descriptor.wantsTempo)
+    if (descriptor.wantsTempo || descriptor.latencyCanChange)
     {
         timerCallback();
         startTimerHz (4);
@@ -180,7 +180,82 @@ void NativePlugin::reset()
 
 double NativePlugin::getLatencySeconds()
 {
-    return processor->getLatencySamples() / juce::jmax (1.0, sampleRate);
+    std::vector<float> v (descriptor.params.size());
+
+    for (size_t i = 0; i < v.size(); ++i)
+        v[i] = params[i]->getCurrentValue();
+
+    reportedLatency = processor->getLatencyFor (v.data());
+    return reportedLatency / juce::jmax (1.0, sampleRate);
+}
+
+void NativePlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* outs)
+{
+    te::Plugin::getChannelNames (ins, outs);
+
+    if (descriptor.sidechain && ins != nullptr)
+    {
+        ins->add ("Sidechain gauche");
+        ins->add ("Sidechain droite");
+    }
+}
+
+juce::StringArray NativePlugin::getSidechainChoices()
+{
+    return getSidechainSourceNames (false);
+}
+
+juce::String NativePlugin::getSidechainTrackName()
+{
+    if (! getSidechainSourceID().isValid())
+        return {};
+
+    for (auto& c : getSidechainChoices())
+        if (c.fromFirstOccurrenceOf (". ", false, false) == getSidechainSourceName())
+            return c;
+
+    return {};
+}
+
+void NativePlugin::setSidechainTrack (const juce::String& choice)
+{
+    edit.getUndoManager().beginNewTransaction (choice.isEmpty() ? "Sidechain interne" : "Sidechain : " + choice);
+
+    setSidechainSourceByName (choice);     // vide : plus de source (les fils restent, sans effet)
+
+    edit.restartPlayback();     // le graphe du son change : la piste du sidechain y est branchée
+}
+
+juce::var NativePlugin::getWindowProperty (const juce::String& key) const
+{
+    return state.getProperty (juce::Identifier ("docartWin_" + key));
+}
+
+void NativePlugin::setWindowProperty (const juce::String& key, const juce::var& v)
+{
+    state.setProperty (juce::Identifier ("docartWin_" + key), v, nullptr);
+}
+
+juce::String NativePlugin::captureState() const
+{
+    juce::StringArray parts;
+
+    for (size_t i = 0; i < descriptor.params.size(); ++i)
+        parts.add (descriptor.params[i].id + "=" + juce::String (params[i]->getCurrentValue(), 6));
+
+    return parts.joinIntoString (";");
+}
+
+void NativePlugin::restoreState (const juce::String& text, const juce::String& undoName)
+{
+    if (text.isEmpty())
+        return;
+
+    edit.getUndoManager().beginNewTransaction (undoName);
+
+    for (auto& part : juce::StringArray::fromTokens (text, ";", {}))
+        if (auto p = getParameterById (part.upToFirstOccurrenceOf ("=", false, false)))
+            p->setParameter (part.fromFirstOccurrenceOf ("=", false, false).getFloatValue(), juce::sendNotificationSync);
 }
 
 double NativePlugin::getTailLength() const
@@ -214,7 +289,7 @@ void NativePlugin::applyToBuffer (const te::PluginRenderContext& fc)
     for (size_t i = 0; i < np; ++i)
     {
         const float target = params[i]->getCurrentValue();
-        current[i] = descriptor.params[i].isChoice() ? target
+        current[i] = descriptor.params[i].isChoice() || descriptor.params[i].instant ? target
                                                       : smoothers[i].next (target, n, sampleRate);
     }
 
@@ -232,6 +307,20 @@ void NativePlugin::applyToBuffer (const te::PluginRenderContext& fc)
     ctx.sampleRate = sampleRate;
     ctx.bpm = bpm.load();
     ctx.playing = fc.isPlaying;
+
+    // Sidechain externe : le moteur ajoute les canaux de la piste choisie après les deux nôtres
+    const float* sc[2] = {};
+    const bool scLive = descriptor.sidechain && buffer.getNumChannels() > 2 && getSidechainSourceID().isValid();
+
+    if (scLive)
+    {
+        sc[0] = buffer.getReadPointer (2, start);
+        sc[1] = buffer.getNumChannels() > 3 ? buffer.getReadPointer (3, start) : sc[0];
+        ctx.sidechain = sc;
+        ctx.numSidechainChannels = 2;
+    }
+
+    sidechainLive = scLive;
     processor->process (ch, nc, n, current.data(), ctx);
 
     applyGain (ch, nc, n, outGain, targetOut);
@@ -356,8 +445,26 @@ void NativePlugin::setValue (const juce::String& id, float value)
 
 void NativePlugin::timerCallback()
 {
-    auto& tempo = edit.tempoSequence;
-    bpm = tempo.getTempoAt (edit.getTransport().getPosition()).getBpm();
+    if (descriptor.wantsTempo)
+    {
+        auto& tempo = edit.tempoSequence;
+        bpm = tempo.getTempoAt (edit.getTransport().getPosition()).getBpm();
+    }
+
+    // Une latence qui suit un réglage (lookahead) : le rendu est relancé pour que le moteur la compense
+    if (descriptor.latencyCanChange)
+    {
+        std::vector<float> v (descriptor.params.size());
+
+        for (size_t i = 0; i < v.size(); ++i)
+            v[i] = params[i]->getCurrentValue();
+
+        if (processor->getLatencyFor (v.data()) != reportedLatency)
+        {
+            reportedLatency = processor->getLatencyFor (v.data());
+            edit.restartPlayback();
+        }
+    }
 }
 
 //==============================================================================

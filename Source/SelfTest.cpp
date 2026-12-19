@@ -1732,7 +1732,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
             auto effects = EditHelpers::getBuiltInEffects();
 
             for (int i = 0; i < (int) effects.size(); ++i)
-                if (effects[(size_t) i].xmlType == te::DelayPlugin::xmlTypeName)
+                if (effects[(size_t) i].xmlType == "docartDelay")
                     delayId = i + 2;
 
             auto fx = addWith (NT::fx, "Écho"_fr, 1, {}, [delayId] (AddTrackDialog& d) { d.effectBox.setSelectedId (delayId); }, false);
@@ -1741,7 +1741,7 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
 
             if (f1 != nullptr)
                 for (auto p : f1->pluginList)
-                    if (dynamic_cast<te::DelayPlugin*> (p) != nullptr)
+                    if (p->getPluginType() == "docartDelay")
                         hasDelay = true;
 
             report->check (f1 != nullptr && Tracks::getFxBus (*f1) == 2 && hasDelay && edit.getAuxBusName (2) == "Écho"_fr
@@ -2153,12 +2153,6 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                      [report] (const juce::String& what) { report->info (what); }, outDir);
 
-    // V4, étape 3 : le bruit, « DOC ART Nettoyage »
-    if (wantGroup ("Denoise"))
-        SelfTestKit::addDenoiseTests (*this, steps->list,
-                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
-                                      [report] (const juce::String& what) { report->info (what); }, outDir);
-
     // V5, étape 1 : le tempo et la tonalité du beat
     if (wantGroup ("BeatAnalysis"))
         SelfTestKit::addBeatAnalysisTests (*this, steps->list,
@@ -2267,6 +2261,12 @@ void MainComponent::runSelfTest (const juce::File& outDir, std::function<void (b
 
     if (wantGroup ("Phase5"))
         SelfTestKit::addBrowserTests (*this, steps->list,
+                                      [report] (bool ok, const juce::String& what) { report->check (ok, what); },
+                                      [report] (const juce::String& what) { report->info (what); }, outDir);
+
+    // Phase 6 : Comp Pro
+    if (wantGroup ("Phase6"))
+        SelfTestKit::addCompProTests (*this, steps->list,
                                       [report] (bool ok, const juce::String& what) { report->check (ok, what); },
                                       [report] (const juce::String& what) { report->info (what); }, outDir);
 
