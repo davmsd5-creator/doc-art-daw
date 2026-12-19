@@ -1,27 +1,28 @@
-## Bibliothèque et Browser
+## Comp Pro
 
-Cette version est la plus récente. Elle ajoute le Browser et complète la bibliothèque.
+Cette version est la plus récente. Elle apporte notre compresseur complet, Comp Pro.
 
 ### Ce qui est nouveau
-- **Règle du temps** : clic droit sur la règle > « Règle : afficher en » : mesures et temps, secondes, échantillons ou timecode (25 images par seconde). Le choix est gardé dans le projet. La boucle se déplace toujours sur la règle.
-- **Presets et chaînes personnels jamais remplacés sans ta question** : « Remplacer » ou « Annuler ». L'ancienne version reste dans Versions.
-- **Chaînes d'usine par style et par rôle** : Afrobeat (Lead, Backs, Ad-libs), Pop / urbain, R&B / soul, Gospel / chorale, Rap / trap, Parole. Aucune n'est ajoutée toute seule.
-- **Browser et Média** (touche **F**, aussi dans les menus Fichier et Fenêtre) : sons, beats, plugins par famille, presets, chaînes, références, projets récents.
-- **Préécoute réelle** : barre espace ou bouton, sans toucher au projet. Double-clic ou Entrée pour ajouter, un seul Cmd+Z pour enlever.
-- Pas encore dans le logiciel : les instruments, la comparaison A/B des références, un autre timecode que 25 images, l'affichage du transport qui suit la règle.
+- **Comp Pro** : un seul compresseur complet, dans les inserts de la piste (famille Dynamique). 9 styles : Clean, Classic, Opto, Vocal, Mastering, Bus, Punch, Pumping, Smooth.
+- **Réglages** : seuil, ratio, genou, attaque, relâchement (auto possible), gain auto ou manuel, mélange parallèle, plage, lookahead, maintien, crête ou RMS, stéréo liée ou déliée, mid/side.
+- **Sidechain** : coupe-bas interne, ou une autre piste comme source ; écoute du sidechain (casque à côté du seuil).
+- **Écran** : la voix qui arrive, la courbe rouge de réduction qui descend, la courbe de transfert, les vu-mètres entrée, sortie et réduction. Glisse la ligne du seuil, molette pour le ratio.
+- **54 presets d'usine** en 8 catégories (Vocals, Drums, Bass, Guitars, Keys, Mix Bus, Mastering, Creative). Chaque preset change la couleur. Tes réglages ne sont jamais remplacés sans ta question.
+- **A/B, Copier, annuler/rétablir, Contourner, fenêtre épinglée**, thèmes avec les touches 1 à 9 et 0, flèches pour presets et styles, H pour l'aide.
+- **Anciens plugins effacés** : l'ancien compresseur, les effets simples du moteur et l'ancienne réduction de bruit (nous ferons la nôtre plus tard). Les anciens projets s'ouvrent toujours ; leur ancien compresseur devient Comp Pro avec les mêmes réglages.
+- Pas encore dans le logiciel : suréchantillonnage, MIDI Learn, plein écran, seuil automatique, aiguille VU.
 
 ### Vérifié par les tests
-- **841 tests automatiques réussis, 0 échec**, dont 8 nouveaux (règle, confirmation, chaînes par style, Browser, préécoute mesurée à la sortie de la carte son).
+- **848 tests automatiques réussis, 0 échec**, dont 20 nouveaux pour Comp Pro (styles, sidechain, lookahead compensé, presets, anciens projets, fenêtre).
 
 ### À vérifier sur ton Mac
-1. Clic droit sur la règle : Secondes, puis Timecode. Enregistre, rouvre : le choix est gardé.
-2. Glisse la boucle sur la règle.
-3. Enregistre un preset sous un nom qui existe déjà : la question « Remplacer » / « Annuler » apparaît.
-4. Touche F > Audio : choisis ton dossier de sons, puis barre espace pour écouter.
-5. Beats : double-clic sur un beat, il arrive sur la piste Beat ; Cmd+Z l'enlève.
-6. Chaînes : cherche « Afrobeat », double-clic sur Afrobeat Backs (piste choisie).
-7. Plugins : ajoute un effet sur la piste choisie.
-8. Projets récents : double-clic ouvre le projet. **Rien de cassé** : prises, boucle, export, console, routage, automation.
+1. Sur une piste voix, ajoute **Comp Pro** dans les inserts. Lance la lecture : la voix défile, la courbe rouge descend.
+2. Glisse la ligne du seuil, tourne la molette pour le ratio, essaie les styles.
+3. Ouvre un preset Vocals : la couleur change. Touches 1 à 9 et 0 pour les thèmes.
+4. A/B : règle A, appuie sur A/B, règle B, compare.
+5. Sidechain : choisis la piste Beat comme source, la voix baisse quand le beat tape.
+6. Enregistre un réglage sous un nom existant : la question « Remplacer » / « Annuler » apparaît.
+7. Ouvre un ancien projet avec un compresseur : il est devenu Comp Pro. **Rien de cassé** : prises, export, console, routage, automation, Browser.
 
 ### Mac
 1. Télécharge `DOC-ART-STUDIO-Mac.zip`, double-clique dessus, puis glisse **DOC ART STUDIO** dans **Applications** (remplace l'ancienne).
